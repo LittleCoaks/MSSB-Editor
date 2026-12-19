@@ -3,6 +3,53 @@
 Ticked items are done; the rest is open, roughly in the order worth doing them.
 Details of what already works are in the README.
 
+## Overhaul (planned)
+
+Planned for the next major version, together with mssb-mods
+(LittleCoaks/mssb-mods: the decomp's C source rebuilt into an ISO, with the
+game's data extracted into an `assets/` folder).
+
+- [ ] **Rewrite the backend in Rust.** Disc reading, LZSS, the archive
+      index, the format decoders and the editing layer move from Python to
+      Rust; the Svelte UI stays. mssb-mods' `mssbtool` already has disc
+      reading, LZSS (any field widths), ZZZZ.dat extraction and packing, and
+      record rewriting, so the two can share one crate instead of keeping two
+      implementations. Python's decoders (C3 models, GX textures, MusyX, DSP,
+      HVQM4) are the bulk of the port; the scripts that only build the index
+      (`twins.py`, the scans) can stay in Python longer.
+- [ ] **Browse by the original source layout.** The asset tree should look the
+      way the original developers' folders probably did, the same tree as
+      mssb-mods' `assets/`: `aram/char/mario/model.dat`, `stadium/...`,
+      `snd/...`, with paths from mssb-dtk's `config/GYQE01/assets.txt`. The
+      catalog groups (Characters, Stadiums, ...) can stay as views over that
+      tree.
+- [ ] **Open an mssb-mods checkout as well as a disc.** Treat `assets/` as
+      `ZZZZ.dat` (and the other disc files beside it): read, view and edit
+      the loose files, and write edits back to `assets/` instead of patching
+      the archive and the executables. Opening an ISO or an extracted disc
+      keeps working as now, including rebuilding the ISO.
+- [ ] **Decide how building works between the two.** Open questions:
+  - *Who packs.* In a checkout, mssb-mods' build packs `assets/` into
+    ZZZZ.dat and rewrites the records after linking. The editor should hand
+    off to it (`python build.py`) rather than patch binaries the next build
+    would overwrite. Should it run the build itself, and show the result?
+  - *One implementation.* The packing (placement, ARAM-chunk limits, record
+    rewriting) should exist once, in the shared Rust crate, used by both the
+    editor's disc mode and mssbtool.
+  - *Names.* mssb-dtk owns the file names now (`config/GYQE01/assets.txt`,
+    `include/main/file/assets.h`). The editor should read names from that list
+    rather than `names.py`, and keep its own index only for what the list
+    doesn't cover: unreferenced data and the other versions of the game.
+  - *File formats in `assets/`.* Keep the game's own formats there, or
+    store PNG / glTF / WAV and convert at build time (as the Zelda decomps
+    do)? The second needs encoders for every format (model import above) and
+    a converter the build can call.
+  - *Growing ARAM-chunk files.* The ARAM chunk rebuilder below moves many
+    records at once. In a checkout that is the build's job, so it belongs in
+    the shared packer.
+  - *Versions.* mssb-mods builds only the US disc (GYQE01); the editor reads
+    all five. Project mode is US-only until mssb-dtk covers the others.
+
 ## Editing
 
 - [ ] **Model import.** Bring an edited glTF or OBJ back into a C3 GeoPalette
