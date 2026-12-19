@@ -13,7 +13,7 @@ Unicode true
   !define ROOT ".."      ; the repository root; build.py passes it absolute
 !endif
 !define APPNAME "MSSB Editor"
-!define PUBLISHER "LittleCoaks"
+!define PUBLISHER "ProjectRio"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MSSBEditor"
 
 Name "${APPNAME}"
