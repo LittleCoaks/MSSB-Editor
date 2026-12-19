@@ -501,6 +501,19 @@ they come from:
 
 ### Names: tables and paths
 
+The names shown are mssb-dtk's. The decompilation decides what each asset file
+is called: its `config/GYQE01/assets.txt` gives every file the game loads by a
+record a path such as `aram/char/mario/model.dat` or
+`stadium/mario_stadium.dat`, the decomp's C source names the file by a macro
+made from it, and mssb-mods extracts the files into an `assets/` folder under
+the same paths. The editor ships a copy (`index/assets_GYQE01.txt`; refresh
+it with `python tools/update_asset_list.py`, or pass a mssb-dtk checkout) and
+*Browse assets* shows those paths as a folder tree. The streamed music keeps
+its disc path (`snd/my_snd_h/...`). The other builds of the game borrow the
+American names wherever a file sits in the same table slot. What follows is
+the editor's own naming, still used for what the list leaves out (the
+unreferenced files) and to match the list to every build.
+
 The game has no file names, only descriptor tables, so names come in two
 layers. The **tables** carry real symbol names in the decomp
 (`CharacterFiles[54][19]`, `AramCharacterFiles`, `CharacterHandFiles`,

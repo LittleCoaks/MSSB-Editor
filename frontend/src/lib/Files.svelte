@@ -1,18 +1,20 @@
 <script lang="ts">
   // The asset browser: every indexed file with its offsets, sizes and the
-  // executable references it is loaded from, narrowed by the catalog's own
-  // organisation (characters, stadiums, menus...). Sortable, filterable, and
-  // clicking a row opens it in the detail panel.
+  // executable references it is loaded from, narrowed by a folder of the
+  // source-layout tree (the paths mssb-dtk gives the files) or by the
+  // catalog's own organisation (characters, stadiums, menus...). Sortable,
+  // filterable, and clicking a row opens it in the detail panel.
   import { app } from './state.svelte'
   import { hex, kb, KIND_LABEL, type EntrySummary } from './api'
   import AssetDetail from './AssetDetail.svelte'
   import ArchiveMap from './ArchiveMap.svelte'
+  import FolderTree from './FolderTree.svelte'
 
   type Col = { key: keyof EntrySummary | 'name'; label: string; num?: boolean; width?: string }
   const cols: Col[] = [
     { key: 'id', label: 'id', num: true }, { key: 'offset', label: 'offset', num: true }, { key: 'size', label: 'size', num: true },
     { key: 'disc_size', label: 'on disc', num: true }, { key: 'kind', label: 'kind' }, { key: 'ntex', label: 'tex', num: true },
-    { key: 'naud', label: 'aud', num: true }, { key: 'name', label: 'name' }, { key: 'module', label: 'module' }, { key: 'symbol', label: 'symbol' },
+    { key: 'naud', label: 'aud', num: true }, { key: 'path', label: 'path' }, { key: 'name', label: 'name' }, { key: 'module', label: 'module' }, { key: 'symbol', label: 'symbol' },
   ]
   let sortKey = $state<Col['key']>('id')
   let sortDesc = $state(false)
@@ -22,6 +24,7 @@
   let onlyModified = $state(false)
   let shown = $state(300)
   let byPlace = $state(false)   // archive order: ZZZZ.dat by offset, gaps shown as rows
+  let folder = $state('')       // a folder of the tree: only files under it
 
   const cats = $derived(app.catalog?.categories ?? [])
   const cat = $derived(cats.find(c => c.id === app.category) ?? null)
@@ -38,6 +41,7 @@
   const q = $derived(filter.trim().toLowerCase())
   const rows = $derived.by(() => {
     let list = all
+    if (folder) list = list.filter(e => e.path.startsWith(folder + '/'))
     if (scope) list = list.filter(e => scope.has(e.id))
     if (kind) list = list.filter(e => (e.category || e.kind) === kind)
     if (archive) list = list.filter(e => e.archive === archive)
@@ -58,7 +62,7 @@
     })
     return list
   })
-  $effect(() => { q; kind; archive; onlyModified; sortKey; sortDesc; byPlace; scope; shown = 300 })
+  $effect(() => { q; kind; archive; onlyModified; sortKey; sortDesc; byPlace; scope; folder; shown = 300 })
   // in archive order, a gap between consecutive entries becomes a row of its own
   type Row = { e: EntrySummary } | { gap: [number, number] }
   const placed = $derived.by((): Row[] => {
@@ -66,13 +70,13 @@
     const out: Row[] = []
     let cur = 0
     for (const e of rows) {
-      if (!q && !kind && !scope && !onlyModified && e.offset > cur) out.push({ gap: [cur, e.offset - cur] })
+      if (!q && !kind && !scope && !folder && !onlyModified && e.offset > cur) out.push({ gap: [cur, e.offset - cur] })
       out.push({ e }); cur = Math.max(cur, e.offset + e.disc_size)
     }
     return out
   })
   const visible = $derived(placed.slice(0, shown))
-  function jumpTo(id: number) { app.selected = id; byPlace = true; filter = ''; kind = ''; onlyModified = false
+  function jumpTo(id: number) { app.selected = id; byPlace = true; filter = ''; kind = ''; onlyModified = false; folder = ''
     app.category = ''; app.group = ''
     const i = placed.findIndex(r => 'e' in r && r.e.id === id); if (i >= shown) shown = i + 200
     queueMicrotask(() => document.getElementById('file-' + id)?.scrollIntoView({ block: 'center' })) }
@@ -81,6 +85,7 @@
 </script>
 
 <div class="files">
+  <FolderTree paths={all.map(e => e.path)} selected={folder} onselect={f => (folder = f)} />
   <section class="list" class:narrow={app.selected !== null}>
     <div class="row" style="margin-bottom:10px">
       <input type="search" placeholder="Filter by id, 0xoffset, name, symbol, reference…" bind:value={filter} style="width:320px">
@@ -109,7 +114,7 @@
         <tbody>
           {#each visible as r ('e' in r ? r.e.id : 'gap' + r.gap[0])}
             {#if 'gap' in r}
-              <tr class="gap"><td></td><td class="num mono">{hex(r.gap[0])}</td><td class="num">{kb(r.gap[1])}</td><td colspan="7" class="dim">gap, not indexed</td></tr>
+              <tr class="gap"><td></td><td class="num mono">{hex(r.gap[0])}</td><td class="num">{kb(r.gap[1])}</td><td colspan="8" class="dim">gap, not indexed</td></tr>
             {:else}
             {@const e = r.e}
             <tr id="file-{e.id}" class:on={app.selected === e.id} class:mod={app.modified.includes(e.id)} onclick={() => (app.selected = e.id)} title={e.refs.join('\n')}>
@@ -120,6 +125,7 @@
               <td><span class="badge {kindLabel(e).replace(/ /g, '-')}">{kindLabel(e)}</span></td>
               <td class="num">{e.ntex || ''}</td>
               <td class="num">{e.naud || ''}</td>
+              <td class="mono dim" title={e.path}>{folder && e.path.startsWith(folder + '/') ? e.path.slice(folder.length + 1) : e.path}</td>
               <td>{#if app.modified.includes(e.id)}<span class="ok" title="replaced">● </span>{/if}{app.nameOf(e)}</td>
               <td class="dim">{e.module}</td>
               <td class="mono dim">{e.symbol}</td>

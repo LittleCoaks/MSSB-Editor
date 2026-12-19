@@ -11,12 +11,20 @@ take the name of the referenced file they copy or feed.
 Paths are lowercase, unique within an index, and do not depend on the build:
 they are made of table positions and embedded names, never of offsets, except
 for the files nothing identifies.
+
+Those are the editor's own names. Where mssb-dtk's asset list names a file
+(`assetlist`: the decomp decides the names, and mssb-mods' `assets/` folder
+uses them), its path wins: `asset_paths` maps each editor name to the list's
+through the shipped American index, so a replaced file keeps its name and the
+other builds borrow the American names. The disc's own files keep their disc
+path (`snd/...`), as in `assets/`.
 """
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
-from . import catalog, chars
+from . import assetlist, catalog, chars, layout
 from .descriptors import Entry
 
 ITEM_ROLES = ["hand_l", "hand_r", "glove_l", "glove_r", "handpose_batting", "handpose_pitching", "handpose_catching"]
@@ -73,7 +81,59 @@ def _own_path(e: Entry) -> str:
 
 
 def asset_paths(entries: list[Entry]) -> dict[int, str]:
-    """{entry id: path} for a whole index."""
+    """{entry id: path} for a whole index: mssb-dtk's names where its list has
+    the file, the disc path for the disc's own files, else the editor's name."""
+    own = editor_paths(entries)
+    to_list = _list_names()
+    out: dict[int, str] = {}
+    for e in entries:
+        p = own[e.id]
+        if e.archive == "disc":
+            p = e.name
+        elif e.archive == "ZZZZ.dat":
+            p = to_list.get(p, p)
+        out[e.id] = p
+    # the list's names are unique; an editor name can only clash by chance
+    seen: dict[str, int] = {}
+    for e in sorted(entries, key=lambda e: (out[e.id] != own[e.id], e.offset)):
+        p = out[e.id]
+        seen[p] = seen.get(p, 0) + 1
+        if seen[p] > 1:
+            out[e.id] = f"{p}_{seen[p]}"
+    return out
+
+
+@lru_cache(maxsize=None)
+def _list_names() -> dict[str, str]:
+    """{editor name: mssb-dtk's name}, from the shipped American index, whose
+    offsets are the list's."""
+    from .descriptors import load_index
+    from .paths import INDEX_DIR
+    files = assetlist.by_offset()
+    index = INDEX_DIR / f"{assetlist.LIST_VERSION}.json"
+    if not files or not index.exists():
+        return {}
+    us = load_index(index)
+    runs = catalog.ref_runs(us)
+    for e in us:
+        if not e.category:
+            e.category = catalog.categorise(e, None, runs)
+    previous = layout.current()
+    layout.use(layout.US)   # the editor's names read the American tables
+    try:
+        own = editor_paths(us)
+    finally:
+        layout.use(previous)
+    out = {}
+    for e in us:
+        f = files.get(e.offset)
+        if e.archive == "ZZZZ.dat" and f and f.disc_size == e.disc_size:
+            out[own[e.id]] = f.path
+    return out
+
+
+def editor_paths(entries: list[Entry]) -> dict[int, str]:
+    """{entry id: the editor's own path} for a whole index."""
     by_id = {e.id: e for e in entries}
     out: dict[int, str] = {}
     for e in entries:
