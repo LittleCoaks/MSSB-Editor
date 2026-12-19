@@ -209,11 +209,24 @@ original in `orig/GYQE01/editor_backup/` for *Restore*. A file in the ARAM
 chunk can't grow, since the game loads the chunk whole, and the editor refuses
 a replacement that would not fit, as the build would.
 
+**Build** (top right) runs `python build.py` in the checkout and shows its
+output; the packaged editor uses the Python on PATH. **Play** then starts the
+built ISO.
+
 Changes to the game's code (character clones, table edits) belong in the
 checkout's C source, so the editor doesn't make them there. The files no
 record points at stay inside ZZZZ.dat: the editor lists them only when it can
 read the disc image the checkout was extracted from (`orig/GYQE01/disc_path.txt`,
 an .iso or .gcm), and can't change them.
+
+### Play
+
+**Play** (top right) starts the game in Dolphin or Project Rio (a Dolphin
+fork; both take `-e <game>`): an mssb-mods checkout's built ISO, a disc image
+as it is, or an extracted folder through its `sys/main.dol`, which Dolphin
+boots as the whole extracted game, so edits to a folder can be tried without
+making an ISO. Rio and Dolphin are found where they usually install; another
+path is set on the Game page and kept in `config.json` as `"dolphin"`.
 
 ## Editing: replacing files
 
