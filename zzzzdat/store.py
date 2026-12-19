@@ -31,7 +31,10 @@ class Store:
     def __init__(self, index_path: Path | None = None, archive: Archive | None = None, game: Game | None = None):
         self.game = game or current_game()
         self.version = self.game.version
-        self.archive = archive or find_archive(self.game)
+        # an mssb-mods checkout reads its assets from assets/; ZZZZ.dat is only
+        # needed for the files mssb-mods leaves in it
+        self.archive = archive or (find_archive(self.game) if not self.game.project or self.game.archive_path()
+                                   else None)
         self.index_path = Path(index_path) if index_path else index_path_for(self.version)
         self.meta = load_meta(self.index_path)
         self.layout = self.resolve_layout()
@@ -45,6 +48,13 @@ class Store:
                 e.category = catalog.categorise(e, None, runs)
         self.by_id = {e.id: e for e in self.entries}
         self.paths = names.asset_paths(self.entries)
+        self.project = None
+        if self.game.project:
+            from .project import Project
+            self.project = Project(self.game, self.paths)
+            if self.archive is None:   # without the archive only the assets/ files can be read
+                self.entries = [e for e in self.entries if e.archive != "ZZZZ.dat" or self.project.path_of(e)]
+                self.by_id = {e.id: e for e in self.entries}
         self._data: OrderedDict[int, bytes] = OrderedDict()
         self._info: dict[int, formats.FileInfo] = {}
         self._wav: OrderedDict[tuple, bytes] = OrderedDict()
@@ -68,7 +78,7 @@ class Store:
             if l.key == key and l.resolved:
                 return l
         dol = read_dol(self.game)
-        if not dol:
+        if not dol or self.archive is None:
             return layout.Layout(key=key)
         try:
             return layout.resolve(dol, self.archive.size, self.archive, key=key)
@@ -91,7 +101,7 @@ class Store:
         folder that kept no disc header, and so could not be told apart from
         the American build, gives itself away."""
         was = self.meta.get("archive_size")
-        if was and self.archive.size < was:
+        if was and self.archive and self.archive.size < was:
             return True
         if not self.layout.resolved:
             return False
@@ -197,6 +207,8 @@ class Store:
         self.entries += new_entries
 
     def modified_ids(self) -> list[int]:
+        if self.project:
+            return self.project.modified_ids()
         from .edit import load_overrides
         return [int(k) for k in load_overrides(self.game)] + sorted(getattr(self, "_clone_ids", ()))
 
@@ -256,6 +268,10 @@ class Store:
             with open(p, "rb") as f:
                 f.seek(off + e.offset)
                 return f.read(e.disc_size)
+        if self.project and self.project.path_of(e):
+            return self.project.file_of(e).read_bytes()
+        if self.archive is None:
+            raise KeyError("ZZZZ.dat isn't readable here, and this file isn't in the checkout's assets/")
         return self.archive.read(e.offset, e.disc_size)
 
     def data(self, e: Entry) -> bytes:
@@ -269,7 +285,10 @@ class Store:
                 if e.id in self._data:
                     return self._data[e.id]
             raw = self.raw(e)
-            out = bytes(decompress(raw, e.lookback_bits, e.repeat_bits, e.size)) if e.compressed else raw[:e.size]
+            if self.project and self.project.path_of(e):
+                out = raw   # assets/ files are already decompressed
+            else:
+                out = bytes(decompress(raw, e.lookback_bits, e.repeat_bits, e.size)) if e.compressed else raw[:e.size]
             if len(out) <= 32 << 20:
                 with self._cache_lock:
                     self._data[e.id] = out
@@ -1264,6 +1283,9 @@ class Store:
     # ---------------------------------------------------------- indexing --
     def rebuild_index(self, verify: bool = True, classify: bool = True, scan: bool = True, log=print) -> None:
         t0 = time.time()
+        if self.archive is None:
+            raise FileNotFoundError("indexing reads ZZZZ.dat, which isn't readable here: open the disc image "
+                                    "(.iso/.gcm) or an extracted folder to build an index")
         ents = build_index(self.archive.size, self.game, self.layout)
         log(f"scanned executables: {len(ents)} candidate descriptors")
         if verify:

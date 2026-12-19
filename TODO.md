@@ -22,11 +22,13 @@ game's data extracted into an `assets/` folder).
       refreshed by `tools/update_asset_list.py`), the same tree as mssb-mods'
       `assets/`, and Browse assets has a folder tree beside the table. The
       catalog groups stay as filters.
-- [ ] **Open an mssb-mods checkout as well as a disc.** Treat `assets/` as
-      `ZZZZ.dat` (and the other disc files beside it): read, view and edit
-      the loose files, and write edits back to `assets/` instead of patching
-      the archive and the executables. Opening an ISO or an extracted disc
-      keeps working as now, including rebuilding the ISO.
+- [x] **Open an mssb-mods checkout as well as a disc.** The checkout's root
+      opens like a disc (`zzzzdat/project.py`): files are read from `assets/`,
+      replacements are written there with the original kept for Restore, and
+      mssb-mods' build packs them. The music page writes into
+      `assets/snd/my_snd_h/` the same way (not tried yet with a real
+      install). Still to do: a Build button (below), and listing the files no
+      record points at when the disc image is a .ciso/.rvz.
 - [ ] **Decide how building works between the two.** Open questions:
   - *Who packs.* In a checkout, mssb-mods' build packs `assets/` into
     ZZZZ.dat and rewrites the records after linking. The editor should hand

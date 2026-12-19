@@ -35,7 +35,7 @@
       <span class="dim">loading…</span>
     {:else if app.game?.ok}
       <span class="pill" class:rw={app.game.writable} title={app.game.setting ?? ''}>
-        {app.game.version ?? '?'} · {app.game.layout === 'iso' ? 'ISO' : 'Extracted folder'} · {app.game.writable ? 'editable' : 'view only'}
+        {app.game.version ?? '?'} · {app.game.project ? 'mssb-mods' : app.game.layout === 'iso' ? 'ISO' : 'Extracted folder'} · {app.game.writable ? 'editable' : 'view only'}
       </span>
       {#if !app.game.indexed}
         <button class="pill bad" onclick={() => app.go('game')} title="this version has not been indexed yet">not indexed</button>

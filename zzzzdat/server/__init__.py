@@ -219,7 +219,7 @@ def start_server(port: int | None = None) -> tuple[ThreadingHTTPServer, str, App
 def serve(port: int = 8420, open_browser: bool = True) -> None:
     httpd, url, ctx = start_server(port)
     if ctx.store:
-        print(f"MSSB Editor: {url}  (archive: {ctx.store.archive.path}, {len(ctx.store.entries)} entries)")
+        print(f"MSSB Editor: {url}  (archive: {ctx.store.archive.path if ctx.store.archive else ctx.store.game.files_dir}, {len(ctx.store.entries)} entries)")
     else:
         print(f"MSSB Editor: {url}  (no game selected yet: {ctx.store_error})")
     if open_browser:

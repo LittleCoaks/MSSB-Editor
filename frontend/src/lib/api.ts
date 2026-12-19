@@ -27,7 +27,7 @@ export interface EntryDetail extends EntrySummary {
 export interface IndexDoc { meta: Record<string, any>; archive: string | null; archive_size: number; entries: EntrySummary[]; error?: string }
 export interface GameInfo {
   setting: string | null; layout: string; iso: string | null; files_dir: string | null; sys_dir: string | null; dol: string | null;
-  archive: string | null; archive_source: string | null; writable: boolean; ok: boolean; problem: string; entries: number;
+  archive: string | null; archive_source: string | null; writable: boolean; project?: boolean; ok: boolean; problem: string; entries: number;
   error?: string | null; default_dump?: string | null; edit_ready?: boolean;
   version: string | null; version_name: string | null; region: string | null; demo: boolean;
   indexed?: boolean; index_stale?: boolean; index_built?: string | null; index_path?: string | null;
@@ -42,7 +42,7 @@ export interface Track {
 }
 export interface MusicInfo { root: string | null; tracks: Track[]; numpy: boolean; backends: string[]; can_install_decoder: boolean }
 export interface Job { id: string; state: 'running' | 'done' | 'error'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string }
-export interface ReplaceResult { offset: number; disc_size: number; size: number; in_place: boolean; descriptors: number }
+export interface ReplaceResult { path?: string; offset: number; disc_size: number; size: number; in_place: boolean; descriptors: number }
 export interface ReplacedTexture { n: number; width: number; height: number; fmt: string; levels: number; source_width: number; source_height: number; resized: boolean; palette: number; truncated: number }
 export interface SlotInfo { slot: number; name: string; clone_of: number | null; clone_of_name: string | null; copy: boolean | null; inplace: number }
 export interface CloneResult { source: number; target: number; copy: boolean; copied: number; inplace: string[]; shared: number; appended_bytes: number; source_name: string; target_name: string }

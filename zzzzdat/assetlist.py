@@ -30,6 +30,7 @@ class ListedFile:
     offset: int
     disc_size: int
     flags_size: int
+    slot: int        # bytes it may take in place
     rel: bool        # inside the ARAM chunk (its record is chunk-relative)
     original: str    # the file name embedded in it, or ""
 
@@ -47,7 +48,7 @@ def parse(text: str) -> list[ListedFile]:
         if len(f) < 8:
             raise ValueError(f"asset list line {n}: expected at least 8 columns")
         orig = f[8] if len(f) > 8 and f[8] != "-" else ""
-        out.append(ListedFile(f[0], int(f[1], 16), int(f[2], 16), int(f[3], 16), f[7] == "1", orig))
+        out.append(ListedFile(f[0], int(f[1], 16), int(f[2], 16), int(f[3], 16), int(f[6], 16), f[7] == "1", orig))
     return out
 
 
