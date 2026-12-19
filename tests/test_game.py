@@ -326,3 +326,14 @@ def test_dolphin_names_match_a_real_dump(store):
     assert store.dolphin_names(store.get(80))[1] == "tex1_27x22_405ff10cc5290cd1_e31b88d4f5478fa7_8"
     z = store.textures_zip(store.get(91))
     assert z[:2] == b"PK" and len(z) > 10000
+
+
+def test_yoshi_field_mask_layers(store):
+    # The logo and the raised trim share grass, but have different masks.
+    # Second base reuses the preceding binding without another texture command.
+    model, textures, _, _ = store.export_model(store.get(15), 3)
+    ground, _, trim = model.meshes[:3]
+    assert ground.draws[90].masked == (15, 6)
+    assert ground.draws[94].masked == (17, 12)
+    assert all(draw.masked == (17, 6) for draw in trim.draws[156:163])
+    assert all(index in textures for index in (6, 12, 15, 17))

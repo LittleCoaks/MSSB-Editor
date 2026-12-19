@@ -16,10 +16,10 @@ after roeming/MSSB-Export-Models `helper_c3.py`:
 
 quantize: high nibble = GX component type (0 = u8, 1 = s8, 2 = u16, 3 = s16,
 4 = f32), low nibble = fixed-point fraction bits (ignored for f32). Display state ids: 1 = texture
-(setting & 0xFF is the texture index, byte 2 the stage, byte 1 the wrap modes),
+(bits 0..12 texture index, 13..15 channel, 16..23 wrap modes),
 2 = vertex descriptor (13 components x 2 bits, GX order: pos-matrix, pos,
 normal, color0, color1, tex0..tex7; 0 = absent, 2 = u8 index, 3 = u16 index),
-3 = matrix load. Primitive lists are GX display lists: 0x61 = BP register
+3 = packed TEV stages, 4 = matrix load. Primitive lists are GX display lists: 0x61 = BP register
 (skip 4), 0x00 = nop, 0x80 quads, 0x90 triangles, 0x98 strip, 0xA0 fan
 (each followed by u16 vertex count and packed index vertices).
 """
@@ -37,9 +37,11 @@ _QUANT = {0: (1, False), 1: (1, True), 2: (2, False), 3: (2, True), 4: (4, True)
 @dataclass
 class Draw:
     texture: int | None
-    tris: list[tuple]  # ((p,n,t),(p,n,t),(p,n,t)) index triples; None where absent
+    tris: list[tuple]  # each corner indexes position, normal, UV0, colour and optionally UV1
     matrix: tuple | None = None
     overlay: int | None = None   # a second texture stage (setting byte 1 = 0x20): a reflection map or a decal laid over the base
+    tev: int = 0  # packed texture environment modes, low nibble first
+    masked: tuple[int, int] | None = None  # original mask and tiled colour, before the single-map fallback
 
 
 @dataclass
@@ -52,6 +54,7 @@ class Mesh:
     tpl_names: list[str] = field(default_factory=list)
     attach: int | None = None   # bone id this mesh hangs from (attached parts such as hands)
     colors: list[tuple] = field(default_factory=list)   # per-vertex RGBA 0..1 (baked lighting, shadows)
+    uvs1: list[tuple] = field(default_factory=list)
 
     @property
     def triangle_count(self) -> int:
@@ -110,7 +113,7 @@ def _vertex_layout(setting: int) -> dict:
         sizes.append({0: 0, 1: 0, 2: 1, 3: 2}[v])
     offs = [sum(sizes[:k]) for k in range(13)]
     return {"stride": sum(sizes), "pos": (offs[1], sizes[1]), "norm": (offs[2], sizes[2]), "uv": (offs[5], sizes[5]),
-            "col": (offs[3], sizes[3])}
+            "col": (offs[3], sizes[3]), "uv1": (offs[6], sizes[6])}
 
 
 # GX colour formats, in the order of GXCompType for colours
@@ -169,8 +172,11 @@ def _primitives(data: bytes, off: int, length: int, layout: dict) -> list[tuple]
         for _ in range(n):
             v = data[p:p + stride]
             p += stride
-            verts.append((_read_idx(v, layout["pos"]), _read_idx(v, layout["norm"]), _read_idx(v, layout["uv"]),
-                          _read_idx(v, layout.get("col", (0, 0)))))
+            corner = (_read_idx(v, layout["pos"]), _read_idx(v, layout["norm"]), _read_idx(v, layout["uv"]),
+                      _read_idx(v, layout.get("col", (0, 0))))
+            if layout.get("uv1", (0, 0))[1]:
+                corner += (_read_idx(v, layout["uv1"]),)
+            verts.append(corner)
         if kind == 0x10:
             for i in range(0, len(verts) - 3, 4):
                 a, b, c, d = verts[i:i + 4]
@@ -202,7 +208,7 @@ def parse_geopalette(data: bytes, base: int) -> Model | None:
         name = _cstr(data, base + pname) if pname else f"mesh{i}"
         dol = base + pobj
         ppos, pcol, ptex, plight, pdisp, ntex = struct.unpack_from(">IIIIIB", data, dol)
-        positions = normals = uvs = colors = []
+        positions = normals = uvs = uvs1 = colors = []
         tpl_names = []
         if pcol:
             a, cnt, q, nc = struct.unpack_from(">IHBB", data, dol + pcol)
@@ -222,6 +228,8 @@ def parse_geopalette(data: bytes, base: int) -> Model | None:
                         tpl_names.append(nm)
                 if t == 0:
                     uvs = _array(data, dol + a, cnt, q, nc, 2)
+                elif t == 1:
+                    uvs1 = _array(data, dol + a, cnt, q, nc, 2)
         draws = []
         if pdisp:
             pbank, pstates, nstates = struct.unpack_from(">IIH", data, dol + pdisp)
@@ -229,28 +237,31 @@ def parse_geopalette(data: bytes, base: int) -> Model | None:
             tex = None
             overlay = None
             mtx = None
+            tev = 0
+            channel1 = None
             for s in range(nstates):
                 sid, setting, plist, blen = struct.unpack_from(">BxxxIII", data, dol + pstates + s * 16)
                 if sid == 1:
-                    # 0xFFWWSSii: ii = texture index; SS = the stage (0 is the base
-                    # texture, 0x20 a second stage laid over it - the props'
-                    # sphere-mapped reflections, Heihachi's shirt decal); WW = the
-                    # wrap modes (0x11 repeat both ways, 0x00 clamp: the Chain
-                    # Chomp's eyes and teeth); FF = filtering (0x11 or 0x15)
-                    if (setting >> 8) & 0xFF == 0:
-                        tex = setting & 0xFF
-                    elif overlay is None:
-                        overlay = setting & 0xFF
+                    # Texture bindings persist across primitive lists. A draw
+                    # can select a new TEV mode without rebinding channel 1.
+                    channel = (setting >> 13) & 7
+                    if channel == 0:
+                        tex = setting & 0x1fff
+                    elif channel == 1:
+                        channel1 = overlay = setting & 0x1fff
                 elif sid == 2:
                     layout = _vertex_layout(setting)
                 elif sid == 3:
+                    tev = setting
+                elif sid == 4:
                     mtx = (setting >> 16, setting & 0xFFFF)
                 if plist and layout:
                     tris = _primitives(data, dol + plist, blen, layout)
                     if tris:
-                        draws.append(Draw(tex, tris, mtx, overlay=overlay))
+                        second = channel1 if (tev & 0xff) == 0xca else overlay
+                        draws.append(Draw(tex, tris, mtx, overlay=second, tev=tev))
                         overlay = None
-        meshes.append(Mesh(name, positions, normals, uvs, draws, tpl_names, colors=colors))
+        meshes.append(Mesh(name, positions, normals, uvs, draws, tpl_names, colors=colors, uvs1=uvs1))
     return Model(meshes)
 
 
@@ -412,11 +423,11 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
             tex_index[tex] = len(gtextures) - 1
         return tex_index[tex]
 
-    def material(tex: int | None, decal: int = 0, see_through: bool = False, glow: bool = False) -> int:
+    def material(tex: int | None, decal: int = 0, see_through: bool = False, glow: bool = False, masked: tuple | None = None) -> int:
         """`see_through` when the draw's own vertex colours carry alpha below 1:
         the game fades those polygons (the mown stripes on a field are painted at
         a third of full strength), which an OPAQUE material would throw away."""
-        key = (tex, decal, see_through, glow)
+        key = (tex, decal, see_through, glow, masked)
         if key in mat_for:
             return mat_for[key]
         kind = tex_modes.get(tex, "opaque")
@@ -447,6 +458,10 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
             # sun rays). How strong the game draws it is set in code; a third is a guess.
             extras["blend"] = "add"
             extras["dim"] = 0.35
+        if masked:
+            # Standard glTF still has the single-map fallback. Viewers that
+            # know C3 can sample both originals, each with its own coordinates.
+            extras["maskedLayer"] = {"mask": gltf_texture(masked[0]), "color": gltf_texture(masked[1])}
         if extras:
             mat["extras"] = extras
         materials.append(mat)
@@ -495,7 +510,8 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
                  for i, d in enumerate(m.draws)]
         for di, d in enumerate(m.draws):
             vmap: dict[tuple, int] = {}
-            pos, nrm, uv, col, idx = [], [], [], [], []
+            pos, nrm, uv, uv1, col, idx = [], [], [], [], [], []
+            masked = d.masked if d.masked and all(t in textures for t in d.masked) and m.uvs1 else None
             joints, weights = [], []
             has_n = any(v[1] is not None for tri in d.tris for v in tri) and m.normals
             has_t = any(v[2] is not None for tri in d.tris for v in tri) and m.uvs
@@ -520,6 +536,8 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
                         if has_t:
                             t = m.uvs[key[2]] if key[2] is not None and key[2] < len(m.uvs) else (0.0, 0.0)
                             uv.append(t)
+                        if masked:
+                            uv1.append(m.uvs1[key[4]])
                         if has_c:
                             c = m.colors[key[3]] if key[3] is not None and key[3] < len(m.colors) else (1.0, 1.0, 1.0, 1.0)
                             col.append(c)
@@ -534,6 +552,9 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
                 attrs["NORMAL"] = add_accessor(add_view(b"".join(struct.pack("<fff", *_unit(n)) for n in nrm), 34962), len(nrm), 5126, "VEC3")
             if has_t:
                 attrs["TEXCOORD_0"] = add_accessor(add_view(b"".join(struct.pack("<ff", *t) for t in uv), 34962), len(uv), 5126, "VEC2")
+            if masked:
+                coords = b"".join(struct.pack("<ff", *t) for t in uv1)
+                attrs["TEXCOORD_1"] = add_accessor(add_view(coords, 34962), len(uv1), 5126, "VEC2")
             if has_c:
                 attrs["COLOR_0"] = add_accessor(add_view(b"".join(struct.pack("<4f", *c) for c in col), 34962), len(col), 5126, "VEC4")
             if mi == skinned_mesh:
@@ -542,7 +563,7 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
             iblob = b"".join(struct.pack("<I", i) for i in idx)
             faded = has_c and any(c[3] < 0.99 for c in col)
             prims.append({"attributes": attrs, "indices": add_accessor(add_view(iblob, 34963), len(idx), 5125, "SCALAR"),
-                          "material": material(d.texture, levels[di], faded, glows[di]), "mode": 4})
+                          "material": material(d.texture, levels[di], faded, glows[di], masked), "mode": 4})
         if prims:
             meshes.append({"name": m.name, "primitives": prims})
             nodes.append({"mesh": len(meshes) - 1, "name": m.name})

@@ -515,7 +515,14 @@ class Store:
             for d in mm.draws:
                 if d.overlay is None or d.texture is None or not (d.texture < len(texs) and d.overlay < len(texs)):
                     continue
-                key = (d.texture, d.overlay)
+                # C3 DisplayObject.c reads mode nibbles low to high. 0xCA
+                # takes alpha from an intensity map and colour from UV1.
+                # Wide rings can consist almost entirely of opaque texels.
+                tiled = ((d.tev & 0xff) == 0xca
+                         and texs[d.texture][1].fmt in (0, 1) and mm.uvs1
+                         and all(len(v) > 4 and v[4] is not None and v[4] < len(mm.uvs1)
+                                 for tri in d.tris for v in tri))
+                key = (d.texture, d.overlay, bool(tiled))
                 if key not in made:
                     mt, pt = texs[d.texture][1], texs[d.overlay][1]
                     mask = mt.decode_rgba(data)
@@ -523,7 +530,8 @@ class Store:
                     grey = all(abs(mask[i] - mask[i + 1]) < 12 and abs(mask[i] - mask[i + 2]) < 12 for i in range(0, len(mask), 4))
                     black = sum(1 for i in range(0, len(mask), 4) if mask[i] < 16)
                     # an all-black first stage is a black object with a reflection over it (the Chain Chomp), not a mask
-                    if not grey or black < n * 0.25 or max(mask[0::4]) < 128 or modes.get(d.texture) not in ("opaque", "add", "beam"):
+                    if not tiled and (not grey or black < n * 0.25 or max(mask[0::4]) < 128
+                                      or modes.get(d.texture) not in ("opaque", "add", "beam")):
                         made[key] = -1
                     else:
                         pic = pt.decode_rgba(data)
@@ -539,6 +547,11 @@ class Store:
                         pngs[made[key]] = gx.to_png(mt.width, mt.height, bytes(out))
                         modes[made[key]] = "alpha"
                 if made[key] >= 0:
+                    if tiled:
+                        if d.overlay not in pngs:
+                            picture = texs[d.overlay][1]
+                            pngs[d.overlay] = gx.to_png(picture.width, picture.height, picture.decode_rgba(data))
+                        d.masked = (d.texture, d.overlay)
                     d.texture, d.overlay = made[key], None
 
     # -------------------------------------------------------------- songs --

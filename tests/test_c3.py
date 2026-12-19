@@ -102,3 +102,28 @@ def test_glb_materials_carry_the_composite_mode():
     assert "extras" not in base and base.get("alphaMode", "OPAQUE") == "OPAQUE"
     assert decal["extras"] == {"decal": 1, "blend": "add"} and decal["alphaMode"] == "BLEND"
     assert len(doc["images"]) == 2      # one per texture, not one per material
+
+
+def test_independent_texture_coordinates():
+    import json
+    import struct
+    # Same first corner except for its UV1 index on the second triangle.
+    layout = c3._vertex_layout(0x3ccc)
+    corners = [(0, 0, 0, 0), (1, 0, 1, 1), (2, 0, 2, 2),
+               (0, 0, 0, 3), (2, 0, 2, 2), (1, 0, 1, 1)]
+    data = b"\x90\x00\x06" + b"".join(struct.pack(">4H", *c) for c in corners)
+    tris = c3._primitives(data, 0, len(data), layout)
+    assert tris[1][0] == (0, None, 0, 0, 3)
+    mesh = c3.Mesh("test", [(0, 0, 0), (1, 0, 0), (0, 0, 1)], [], [(0, 0), (1, 0), (0, 1)],
+                   [c3.Draw(2, tris, masked=(0, 1))], uvs1=[(0, 0), (2, 0), (0, 2), (4, -1)])
+    glb = c3.to_glb(c3.Model([mesh]), {0: b"mask", 1: b"colour", 2: b"fallback"}, tex_modes={2: "alpha"})
+    end = 20 + struct.unpack_from("<I", glb, 12)[0]
+    doc = json.loads(glb[20:end])
+    prim = doc["meshes"][0]["primitives"][0]
+    uv1 = doc["accessors"][prim["attributes"]["TEXCOORD_1"]]
+    assert uv1["count"] == 4
+    offset = doc["bufferViews"][uv1["bufferView"]]["byteOffset"]
+    assert struct.unpack_from("<ff", glb, end + 8 + offset + 24) == (4, -1)
+    mat = doc["materials"][prim["material"]]
+    assert mat["extras"]["maskedLayer"] == {"mask": 1, "color": 2}
+    assert mat["pbrMetallicRoughness"]["baseColorTexture"]["index"] == 0

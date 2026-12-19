@@ -9,6 +9,7 @@
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
   import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
+  import { restoreMaskedLayers } from './maskedLayers.js'
   import { urls, type BankInfo, type ModelInfo } from './api'
 
   let { entry, models, banks = [], parts = [], variants = [], bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry: number }[]; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean } = $props()
@@ -171,9 +172,15 @@
   let lastParts = ''
   $effect(() => { const key = parts.join(','); if (entry !== lastEntry || key !== lastParts) { if (entry !== lastEntry) { bank = ''; variant = undefined } lastEntry = entry; lastParts = key; left = defaultPart('L'); right = defaultPart('R') } })
 
+  // Restore the independent mask and texture coordinates before dressing
+  // the main model and any instanced props.
+  function modelLoader() {
+    return new GLTFLoader().register(() => ({ name: 'C3MaskedLayers', afterRoot: restoreMaskedLayers }))
+  }
+
   function load(e: number, s: number, b: string, p: string, v?: number, k?: number) {
     msg = 'loading…'
-    new GLTFLoader().load(whole ? urls.scene(e) : urls.glb(e, s, b || undefined, p || undefined, v, k), g => {
+    modelLoader().load(whole ? urls.scene(e) : urls.glb(e, s, b || undefined, p || undefined, v, k), g => {
       if (root) scene.remove(root)
       root = g.scene; scene.add(root)
       const tris = dress(root)
@@ -201,7 +208,7 @@
       const k = keyOf(p)
       if (propRoots.has(k)) continue
       const holder = new THREE.Group(); holder.userData.mixers = []; propRoots.set(k, holder); scene.add(holder)
-      new GLTFLoader().load(p.url, g => {
+      modelLoader().load(p.url, g => {
         if (propRoots.get(k) !== holder) return
         const c = g.animations.find(a => IDLE.test(a.name)) ?? g.animations[0]
         for (const at of p.instances ?? [null]) {
@@ -244,9 +251,18 @@
           const decal = (std.userData?.decal ?? 0) as number
           if (decal) {
             mat.polygonOffset = true
-            mat.polygonOffsetFactor = -1
-            mat.polygonOffsetUnits = -decal
+            mat.polygonOffsetFactor = 0
+            // Order the flat layers without writing biased depth over the
+            // slightly raised turf rims. Keep the real field depth for props.
+            mat.polygonOffsetUnits = -2
+            mat.transparent = true
+            mat.depthWrite = false
+            mat.forceSinglePass = true
             m.renderOrder = decal
+          }
+          if (std.userData?.maskedLayer) {
+            mat.depthWrite = false
+            mat.forceSinglePass = true
           }
           if (std.userData?.blend === 'add') {
             // paint on a black ground: the console added it to what was underneath
