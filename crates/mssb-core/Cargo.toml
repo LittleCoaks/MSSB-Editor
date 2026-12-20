@@ -1,0 +1,24 @@
+[package]
+name = "mssb-core"
+version.workspace = true
+description = "Mario Superstar Baseball: disc images, LZSS, ZZZZ.dat and its records, REL packing, ISO writing"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+nod.workspace = true
+object.workspace = true
+sha1.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+png.workspace = true
+zip.workspace = true
+jpeg-encoder.workspace = true
+symphonia.workspace = true
+encoding_rs.workspace = true
+ureq = "3"
+
+[dev-dependencies]
+object = { workspace = true, features = ["write"] }

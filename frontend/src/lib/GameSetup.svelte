@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { app } from './state.svelte'
-  import { api, native, kb, pollJob, type EmulatorState, type FsListing, type Job } from './api'
+  import { api, native, onDropPaths, kb, pollJob, type EmulatorState, type FsListing, type Job } from './api'
 
   // updates
   let updBusy = $state(false)
@@ -58,17 +58,12 @@
   function join(dir: string, name: string) { return !dir ? name : (dir.endsWith('\\') || dir.endsWith('/') ? dir + name : dir + '/' + name) }
   async function pick(kind: 'iso' | 'folder') {
     const n = native()
-    if (!n) { msg = 'File dialogs open only in the desktop window. In a browser tab, use the explorer below or type the path.'; return }
+    if (!n) { msg = 'File dialogs are not available here. Use the explorer below or type the path.'; return }
     const p = kind === 'iso' ? await n.pick_iso() : await n.pick_folder()
     if (p) use(p)
   }
-  function drop(e: DragEvent) {
-    e.preventDefault(); over = false
-    const f: any = e.dataTransfer?.files[0]
-    const p = f?.pywebviewFullPath || f?.path
-    if (p) use(p)
-    else msg = 'This browser does not reveal dropped file paths. Use the explorer below, or run the desktop window.'
-  }
+  function drop(e: DragEvent) { e.preventDefault(); over = false }
+  onMount(() => onDropPaths(ps => { if (ps.length) use(ps[0]) }, on => (over = on)))
   async function extract(only: string) {
     try {
       const { job } = await api.dumpGame(only)
@@ -86,7 +81,7 @@
   }
   async function pickEmu() {
     const n = native()
-    if (!n) { emuMsg = 'File dialogs open only in the desktop window. In a browser tab, type the path.'; return }
+    if (!n) { emuMsg = 'File dialogs are not available here. Type the path.'; return }
     const p = await n.pick_folder()
     if (p) setEmu(p)
   }

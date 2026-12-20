@@ -1,10 +1,11 @@
 name: Release
 
-# Tag a commit `vX.Y` or `vX.Y.Z` (matching zzzzdat/version.py) and push the
-# tag: this builds the Windows installer and the macOS disk image and
-# publishes them as a GitHub Release. The editor's updater looks at the newest
-# release. Bump zzzzdat/version.py and pyproject.toml *before* tagging -- the
-# first job checks they agree with the tag and stops if they do not.
+# Tag a commit `vX.Y.Z` matching the workspace version in Cargo.toml and push
+# the tag: this builds the Windows installer, the macOS disk image and the
+# Linux AppImage and .deb with the Tauri bundler, and publishes them as a
+# GitHub Release. The editor's update check looks at the newest release.
+# Bump `version` under [workspace.package] in Cargo.toml *before* tagging --
+# the first job checks it agrees with the tag and stops if it does not.
 on:
   push:
     tags: ["v*"]
@@ -13,69 +14,86 @@ permissions:
   contents: write
 
 jobs:
-  windows:
-    name: Windows installer
-    runs-on: windows-latest
+  version:
+    name: The tag matches the version
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - run: pip install ".[build]"
-      - name: Check the tag matches the version (v0.1 and 0.1.0 count as the same)
-        run: python -c "import sys; from zzzzdat.version import VERSION, parse; t='${{ github.ref_name }}'; ok = parse(t) == parse(VERSION); print(t, 'vs', VERSION, 'ok' if ok else 'MISMATCH'); sys.exit(0 if ok else 1)"
-      - run: python native/build_hvqm4.py
-      - name: Install NSIS (no longer on the runner image)
-        shell: pwsh
+      - name: Compare (v0.5 and 0.5.0 count as the same)
         run: |
-          choco install nsis -y --no-progress
-          if ($LASTEXITCODE -ne 0) { choco install nsis -y --no-progress --force }
-          $m = Get-ChildItem "C:\Program Files (x86)\NSIS\makensis.exe", "C:\Program Files\NSIS\makensis.exe", "C:\ProgramData\chocolatey\bin\makensis.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $m) { throw "makensis not found after installing NSIS" }
-          & $m.FullName /VERSION
-      - run: python build.py --installer
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-installer
-          path: dist/MSSB Editor Setup *.exe
+          tag="${GITHUB_REF_NAME#v}"
+          ver=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          norm() { echo "$1" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 }'; }
+          echo "tag $tag, Cargo.toml $ver"
+          test "$(norm "$tag")" = "$(norm "$ver")" || { echo "::error::tag $GITHUB_REF_NAME does not match version $ver in Cargo.toml"; exit 1; }
 
-  macos:
-    name: macOS disk image
-    runs-on: macos-latest
+  bundle:
+    name: Bundle (${{ matrix.os }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.13"
-      - run: pip install ".[build]" pillow
-      - run: python native/build_hvqm4.py
-      - run: python tools/make_icon.py
-      - run: python build.py --installer
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the UI
+        working-directory: frontend
+        run: npm ci && npm run build
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux packages for the Tauri webview
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+      - name: Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Bundle
+        working-directory: crates/mssb-editor
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            cargo tauri build --target universal-apple-darwin
+          else
+            cargo tauri build
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-dmg
-          path: dist/MSSB Editor *.dmg
+          name: bundle-${{ runner.os }}
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/deb/*.deb
+          if-no-files-found: error
 
   publish:
     name: Publish the release
-    needs: [windows, macos]
+    needs: bundle
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: assets
+          merge-multiple: true
       - name: Publish the installers on the release (created here, or made by hand on GitHub)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -R assets
+          # the bundles' names have spaces ("MSSB Editor_0.5.0_x64-setup.exe")
+          mapfile -t files < <(find assets -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \))
+          printf '%s\n' "${files[@]}"
           if gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "${{ github.ref_name }}" assets/windows-installer/* assets/macos-dmg/* --clobber --repo "${{ github.repository }}"
+            gh release upload "${{ github.ref_name }}" "${files[@]}" --clobber --repo "${{ github.repository }}"
             # GitHub turns a published release into a draft when the tag it
-            # points at is deleted, which is what moving a tag does, so the
-            # release found here may be one nobody can download until it is
-            # published again
+            # points at is deleted, which is what moving a tag does
             gh release edit "${{ github.ref_name }}" --draft=false --repo "${{ github.repository }}"
           else
-            gh release create "${{ github.ref_name }}" assets/windows-installer/* assets/macos-dmg/* --repo "${{ github.repository }}" --title "MSSB Editor ${{ github.ref_name }}" --generate-notes
+            gh release create "${{ github.ref_name }}" "${files[@]}" --repo "${{ github.repository }}" --title "MSSB Editor ${{ github.ref_name }}" --generate-notes
           fi

@@ -86,12 +86,8 @@
   <div class="dim">loading…</div>
 {:else if !info.ready}
   <div class="card">
-    {#if !info.helper}
-      <p class="warn" style="margin:0">The movie decoder helper is not built. Run <code>python native/build_hvqm4.py</code> (needs clang or gcc) and restart; see the README's Movies section.</p>
-    {:else}
-      <p class="dim" style="margin:0 0 8px">Movies are decoded once into the cache (a few seconds for the short ones, under a minute for the intro), then play here.</p>
+      <p class="dim" style="margin:0 0 8px">Movies are decoded once into the cache (a few seconds even for the intro), then play here.</p>
       <div class="row"><button class="primary" onclick={prepare} disabled={busy}>{busy ? `decoding… ${Math.round(progress * 100)}%` : 'Decode movie'}</button>{#if msg}<span class="warn">{msg}</span>{/if}</div>
-    {/if}
   </div>
 {:else}
   <div class="row" style="margin-bottom:8px">

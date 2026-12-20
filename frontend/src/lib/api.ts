@@ -1,4 +1,4 @@
-// Typed wrappers over the Python server's JSON API.
+// Typed wrappers over the app's JSON API (crates/mssb-editor/src/routes).
 
 export interface EntrySummary {
   id: number; offset: number; disc_size: number; size: number; compressed: boolean;
@@ -155,9 +155,27 @@ export const urls = {
   raw: (id: number) => `/api/entry/${id}/raw`,
 }
 
-// Native dialogs when running inside the pywebview window.
+// Native file dialogs: the desktop app answers these routes with the picked path (null when cancelled).
 type Native = { pick_iso(): Promise<string | null>; pick_folder(): Promise<string | null>; pick_audio(): Promise<string | null> }
-export const native = (): Native | null => (window as any).pywebview?.api ?? null
+const pick = (what: string) => async () => (await j<{ path: string | null }>('/api/native/' + what, { method: 'POST' })).path
+const nativeApi: Native = { pick_iso: pick('pick_iso'), pick_folder: pick('pick_folder'), pick_audio: pick('pick_audio') }
+export const native = (): Native | null => nativeApi
+
+// Files dropped on the window: the app sends their paths as an `mssb-drop` event
+// (the page itself never sees a dropped file's path). Returns the unsubscribe.
+// `over` hears whether files are being dragged over the window, for the drop zone's highlight.
+export function onDropPaths(f: (paths: string[]) => void, over?: (on: boolean) => void): () => void {
+  const h = (e: Event) => { over?.(false); f((e as CustomEvent<string[]>).detail) }
+  const on = () => over?.(true), off = () => over?.(false)
+  window.addEventListener('mssb-drop', h)
+  window.addEventListener('mssb-dragover', on)
+  window.addEventListener('mssb-dragleave', off)
+  return () => {
+    window.removeEventListener('mssb-drop', h)
+    window.removeEventListener('mssb-dragover', on)
+    window.removeEventListener('mssb-dragleave', off)
+  }
+}
 
 export const kb = (n: number) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B'
 export const hex = (n: number, w = 8) => '0x' + n.toString(16).padStart(w, '0')

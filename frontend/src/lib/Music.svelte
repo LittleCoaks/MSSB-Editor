@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { app } from './state.svelte'
-  import { api, urls, kb, native, pollJob, type MusicInfo, type Track, type Job } from './api'
+  import { api, urls, kb, native, onDropPaths, pollJob, type MusicInfo, type Track, type Job } from './api'
 
   let info = $state<MusicInfo | null>(null)
   let file = $state<File | null>(null)
@@ -29,6 +29,8 @@
     const f = e.dataTransfer?.files[0]
     if (f) chose(f, null)
   }
+  onMount(() => onDropPaths(ps => { if (ps.length) chose(null, ps[0]) }, on => (over = on)))
+
   async function install() {
     if (!file && !filePath) return
     const fd = new FormData()

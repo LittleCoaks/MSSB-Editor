@@ -4,8 +4,9 @@ Browse, view and extract the assets packed inside `ZZZZ.dat`, the 450 MB
 archive that holds nearly all of Mario Superstar Baseball's data, with editing
 and custom-music support on the roadmap. Every release of the game works: the
 American (GYQE01), European (GYQP01) and Japanese (GYQJ01) discs and both
-kiosk demos - see [Versions of the game](#versions-of-the-game). Pure Python
-3.10+; the only optional dependency is pywebview for the desktop window.
+kiosk demos - see [Versions of the game](#versions-of-the-game). The editor
+is a Tauri v2 desktop app written in Rust. Building it needs Rust and Node.js;
+ffmpeg is optional, for MP4 export.
 
 The archive has **no table of contents**. Most assets are described by a
 16-byte descriptor baked into `main.dol` or one of the RELs; this tool finds
@@ -21,8 +22,8 @@ See [Format notes](#format-notes) below.
 ## The interface
 
 The UI is a Svelte + TypeScript app in `frontend/`, built into
-`zzzzdat/ui/dist` (checked in, so nothing but Python is needed to run it).
-It is organised for people who are not reverse engineers:
+`frontend/dist` (not committed, so build it before the app). It is organised
+for people who are not reverse engineers:
 
 - **Home** - game status in plain words and the three things people come for:
   browse assets, change the music, movies & sounds.
@@ -48,10 +49,16 @@ To work on the UI:
 
 ```bash
 cd frontend
-npm install
-npm run dev        # Vite dev server with hot reload, proxying /api to the Python server on 8420
-npm run build      # writes zzzzdat/ui/dist (commit the result)
+npm ci
+npm run build      # writes frontend/dist
 npm run check      # svelte-check / tsc
+```
+
+For UI work, start the development backend and the Vite server in two terminals:
+
+```bash
+cargo run --release -p mssb-editor --example dev_server   # plain HTTP on 127.0.0.1:8460, development only
+cd frontend && npm run dev                                 # Vite with hot reload, proxying /api to 8460
 ```
 
 **Browse assets** also carries an archive map: a strip of ZZZZ.dat with every
@@ -66,10 +73,10 @@ What is still to do is kept in [TODO.md](TODO.md).
 ## Setup: choosing the game
 
 The editor needs your copy of the game, chosen once on the **Game** page (or
-with `python -m zzzzdat game <path>`), and saved in `config.json` next to the
-program. Any of these works:
+with `mssbtool editor game <path>`), and saved in `config.json` in the data
+folder (see [Layout](#layout)). Any of these works:
 
-- a **.iso / .gcm image** - drag it onto the Game page (desktop window), use
+- a **.iso / .gcm image** - drag it onto the Game page, use
   *Browse for ISO...*, pick it in the in-page file explorer, or type the path.
   Everything can be viewed straight out of the image; nothing is extracted.
 - an **extracted folder** - Dolphin's *Extract Files* layout (`files/` and
@@ -87,9 +94,8 @@ not required: the index ships with the program, and a rebuild decompresses the
 RELs out of `aaaa.dat` itself (symbol names are only added when the decomp repo
 is present as a sibling `MSSB Decomp` folder or via `MSSB_DECOMP`).
 
-Drag-and-drop of paths and the native Browse dialogs work in the desktop
-window; a plain browser tab cannot see dropped file paths, so it gets the
-in-page explorer instead.
+Drag-and-drop of paths and the native Browse dialogs work in the app. The
+in-page explorer is there when a native dialog is not available.
 
 ## Versions of the game
 
@@ -107,14 +113,14 @@ The disc's six-character id names the build; both kiosk demos call themselves
 They are all the same engine: the same archive format, the same descriptor
 tables, the same 54 character slots. What differs is *where* those tables sit
 in `main.dol`, because the code around them is a different size in each
-region. Nothing is written down per version - `zzzzdat/layout.py` finds the
+region. Nothing is written down per version - `crates/mssb-core/src/layout.rs` finds the
 tables in whatever DOL it is given (the RELs' descriptors in `aaaa.dat`, the
 ARAM chunk and the character sub-file table, the master, stadium and MusyX
 tables, the streamed-music table, and the small slot/glove/event tables, which
 hold the same values everywhere and so can simply be searched for). Run
 
 ```bash
-python -m zzzzdat tables
+mssbtool editor tables
 ```
 
 to see what it found for the game you have selected.
@@ -137,26 +143,31 @@ Two things are American-only, and degrade quietly elsewhere:
 
 ## Usage
 
+The command line is `mssbtool`, in `crates/mssbtool`. Its `editor` commands
+take the same arguments as before. From the repository root, run them with
+`cargo run --release -p mssbtool -- editor <cmd>`. After `cargo build --release`,
+`target/release/mssbtool editor <cmd>` runs the same commands.
+
+The desktop app opens with `cargo run --release -p mssb-editor` (see
+[Desktop app and packaging](#desktop-app-and-packaging)). There is no separate
+server command.
+
 ```bash
-cd "MSSB Editor"
-pip install pywebview              # optional: needed for the desktop window
-python -m zzzzdat                  # desktop window (same as `python -m zzzzdat app`)
-python -m zzzzdat serve            # or the web UI in your browser at http://127.0.0.1:8420/
-python -m zzzzdat list             # all entries
-python -m zzzzdat list --kind textures --module menus
-python -m zzzzdat info 8           # sections, textures, references
-python -m zzzzdat hexdump 8 --offset 0x48f40 --length 0x80
-python -m zzzzdat extract 8 --png  # -> extracted/0008_06cfd000_dol_StadiumFiles.bin (+ PNGs)
-python -m zzzzdat extract-all --png
-python -m zzzzdat textures 8       # only the PNGs
-python -m zzzzdat wav 10005        # decode audio to WAV (disc music, or DSP streams inside an entry)
-python -m zzzzdat extract 89 --wav
-python -m zzzzdat model 893 --format all    # glTF (.glb), COLLADA (.dae) and OBJ+MTL+PNG of "First Found Mario"
-python -m zzzzdat extract-all --model glb
-python -m zzzzdat soundfont 32     # the instrument bank as a SoundFont 2 bank (.sf2)
-python -m zzzzdat layout           # coverage map of the archive
-python -m zzzzdat index            # rebuild this game's index (~3 min; --no-scan for ~40 s)
-python -m zzzzdat tables           # where this build keeps its descriptor tables
+mssbtool editor list             # all entries
+mssbtool editor list --kind textures --module menus
+mssbtool editor info 8           # sections, textures, references
+mssbtool editor hexdump 8 --offset 0x48f40 --length 0x80
+mssbtool editor extract 8 --png  # -> extracted/0008_06cfd000_dol_StadiumFiles.bin (+ PNGs)
+mssbtool editor extract-all --png
+mssbtool editor textures 8       # only the PNGs
+mssbtool editor wav 10005        # decode audio to WAV (disc music, or DSP streams inside an entry)
+mssbtool editor extract 89 --wav
+mssbtool editor model 893 --format all    # glTF (.glb), COLLADA (.dae) and OBJ+MTL+PNG of "First Found Mario"
+mssbtool editor extract-all --model glb
+mssbtool editor soundfont 32     # the instrument bank as a SoundFont 2 bank (.sf2)
+mssbtool editor layout           # coverage map of the archive
+mssbtool editor index            # rebuild this game's index (~3 min; --no-scan for ~40 s)
+mssbtool editor tables           # where this build keeps its descriptor tables
 ```
 
 Extracted files land in `extracted/` (git-ignored). Names are
@@ -168,7 +179,7 @@ asks for something decoded also writes the entry's own bytes, except for a
 MusyX group: its `.grp` says nothing the WAVs and the SoundFont do not, so it
 is left out (`--raw` and the "Raw file" download still write it).
 
-The web UI lists every entry with filters and sorting, and shows per entry:
+The app lists every entry with filters and sorting, and shows per entry:
 the descriptor, which executables reference it, the container's sections,
 every decoded texture (click for full size), a model tab with a textured 3D
 viewer (three.js, orbit/zoom/pan, W/A/S/D to fly the camera and its pivot
@@ -187,7 +198,7 @@ produced from the user's own copy after a game is selected:
 - thumbnails are made the first time a page asks for one and kept in
   `cache/<game>/thumbs/` (only the Characters and Stadiums lists show them, so
   it is a few dozen images; a replaced entry's thumbnail is rebuilt, and
-  `zzzzdat thumbs` fills the whole cache up front if you want it warm);
+  `mssbtool editor thumbs` fills the whole cache up front if you want it warm);
 - full-size textures, WAVs and models are decoded on demand into `cache/`.
 
 `cache/` can be deleted at any time.
@@ -210,8 +221,8 @@ chunk can't grow, since the game loads the chunk whole, and the editor refuses
 a replacement that would not fit, as the build would.
 
 **Build** (top right) runs `python build.py` in the checkout and shows its
-output; the packaged editor uses the Python on PATH. **Play** then starts the
-built ISO.
+output. That needs Python on PATH, because the checkout's build script is
+Python. **Play** then starts the built ISO.
 
 Changes to the game's code (character clones, table edits) belong in the
 checkout's C source, so the editor doesn't make them there. The files no
@@ -231,18 +242,18 @@ path is set on the Game page and kept in `config.json` as `"dolphin"`.
 ## Editing: replacing files
 
 With ZZZZ.dat and aaaa.dat in the game folder (*Prepare for editing* on the
-Game page, or `python -m zzzzdat dump --only ZZZZ.dat,aaaa.dat`) any indexed
+Game page, or `mssbtool editor dump --only ZZZZ.dat,aaaa.dat`) any indexed
 entry can be replaced with new raw contents, from the Details tab of an asset
 or from the command line:
 
 ```bash
-python -m zzzzdat replace 893 my_mario_pack.bin   # entry id + file with the raw (decompressed) contents
-python -m zzzzdat modified                        # what has been replaced
-python -m zzzzdat restore-entry 893               # undo
+mssbtool editor replace 893 my_mario_pack.bin   # entry id + file with the raw (decompressed) contents
+mssbtool editor modified                        # what has been replaced
+mssbtool editor restore-entry 893               # undo
 ```
 
-`zzzzdat/edit.py` compresses the data with the entry's original LZSS settings
-(`zzzzdat/lzss.py` now has an encoder; it packs ~3% tighter than the game's
+`crates/mssb-core/src/edit.rs` compresses the data with the entry's original LZSS settings
+(`crates/mssb-core/src/lzss.rs` now has an encoder; it packs ~3% tighter than the game's
 own files and round-trips exactly), writes it in place when it fits the old
 0x800-aligned slot and otherwise appends it to ZZZZ.dat, then repoints every
 descriptor that references the entry: in `main.dol` directly (including the
@@ -263,7 +274,7 @@ with no code patches.
 
 ### Character tables
 
-`zzzzdat/chars.py` names the two DOL tables that define the 54 playable
+`crates/mssb-core/src/chars.rs` names the two DOL tables that define the 54 playable
 character slots: the **sub-files table** at `0x800F1D78` (54 slots x 19
 tracks: model, low-detail model, 17 animation banks; colour variants point at the
 same files as their base slot) and the **master descriptors** at
@@ -297,7 +308,7 @@ slot's texture set (the `variant=` query of the `.glb` route).
 
 ### The Characters page
 
-The **Characters** page lists the game's 32 characters (`zzzzdat/roster.py`,
+The **Characters** page lists the game's 32 characters (`crates/mssb-core/src/roster.rs`,
 `/api/roster`): the 54 slots folded onto the 32 character ids the game itself
 uses, so the five Toads are one entry with five colours. Each character shows
 its model (the slot's pack, the low-detail copy and the ARAM body), a colour
@@ -311,7 +322,7 @@ colour and the voice clips under `extracted/characters/<name>/`.
 
 **Where the bat is.** There is no bat file. Every hand container carries,
 after its GeoPalette, a section with version word 0x40001 holding complete
-vertex sets for the hand (`zzzzdat/handpose.py`): the batting hands
+vertex sets for the hand (`crates/mssb-core/src/handpose.rs`): the batting hands
 (`L/R_hand07`, 556 triangles) model the bat as triangles collapsed onto the
 palm, and two of their twelve poses pull it out into a 1.8-unit bat gripped
 in the fist; the simpler `L/R_hand00` hands have three poses (open, holding
@@ -323,7 +334,7 @@ apply the bat pose (`pose=` on the `.glb`/`.dae`/`.obj` routes).
 
 ### The Stadiums page
 
-The **Stadiums** page (`zzzzdat/stadiums.py`, `/api/stadiums`) lists the seven
+The **Stadiums** page (`crates/mssb-core/src/stadiums.rs`, `/api/stadiums`) lists the seven
 parks from the DOL's `StadiumFiles` table (21 descriptors, three per stadium
 in table order: Mario Stadium, Bowser Castle, Wario Palace, Yoshi Park,
 Peach's Garden, DK Jungle, Toy Field; a stadium with fewer files repeats one
@@ -335,16 +346,16 @@ pack (game.rel's `StadiumPropFiles` table) is drawn into the scene one model
 at a time, rigged, each looping its own animation (*animated* toggle):
 scenery the pack's actors place themselves (waves, river, smoke), and the
 instanced props wherever game.rel's placement tables stand a copy
-(`zzzzdat/placement.py`: Mario Stadium's five palms, Bowser Castle's six
+(`crates/mssb-core/src/placement.rs`: Mario Stadium's five palms, Bowser Castle's six
 Thwomps and star panels, Wario Palace's Chain Chomps, sandstorms, bench
 plants and sand stars; Mario Stadium's day and night makes of the boat and
 palm follow the shown file's sky). Props the game only moves from code
 (Piranha Plants, Peach's blocks, barrels, the Klaptrap, Toy Field's panels)
 have no resting place and are left out of the scene; picking the pack shows
 every object on its own, with only that object's animations on offer (a
-bank is bound to the model whose skeleton it moves, and the server drops a
+bank is bound to the model whose skeleton it moves, and the backend drops a
 bank asked for on any other). The props' banks use animType 0x2B (scale +
-rotation + translation, see `anim.py`). The variants are labelled day or night from the sky dome's
+rotation + translation, see `crates/mssb-core/src/anim.rs`). The variants are labelled day or night from the sky dome's
 texture (Mario Stadium: two day files and a night one; Bowser Castle: two
 dark files and a daylight practice field); what separates two day files is
 still unknown. The night look is baked into the geometry: every stadium mesh
@@ -352,7 +363,7 @@ carries per-vertex colours (GX RGB565/RGB8/RGBA4 arrays, now exported as
 glTF COLOR_0), and the night file's average about half the day file's, which
 is where the shadows and lighting live; the skeleton sections only differ in
 object positions. The collision overlay is off until asked for. Each pack also has a collision mesh
-(`zzzzdat/collision.py`): a
+(`crates/mssb-core/src/collision.rs`): a
 `00 NN 43 00` section of NN records, each a run of GX-style primitives
 (u16 kind, u16 n: kind 1 = triangle strip of n triangles, kind 0 = triangle
 list of n triangles) whose points are (x, y, z, u16 surface tag, u16 0). The
@@ -385,47 +396,45 @@ user and the source has no recolour, otherwise the clone shares the
 source's model through the slot table. Sub-items are shared. `--share`
 writes no data at all. The index shows the
 copies under the target character; `restore-character` puts every table and
-in-place byte back exactly. See `zzzzdat/clone.py`.
+in-place byte back exactly. See `crates/mssb-core/src/clone.rs`.
 
 ## Custom music
 
 The [MSSB-Custom-Music](https://github.com/LittleCoaks/MSSB-Custom-Music)
-tool is merged in as `zzzzdat/music/` (its encoder, resampler, DOL
-stream-table reader and installer, unchanged apart from imports; its self-test
-runs with `python -m zzzzdat.music.selftest`). It needs a **writable game
+tool is ported into `crates/mssb-core/src/music/` (its encoder, resampler, DOL
+stream-table reader and installer, with the same behaviour; its tests run
+with `cargo test -p mssb-core`). It needs a **writable game
 dump** with `snd/my_snd_h` and `sys/main.dol`:
 
 ```bash
-python -m zzzzdat game "D:\games\Mario Superstar Baseball.iso"   # or an extracted folder
-python -m zzzzdat dump --only snd/      # extracts snd/ and sys/ beside the ISO (~180 MB) and pairs them
-python -m zzzzdat dump                  # or the whole disc (1.4 GB), the folder Dolphin can boot
-python -m zzzzdat music list
-python -m zzzzdat music install song.mp3 --track mario_01_h.adp
-python -m zzzzdat music restore --track mario_01_h.adp
-python -m zzzzdat music --root "D:\dumps\GYQE01\files" list   # another dump (also sets the game)
+mssbtool editor game "D:\games\Mario Superstar Baseball.iso"   # or an extracted folder
+mssbtool editor dump --only snd/      # extracts snd/ and sys/ beside the ISO (~180 MB) and pairs them
+mssbtool editor dump                  # or the whole disc (1.4 GB), the folder Dolphin can boot
+mssbtool editor music list
+mssbtool editor music install song.mp3 --track mario_01_h.adp
+mssbtool editor music restore --track mario_01_h.adp
+mssbtool editor music --root "D:\dumps\GYQE01\files" list   # another dump (also sets the game)
 ```
 
-Any audio the decoders can open (wav always; mp3/flac/ogg with
-`pip install miniaudio`, more with ffmpeg on PATH) is conformed to 48 kHz
+Any audio the built-in decoder (symphonia) can open is conformed to 48 kHz
 16-bit stereo, encoded to DTK ADPCM (bit-exact decoder, encoder within 0.03 dB
 of Nintendo's `trkmake`), padded with silence to the stock length so the
 console never streams past the end, and written over the track after backing
 up the original once. When the length differs from the DOL's stream table it
-prints the two Gecko writes that repoint it. `pip install numpy` makes
-encoding about 30x faster.
+prints the two Gecko writes that repoint it.
 
 The **Audio** page's *Music* tab does the same with a file drop zone, progress
 bar, a player for every track, and restore buttons.
 
 ## Models
 
-`zzzzdat/c3.py` parses Nintendo CharPipeline (C3) **GeoPalette** sections
+`crates/mssb-core/src/c3.rs` parses Nintendo CharPipeline (C3) **GeoPalette** sections
 (the `0x005BBC61` sections of a container) following roeming's
 MSSB-Export-Models: descriptors, display-object layouts, quantized
 position/normal/UV arrays, display-state lists and GX display-list primitives
 (quads, triangles, strips, fans). Every parseable section is exported as a
 binary glTF with its textures embedded (texture indices in the display states
-index the container's texture table), as COLLADA (`zzzzdat/dae.py`) with the
+index the container's texture table), as COLLADA (`crates/mssb-core/src/dae.rs`) with the
 PNGs beside it, or as OBJ + MTL + PNGs.
 
 **Compositing.** The display states carry no blend mode - every draw in the game
@@ -458,7 +467,7 @@ named parts.
 
 ## Audio
 
-Two ADPCM flavours are decoded to WAV on the fly (`zzzzdat/dsp.py`):
+Two ADPCM flavours are decoded to WAV on the fly (`crates/mssb-core/src/dsp.rs`):
 
 - **Disc music** - the 17 `snd/my_snd_h/*.adp` files are GameCube DTK
   streams (48 kHz stereo, 32-byte frames, XA coefficients, arithmetic as in
@@ -474,54 +483,58 @@ Two ADPCM flavours are decoded to WAV on the fly (`zzzzdat/dsp.py`):
   a placeholder or test stream someone forgot to remove. The sound effects and
   voice lines are in the MusyX groups of the `audioFileTable` series (see below).
 
-## Desktop window and packaging
+## Desktop app and packaging
 
-`python -m zzzzdat app` runs the HTTP server on a random loopback port in a
-background thread and shows the UI in a native window through
-[pywebview](https://pywebview.flowrl.com/) (Edge WebView2 on Windows, WebKit
-elsewhere). Without pywebview installed it falls back to the browser. The page
-and the API are identical in both modes, so everything the browser tab can do,
-the window can do - including downloads, which pywebview cancels unless
-`ALLOW_DOWNLOADS` is set (`zzzzdat/app.py` sets it, and each backend then asks
-where to save).
+The editor is a Tauri v2 app in `crates/mssb-editor`. It has no HTTP server and
+no browser mode. The window loads the UI through a custom `mssb` URL scheme,
+and the same scheme serves the `/api/...` routes. Native file dialogs and file
+drops go through the app. Long jobs (indexing, extraction, building, music
+install) run in the background, and the UI polls their progress.
 
-To ship it as a standalone program:
+To run it from source, build the UI once and then start the app:
 
 ```bash
-pip install pywebview pyinstaller
-python build.py            # -> dist/MSSB Editor/MSSB Editor.exe
+cd frontend && npm ci && npm run build && cd ..
+cargo run --release -p mssb-editor
 ```
 
-`python build.py --installer` goes on to pack that folder into
-`dist/MSSB Editor Setup <version>.exe` with NSIS (`installer/installer.nsi`):
-Program Files, a Start menu entry, an optional desktop shortcut and an
-uninstaller. The installed program keeps its settings and cache in
-`%APPDATA%\MSSB Editor` and writes exports to `Documents\MSSB Editor\extracted`,
-so uninstalling never touches your work. On macOS the same command
-produces `dist/MSSB Editor <version>.dmg` with the .app bundle and an
-Applications shortcut. CI builds the Windows folder and installer on every
-push; pushing a tag `vX.Y.Z` (matching `zzzzdat/version.py`) runs the
-Release workflow, which builds the Windows installer and the macOS disk image
-and publishes them as a GitHub Release.
+To make an installer, install the Tauri CLI and build from the app's folder.
+The UI must be built first, as above:
+
+```bash
+cargo install tauri-cli --version "^2" --locked
+cd crates/mssb-editor
+cargo tauri build
+```
+
+`cargo tauri build` makes an NSIS installer on Windows, a .dmg on macOS, and an
+AppImage and a .deb on Linux.
+
+Releases are made by pushing a tag `vX.Y.Z`, where `X.Y.Z` matches `version`
+under `[workspace.package]` in the root `Cargo.toml`. `.github/workflows/release.yml`
+builds the installers and publishes them as a GitHub Release.
+`.github/workflows/ci.yml` builds the UI, then runs `cargo fmt`, clippy and the
+tests on Linux, Windows and macOS, and a frontend type check.
+
+The installed program keeps its settings and cache in `%APPDATA%\MSSB Editor`
+and writes exports to `Documents\MSSB Editor\extracted`, so uninstalling never
+touches your work. On macOS the output is a .dmg.
 
 **Updates.** The program checks the newest GitHub Release when it starts
-(`zzzzdat/update.py`; a setting on the Game page turns the check off, and a
-button runs it by hand). When a newer version exists a bar appears at the
-top; Install downloads the installer for your platform into the data folder
-and starts it: on Windows the setup upgrades in place, on macOS the disk
-image opens for a drag to Applications. A development checkout only reports
+(`crates/mssb-core/src/update.rs`; a setting on the Game page turns the check
+off, and a button runs it by hand). When a newer version exists a bar appears
+at the top; Install downloads the installer for your platform into the data
+folder and starts it: on Windows the setup upgrades in place, on macOS the disk
+image opens for a drag to Applications. A development build only reports
 updates.
 
-The bundle carries the UI, three.js and the shipped index; the executable
-opens the window when double-clicked and behaves like the CLI when given
-arguments (`"MSSB Editor.exe" list --kind hvqm4`). The icon (a black-and-white
-baseball) is drawn by `tools/make_icon.py`, which writes the browser favicon
-(`frontend/public/favicon.svg`) and the window/executable icon
-(`zzzzdat/ui/icon.ico`, `icon.png`); re-run it and rebuild the frontend after
-changing the drawing. Users pick their
-own ISO or extracted folder on the Game page the first time; `config.json`
-and the cache go to `%APPDATA%\MSSB Editor`, exports to
-`Documents\MSSB Editor\extracted`.
+The app binary opens the window. The command line is a separate program,
+`mssbtool`, with the same `editor` commands as before (for example
+`mssbtool editor list --kind hvqm4`). The app icon (a black-and-white
+baseball) is in `crates/mssb-editor/icons`, and the UI's favicon is
+`frontend/public/favicon.svg`. Users pick their own ISO or extracted folder on
+the Game page the first time; `config.json` and the cache go to
+`%APPDATA%\MSSB Editor`, exports to `Documents\MSSB Editor\extracted`.
 
 ## What is indexed
 
@@ -545,7 +558,7 @@ record a path such as `aram/char/mario/model.dat` or
 `stadium/mario_stadium.dat`, the decomp's C source names the file by a macro
 made from it, and mssb-mods extracts the files into an `assets/` folder under
 the same paths. The editor ships a copy (`index/assets_GYQE01.txt`; refresh
-it with `python tools/update_asset_list.py`, or pass a mssb-dtk checkout) and
+it with `mssbtool editor update-asset-list`, or pass a mssb-dtk checkout) and
 *Browse assets* shows those paths as a folder tree. The streamed music keeps
 its disc path (`snd/my_snd_h/...`). The other builds of the game borrow the
 American names wherever a file sits in the same table slot. What follows is
@@ -558,7 +571,7 @@ layers. The **tables** carry real symbol names in the decomp
 `CommonUIFiles_inGame`, `StadiumPropFiles`...): `index/symbol_names.json`
 records each one with what its index means, the code that reads it and how
 sure that is, plus the symbols still waiting for better evidence. Every
-**file** then gets a path built from its table slot (`zzzzdat/names.py`):
+**file** then gets a path built from its table slot (`crates/mssb-core/src/names.rs`):
 `char/waluigi/model` is `CharacterFiles[11][0]`, `char/waluigi/anim_motb` its
 batting bank (the track's development file name), `char/mario/handpose_batting`
 a hand-pose track, `char/shared/handpose_event_set_03` a shared event set.
@@ -567,12 +580,12 @@ them or their community name (`stadium/...`, `prop/...`, `tex/...`,
 `audio/group_30`); unreferenced files take the name of the file they copy
 (`unreferenced/...`), a cloned slot's own files are `displaced/...`, and the
 few that nothing identifies are `unidentified/<kind>_<offset>`. The path shows
-in the details pane, the search box and `zzzzdat list`.
+in the details pane, the search box and `mssbtool editor list`.
 
 ### What the unreferenced files are
 
-About 40% of the archive is never named by a descriptor. `zzzzdat/twins.py`
-works out what it is when the index is built (or with `python -m zzzzdat
+About 40% of the archive is never named by a descriptor. `crates/mssb-core/src/twins.rs`
+works out what it is when the index is built (or with `mssbtool editor
 annotate`), and the catalog names and groups it accordingly. The offsets below
 are the US build's; they are not written down anywhere, but found as the
 unbroken runs of unreferenced files and then told apart by what is in them
@@ -626,7 +639,7 @@ Index entries are classified by content:
 
 About 9,300 textures are decodable across all entries. Sixty entries carry a
 community name (`index/known_names.json`: the three movies, the stadiums, and
-the "First Found <character>" model files); the web UI and `list` show it in
+the "First Found <character>" model files); the app and `list` show it in
 bold in the name column, and `list --grep` searches it.
 
 ## Format notes
@@ -652,8 +665,8 @@ Big-endian 32-bit words, fields pulled from the low end of a bit buffer.
 `1` + 8 bits = literal; `0` + `lookback_bits` distance + `repeat_bits` length
 = copy `length + 2` bytes from `out[-1 - distance]`. When a field straddles a
 word boundary the leftover bits form the *high* part of the value. This is the
-same scheme as `decompress.py` in the decomp repo; `zzzzdat/lzss.py` is a
-faster, behaviour-identical rewrite. Two parameter sets occur: `0x040B`
+same scheme as the decomp repo's LZSS decompressor; `crates/mssb-core/src/lzss.rs`
+implements it. Two parameter sets occur: `0x040B`
 (R=4, L=11) and `0x050E` (R=5, L=14).
 
 ### AdGCForm fingerprint
@@ -682,7 +695,7 @@ slots are 0. Each section starts with a 32-bit type word:
 
 `ANIMBank` files (the 1,193 standalone `anim` entries and the ANIM sections
 inside character packs) share the 0x007B7960 version word with actors.
-`zzzzdat/anim.py` documents the layout. The important findings: keyframe
+`crates/mssb-core/src/anim.rs` documents the layout. The important findings: keyframe
 settings hold a quaternion (4 x s16, 14 fraction bits) when `animType & 8`
 and a translation (3 x s16, fraction bits from `quantizeInfo`) when
 `animType & 1`; tracks are keyed by bone id; the animation *replaces* the
@@ -718,14 +731,14 @@ the skeleton, skin and animations
 (`/api/entry/<id>/model/<sec>.glb?anim=<entry>:<section>`, same query on the
 `.dae` route). COLLADA writes each sequence as an `<animation_clip>` over
 per-bone matrix channels and names its textures `<model>_tex<n>.png`, which
-"Export model" and `zzzzdat model --format dae` write beside the file.
+"Export model" and `mssbtool editor model --format dae` write beside the file.
 
 ### MusyX sound groups
 
 The game's sound effects run on Factor 5's MusyX engine (the decomp has its
 source under `src/Musyx`). The 48 files of the `audioFileTable` table are
 group files: four sections (project, sample directory, pool, sample data)
-that `sndPushGroup` takes as-is. `zzzzdat/musyx.py` documents the layout;
+that `sndPushGroup` takes as-is. `crates/mssb-core/src/musyx.rs` documents the layout;
 in short, the project's FX table maps a sound-effect id to a macro, the
 macro's `START_SAMPLE` steps name the samples, and the sample directory
 gives each sample's offset, rate, base note, loop and DSP-ADPCM
@@ -734,7 +747,7 @@ that use it, and a button per effect plays its sample. Thirty-four of the
 groups are character voice sets (13 lines each); which character each
 belongs to is not yet known.
 
-Any group also downloads as a **SoundFont 2 bank** (`zzzzdat/sf2.py`,
+Any group also downloads as a **SoundFont 2 bank** (`crates/mssb-core/src/sf2.rs`,
 `/api/entry/<id>/soundfont.sf2`): the samples become the `smpl` chunk and the
 macro / layer / keymap graph becomes preset and instrument zones, so the game's
 instruments open in any sampler. A song group's normal pages land in bank 0 and
@@ -756,19 +769,11 @@ shows such a pair as one stereo player with a stereo WAV download
 ### Movies
 
 The three cutscenes are HVQM4 1.3 (Hudson's codec, 640x448 at 30 fps with
-32 kHz ADPCM audio). Decoding uses Tilka's bit-accurate reverse-engineered
-decoder (LGPL v2+, vendored under `native/hvqm4/` with the changes listed in
-its header and re-applied by `vendor.py`), built into a small helper:
-
-```
-python native/build_hvqm4.py     # needs clang or gcc; on Windows the LLVM
-                                 # component of Visual Studio is enough
-```
-
-The helper (`native/bin/hvqm4dec`) decodes a movie once into the cache as
-back-to-back JPEG frames (TinyJPEG, public domain) with an index, plus the
-audio as WAV; the Movie tab then plays it with the audio element as the
-clock and frames drawn on a canvas.
+32 kHz ADPCM audio). They are decoded in Rust (`crates/mssb-core/src/hvqm4.rs`),
+ported from the decoder in mssb-dtk, so no compiler or helper program is needed.
+The decoded movie goes into the cache (`crates/mssb-core/src/movie.rs`) as
+JPEG frames with an index, plus the audio as WAV; the Movie tab then plays it
+with the audio element as the clock and frames drawn on a canvas.
 
 *Download MP4* turns the decoded movie into one file, built once into the
 cache and then served. With ffmpeg on PATH that is H.264 and AAC, which
@@ -783,8 +788,7 @@ a browser. The button says MJPEG when that is what you will get.
 
 *Export frames + WAV* still writes numbered JPEGs for a manual encode
 (`ffmpeg -framerate 30 -i frame_%05d.jpg -i audio.wav movie.mp4`) or for an
-editor. Without the helper the movies are still listed and their raw `.h4m`
-can be exported. The Windows build ships the helper beside the exe.
+editor.
 
 ### Sequenced songs
 
@@ -792,16 +796,16 @@ The menu themes, jingles and results music are not recordings: they are
 MusyX sequences played on the instrument bank (sound group 31). They live in
 two files referenced from game.rel, a 19-song container and a one-song
 container, and `src/menus/rep_01A0.c` in the decomp shows the menus using
-the first two songs of the 19. `zzzzdat/song.py` documents the arrangement
+the first two songs of the 19. `crates/mssb-core/src/song.rs` documents the arrangement
 layout (an older MusyX version: track table at 0x18, no loop-point table),
 decodes the 4- and 6-byte pattern events and writes standard MIDI files
 with the tempo track and one track per channel at 384 ticks per quarter.
 Program numbers are the bank's instrument slots, so a General MIDI player
 substitutes its own sounds. The Songs tab can also *play* a song:
-`zzzzdat/render.py` resolves each note through the bank's pages, layers,
+`crates/mssb-core/src/render.rs` resolves each note through the bank's pages, layers,
 keymaps and macros to a sample, pitch-shifts it against the sample's base
 note, loops it while the note is held and mixes with velocity, channel
-volume and pan (numpy required). Envelopes and effects are not modelled,
+volume and pan . Envelopes and effects are not modelled,
 so it is a faithful-enough preview rather than the game's mixer. Each song
 also downloads as MIDI or WAV; *Export MIDI* writes them all.
 
@@ -819,7 +823,7 @@ challenge-mode sound cues); anything else is a glyph. With the grid font on,
 which nearly every string switches on first, a word is `ASCII - 0x21` into
 an 11-px grid in ASCII order; with the proportional font, words go through
 bank 0's remap table (its string 7) or, at 0x8000 and above, name a 22-px
-cell directly. `zzzzdat/text.py` decodes them; `zzzzdat/textrender.py`
+cell directly. `crates/mssb-core/src/text.rs` decodes them; `crates/mssb-core/src/textrender.rs`
 draws them with the game's own font pages (the four textures of entry 78,
 once mislabelled a title-screen pack), the icon pack after bank 0, and the
 width, offset and colour tables found in main.dol by their contents. The
@@ -840,14 +844,14 @@ class, weight, captain and star flags, the four menu stat bars, then a
 18-byte line-up records (nine character ids, 0xFF empty, then nine 0x0A
 bytes); 48 are filled, in groups of four per captain in challenge-mode
 order: the full nine, shorter squads, the captain alone, an empty one.
-`zzzzdat/presets.py` parses both; the Stats & line-ups tab shows the stat
+`crates/mssb-core/src/presets.rs` parses both; the Stats & line-ups tab shows the stat
 table, the chemistry grid and the line-ups (`/api/entry/<id>/roster`).
 
 ### Data tab
 
 Every ZZZZ.dat file that is not media gets a Data tab: the bytes in rows of
 a stride guessed from where they repeat (usually a table's record size,
-`zzzzdat/structview.py`), each 4-byte column read as floats when every row
+`crates/mssb-core/src/structview.rs`), each 4-byte column read as floats when every row
 parses as one, else shorts, else bytes; the stride and the reading can be
 changed by hand. It is for looking at the files nothing decodes yet (the
 camera sets, the hand-pose event sets) rather than an answer about them.
@@ -865,7 +869,7 @@ u16 TLUT entries            u8 TLUT format  u8 pad
 ```
 
 All GX formats (I4, I8, IA4, IA8, RGB565, RGB5A3, RGBA8, C4, C8, C14X2, CMPR)
-are decoded and encoded by `zzzzdat/gx.py`. Mip levels follow the base level
+are decoded and encoded by `crates/mssb-core/src/gx.rs`. Mip levels follow the base level
 contiguously, each at the block-rounded size of its dimensions, so a record
 with `mip levels = n` owns `n + 1` levels. A few tables reserve fewer bytes
 than the block-rounded size (the last block row of an odd-sized C8 image runs
@@ -874,7 +878,7 @@ into the next texture) and some records share pixel data.
 ### Dolphin texture packs
 
 Every texture can be exported under the name Dolphin gives it when dumping
-(`zzzzdat/dolphin.py`): `tex1_<w>x<h>[_m]_<hash>[_<palette hash>]_<format>.png`,
+(`crates/mssb-core/src/dolphin.rs`): `tex1_<w>x<h>[_m]_<hash>[_<palette hash>]_<format>.png`,
 the hashes being XXH64 of the base level's raw GX bytes and of the palette,
 `_m` when the mip chain is loaded, and the GX format number at the end.
 Checked against a real Dolphin dump of this game: 100 of 104 dumped names
@@ -900,7 +904,7 @@ goes through the usual replace path (recompress, repoint, backup), so
 
 **Any size.** Ticking "keep the PNG's size" on the Textures tab (or
 `resize=1` on the replace route) gives the texture the image's own
-dimensions instead of resampling it. `zzzzdat/rebase.py` then rebuilds the
+dimensions instead of resampling it. `crates/mssb-core/src/rebase.rs` then rebuilds the
 texture table with new data offsets (mip levels are kept as far as the new
 size allows, records that shared pixels or a palette keep sharing) and
 rebuilds the section container around it: every section addresses its own
@@ -914,57 +918,77 @@ whole; the editor refuses those.
 
 ## Layout
 
-Per-user files (`config.json`, `cache/`, `extracted/`) live in the repository
-root during development and, when frozen, in the platform's app-data folder
-(`%APPDATA%\MSSB Editor`, `~/Library/Application Support/MSSB Editor`,
-`~/.local/share/mssb-editor`); `MSSB_EDITOR_HOME` overrides that. Shipped
-read-only data (the index, the built UI) comes from the bundle. See
-`zzzzdat/paths.py`.
+Per-user files (`config.json`, `cache/`, `extracted/`) live in the platform's
+app-data folder (`%APPDATA%\MSSB Editor`, `~/Library/Application Support/MSSB Editor`,
+`~/.local/share/mssb-editor`); `MSSB_EDITOR_HOME` overrides that. The shipped
+read-only index is found through `MSSB_EDITOR_DATA`, else beside the
+executable, else by walking up from the executable to a folder that has
+`index/GYQE01.json` (development). See `crates/mssb-core/src/config.rs`.
 
-Tests: `pip install pytest` then `pytest`. Unit tests use synthetic data;
-the `game`-marked tests need the American retail build (their entry ids are
-that disc's) and look for it in `MSSB_TEST_GAME`, then the decomp repo's
-`orig/GYQE01`, then the configured game when it is GYQE01, skipping with the
-reason otherwise. `MSSB_GAME=<iso or folder>` overrides config.json for any
-run of the program or a script, without changing the saved setting.
+Tests are Rust. `cargo test --release` runs the unit tests. The tests that need
+the game's code files read them from `MSSB_ORIG_DIR` (an extracted disc with
+`sys/main.dol` and `files/aaaa.dat`) and skip when it is unset. The whole-backend
+check is:
+
+```bash
+MSSB_GAME=<iso or folder> cargo test --release -p mssb-core --test reference
+```
+
+It compares every entry with `tests/reference/GYQE01.json`. The vector tests
+(`crates/*/tests/vec_*.rs`) read the folder named by `MSSB_VECTORS` and skip
+when it is unset.
+
+`MSSB_GAME=<iso or folder>` overrides config.json for any run of the program or
+a script, without changing the saved setting.
+
+The Cargo workspace is at the root: `cargo build --release`.
 
 ```
-zzzzdat/
-  disc.py         find ZZZZ.dat (file or inside the ISO), FST parsing, decomp-repo path
-  versions.py     which build of the game a disc is (USA / Europe / Japan / the kiosk demos)
-  layout.py       find that build's descriptor tables in its main.dol
-  lzss.py         decompressor
-  descriptors.py  scan executables for descriptors, verify, build/load the index
-  formats.py      identify contents: container / textures / HVQM4 / ADPCM / anim bank
-  gx.py           GX texture decoding/encoding + PNG writer
-  png.py          PNG reader (stdlib only) and resampling
-  texedit.py      in-place texture replacement inside an entry
-  dsp.py          DSP-ADPCM and DTK audio decoding + WAV writer
-  hvqm.py         HVQM4 movies through the native helper and the movie cache
-  musyx.py        MusyX sound groups: sfx -> macro -> sample, sample decoding
-  sf2.py          MusyX groups -> SoundFont 2 banks
-  song.py         MusyX sequenced songs -> MIDI
-  text.py         text string tables -> strings (glyph codes and control words)
-  presets.py      the character stat table and preset line-ups
-  structview.py   stride and column guesses for undecoded files (the Data tab)
-  render.py       plays songs with the instrument bank's samples (numpy)
-  c3.py           C3 GeoPalette model parsing, actors, OBJ and glTF export (rigged)
-  dae.py          COLLADA export: geometry, skeleton, skin, animation clips
-  anim.py         ANIM banks and skin files
-  app.py          desktop window (pywebview) around the server
-build.py          PyInstaller one-folder build
-native/hvqm4/     vendored HVQM4 decoder (LGPL) + TinyJPEG + the hvqm4dec driver; native/build_hvqm4.py builds it
-pyproject.toml    package metadata; `pip install -e .` gives a `zzzzdat` command
-  store.py        index + archive + cache + extraction
-  cli.py          command line
-  paths.py        shipped vs per-user locations
-  server/         local HTTP API: router + context + jobs, routes/{static,game,entries,media,music,edit}
-  ui/dist/        the built Svelte UI (served at /)
-  catalog.py      groups entries into characters / stadiums / menus / ... for the UI
-  chars.py        the DOL character tables (54 slots x 19 sub-files, master descriptors)
-  edit.py         replace / restore entries: LZSS encode, write, repoint descriptors, backups
-  clone.py        character cloning on top of edit.py
-index/GYQE01.json the US build's generated index (checked in; rebuild with `index`).
-                  Other builds' indexes are built on first use into the data folder
+crates/
+  mssb-core/      the library: disc images (nod: ISO, RVZ, CISO, ...), FST, LZSS, ZZZZ.dat
+                  extraction and packing, record rewriting, aaaa.dat / REL packing, ISO writing
+  mssb-editor/    the Tauri app: the window, the `mssb` scheme and the /api routes
+  mssbtool/       the command line: `mssbtool editor <cmd>` and the build tools mssb-mods runs
+frontend/         the Svelte + TypeScript UI (npm; builds into frontend/dist)
+index/            GYQE01.json (the US build's index), symbol names, the asset list
+tests/reference/    GYQE01.json, the reference hashes
 extracted/        output folder (ignored)
+
+crates/mssb-core/src/
+  disc.rs         find ZZZZ.dat (file or inside the ISO), FST parsing, decomp-repo path
+  versions.rs     which build of the game a disc is (USA / Europe / Japan / the kiosk demos)
+  layout.rs       find that build's descriptor tables in its main.dol
+  lzss.rs         decompressor
+  index.rs        scan executables for descriptors, verify, build/load the index
+  formats.rs      identify contents: container / textures / HVQM4 / ADPCM / anim bank
+  gx.rs           GX texture decoding/encoding + PNG writer
+  image.rs        PNG reader (stdlib only) and resampling
+  texedit.rs      in-place texture replacement inside an entry
+  dsp.rs          DSP-ADPCM and DTK audio decoding + WAV writer
+  hvqm4.rs        HVQM4 decoder; movie.rs the movie cache; mp4.rs the built-in MP4 muxer
+  musyx.rs        MusyX sound groups: sfx -> macro -> sample, sample decoding
+  sf2.rs          MusyX groups -> SoundFont 2 banks
+  song.rs         MusyX sequenced songs -> MIDI
+  text.rs         text string tables -> strings (glyph codes and control words)
+  presets.rs      the character stat table and preset line-ups
+  structview.rs   stride and column guesses for undecoded files (the Data tab)
+  render.rs       plays songs with the instrument bank's samples
+  c3.rs           C3 GeoPalette model parsing, actors, OBJ and glTF export (rigged)
+  dae.rs          COLLADA export: geometry, skeleton, skin, animation clips
+  anim.rs         ANIM banks and skin files
+  store/          index + archive + cache + extraction
+  catalog.rs      groups entries into characters / stadiums / menus / ... for the UI
+  chars.rs        the DOL character tables (54 slots x 19 sub-files, master descriptors)
+  edit.rs         replace / restore entries: LZSS encode, write, repoint descriptors, backups
+  clone.rs        character cloning on top of edit.rs
+  music/          the custom music installer
+  config.rs       shipped vs per-user locations
+
+crates/mssb-editor/src/
+  main.rs, lib.rs the app: opens the window, serves the mssb scheme
+  ctx.rs          application state and background jobs
+  http.rs         requests and responses for the mssb scheme
+  routes/         one file per group of /api routes
+
+crates/mssbtool/src/editor/   the `mssbtool editor` commands
 ```

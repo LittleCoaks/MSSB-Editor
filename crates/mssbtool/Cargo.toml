@@ -1,0 +1,14 @@
+[package]
+name = "mssbtool"
+version.workspace = true
+description = "Disc tooling for Mario Superstar Baseball mods (used by mssb-mods' build)"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+mssb-core = { path = "../mssb-core" }
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+ureq = "3"

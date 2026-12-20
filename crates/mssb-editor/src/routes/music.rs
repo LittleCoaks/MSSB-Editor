@@ -1,0 +1,172 @@
+//! Custom music: track status, install (as a job), restore (Python routes/music.py).
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use mssb_core::music;
+use serde_json::{json, Map, Value};
+
+use super::arg;
+use crate::ctx::Ctx;
+use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
+
+const READ_ONLY: &str = "the game is read-only; extract it to a folder first";
+
+pub fn get_music(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
+    // refreshing the disc's music entries changes the store, so this takes the write side
+    let mut w = ctx.write();
+    let st = w
+        .as_mut()
+        .ok_or_else(|| ApiError::from(anyhow::Error::new(ctx.no_game())))?;
+    st.refresh_disc_entries();
+    let disc: Vec<(String, u64, u64)> = st
+        .entries
+        .iter()
+        .filter(|e| e.archive == "disc")
+        .map(|e| {
+            let base = e.name.rsplit('/').next().unwrap_or("").to_string();
+            (base, e.id, e.size)
+        })
+        .collect();
+    // a dict comprehension in Python: the last file of a name wins
+    let mut disc_ids: HashMap<String, u64> = HashMap::new();
+    let mut listing: BTreeMap<String, u64> = BTreeMap::new();
+    for (base, id, size) in &disc {
+        disc_ids.insert(base.clone(), *id);
+        listing.insert(base.clone(), *size);
+    }
+    let root = music::game_root();
+    let statuses = match &root {
+        Some(r) => music::status(r)?,
+        None => music::status_from_listing(&listing),
+    };
+    let mut tracks = serde_json::to_value(&statuses)?;
+    if let Value::Array(rows) = &mut tracks {
+        for row in rows.iter_mut() {
+            let entry = row
+                .get("file")
+                .and_then(Value::as_str)
+                .and_then(|f| disc_ids.get(f).copied());
+            if let Value::Object(m) = row {
+                m.insert("entry".into(), json!(entry));
+            }
+        }
+    }
+    let mut out = Map::new();
+    out.insert(
+        "root".into(),
+        json!(root.as_ref().map(|r| r.display().to_string())),
+    );
+    out.insert("tracks".into(), tracks);
+    let backends = music::backends();
+    out.insert("numpy".into(), json!(backends.numpy));
+    out.insert("backends".into(), json!(backends.backends));
+    // symphonia is always there, so the page never offers to install a decoder
+    out.insert("can_install_decoder".into(), json!(false));
+    Resp::json(&Value::Object(out))
+}
+
+pub fn get_music_job(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let job = ctx
+        .jobs
+        .get(p.str("job_id"))
+        .ok_or_else(|| ApiError::not_found("no such job"))?;
+    Resp::json(&job.to_json())
+}
+
+pub fn post_root(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
+    let path = arg(req, "path")
+        .map(str::to_string)
+        .unwrap_or_else(|| req.body_text());
+    let root = music::set_game_root(Path::new(&path))?;
+    ctx.load_store();
+    Resp::json(&json!({ "root": root.display().to_string() }))
+}
+
+pub fn post_restore(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
+    let root = music::game_root().ok_or_else(|| ApiError::bad(READ_ONLY))?;
+    let track = arg(req, "track").unwrap_or("");
+    let mut w = ctx.write();
+    music::restore(&root, track)?;
+    if let Some(st) = w.as_mut() {
+        st.refresh_disc_entries();
+    }
+    Resp::json(&json!({ "ok": true }))
+}
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// A name for the uploaded file in the temp folder (Python: zzzzdat_<uuid>_<name>).
+fn temp_name(file: &str) -> PathBuf {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let base = Path::new(file)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    std::env::temp_dir().join(format!(
+        "zzzzdat_{:x}{:x}{:x}_{base}",
+        std::process::id(),
+        nanos,
+        seq
+    ))
+}
+
+pub fn post_install(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
+    let root = music::game_root().ok_or_else(|| ApiError::bad(READ_ONLY))?;
+    let form = req.form()?;
+    let track: Option<String> = match form.get("track").and_then(Field::text) {
+        Some(t) if !t.is_empty() => Some(t.to_string()),
+        _ => arg(req, "track").map(str::to_string),
+    };
+    // Python: form.get("pad") or req.q("pad", "1"), not in ("0", "false", "")
+    let pad_value = match form.get("pad").and_then(Field::text) {
+        Some(t) if !t.is_empty() => t.to_string(),
+        _ => arg(req, "pad").unwrap_or("1").to_string(),
+    };
+    let pad = !matches!(pad_value.as_str(), "0" | "false" | "");
+    let (src, temporary) = match form.get("file") {
+        Some(Field::File { name, data }) => {
+            let src = temp_name(name);
+            std::fs::write(&src, data).map_err(anyhow::Error::from)?;
+            (src, true)
+        }
+        _ => {
+            let path = form
+                .get("path")
+                .and_then(Field::text)
+                .ok_or_else(|| ApiError::not_found("'path'"))?;
+            let src = PathBuf::from(path);
+            if !src.is_file() {
+                return Err(ApiError::bad(format!("{} not found", src.display())));
+            }
+            (src, false)
+        }
+    };
+    let ctx_ptr = crate::app_ctx();
+    let track_name = track.clone().unwrap_or_default();
+    let mut fields = Map::new();
+    fields.insert("track".into(), json!(track));
+    let job = ctx.jobs.start("music-install", fields, move |job| {
+        let run = || -> anyhow::Result<Value> {
+            let mut w = ctx_ptr.write();
+            let mut progress =
+                |done: usize, total: usize| job.set_progress(done as u64, total as u64);
+            let r = music::install(&src, &root, &track_name, Some(&mut progress), pad)?;
+            if let Some(st) = w.as_mut() {
+                st.refresh_disc_entries();
+            }
+            Ok(serde_json::to_value(r)?)
+        };
+        let out = run();
+        if temporary {
+            let _ = std::fs::remove_file(&src);
+        }
+        out
+    });
+    Resp::json(&json!({ "job": job.id }))
+}
