@@ -5,27 +5,6 @@ on:
   pull_request:
 
 jobs:
-  test:
-    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.10", "3.13"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - run: pip install pytest
-      - name: Build the HVQM4 movie helper
-        run: python native/build_hvqm4.py
-      - name: Unit tests (game-backed tests skip without a game)
-        run: pytest -q
-        env:
-          MSSB_TESTS_NO_GAME: "1"
-
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -35,6 +14,15 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      # the app embeds frontend/dist, so it must be built before the Rust
+      - name: Build the UI
+        working-directory: frontend
+        run: npm ci && npm run build
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -44,11 +32,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Tests (game-backed tests skip without MSSB_ORIG_DIR)
+      - name: Tests (game-backed tests skip without MSSB_GAME)
         run: cargo test --workspace
 
   frontend:
-    name: Frontend builds and matches the committed bundle
+    name: Frontend type check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -61,50 +49,3 @@ jobs:
         working-directory: frontend
       - run: npm run check
         working-directory: frontend
-      - run: npm run build
-        working-directory: frontend
-      - name: The built UI in zzzzdat/ui/dist must be committed
-        run: |
-          git status --porcelain zzzzdat/ui/dist
-          test -z "$(git status --porcelain zzzzdat/ui/dist)" || { echo "::error::zzzzdat/ui/dist is out of date: run 'npm run build' in frontend/ and commit the result"; exit 1; }
-
-  build:
-    name: Windows executable
-    runs-on: windows-latest
-    needs: [test, frontend]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - run: pip install ".[build]"
-      - name: Build the HVQM4 movie helper
-        run: python native/build_hvqm4.py
-      - name: Install NSIS (no longer on the runner image)
-        shell: pwsh
-        run: |
-          choco install nsis -y --no-progress
-          if ($LASTEXITCODE -ne 0) { choco install nsis -y --no-progress --force }
-          $m = Get-ChildItem "C:\Program Files (x86)\NSIS\makensis.exe", "C:\Program Files\NSIS\makensis.exe", "C:\ProgramData\chocolatey\bin\makensis.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $m) { throw "makensis not found after installing NSIS" }
-          & $m.FullName /VERSION
-      - run: python build.py --installer
-      - name: Smoke test the executable
-        shell: pwsh
-        run: |
-          $p = Start-Process -FilePath "dist\MSSB Editor\MSSB Editor.exe" -ArgumentList "serve","--port","8433","--no-browser" -PassThru
-          Start-Sleep -Seconds 8
-          try {
-            $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8433/api/game
-            if ($r.StatusCode -ne 200) { throw "status $($r.StatusCode)" }
-            $ui = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8433/
-            if ($ui.Content -notmatch "<div id=") { throw "UI did not render" }
-          } finally { Stop-Process -Id $p.Id -Force }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MSSB-Editor-windows
-          path: dist/MSSB Editor
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MSSB-Editor-installer
-          path: dist/MSSB Editor Setup *.exe

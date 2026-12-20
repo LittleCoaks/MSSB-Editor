@@ -3,7 +3,7 @@
   "productName": "MSSB Editor",
   "identifier": "com.littlecoaks.mssbeditor",
   "build": {
-    "frontendDist": "../../zzzzdat/ui/dist",
+    "frontendDist": "../../frontend/dist",
     "devUrl": "http://localhost:5173"
   },
   "app": {

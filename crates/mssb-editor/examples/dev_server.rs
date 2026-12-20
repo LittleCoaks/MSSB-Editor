@@ -97,7 +97,7 @@ fn main() {
     let dist = args
         .next()
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../zzzzdat/ui/dist"));
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/dist"));
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
     std::thread::spawn(app_ctx);
     println!(

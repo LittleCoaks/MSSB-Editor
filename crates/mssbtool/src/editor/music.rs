@@ -20,7 +20,7 @@ pub fn run(root: Option<PathBuf>, cmd: MusicCmd) -> Result<()> {
             match &root {
                 Some(r) => println!("{}", r.display()),
                 None => println!(
-                    "no game root found: run `zzzzdat dump` or `zzzzdat music root <folder>`"
+                    "no game root found: run `mssbtool editor dump` or `mssbtool editor music root <folder>`"
                 ),
             }
             Ok(())

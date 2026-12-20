@@ -1,4 +1,4 @@
-// Typed wrappers over the Python server's JSON API.
+// Typed wrappers over the app's JSON API (crates/mssb-editor/src/routes).
 
 export interface EntrySummary {
   id: number; offset: number; disc_size: number; size: number; compressed: boolean;
