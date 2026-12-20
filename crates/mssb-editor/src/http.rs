@@ -119,9 +119,29 @@ impl ApiError {
     }
 }
 
+/// Messages of the errors Python raises as KeyError (the server answers those
+/// 404). mssb-core's errors are untyped, so they are matched by the text the
+/// port gives them (store.py's KeyError sites).
+const MISSING: &[&str] = &[
+    "is not in the game",
+    "isn't readable here",
+    "has no audio stream",
+    "to pair with",
+    "is not a GeoPalette",
+    "has no song",
+    "is not a MusyX group",
+    "no entry \"",
+    "no stadium ",
+];
+
+/// Whether a core error's text is one of the missing-part errors above.
+pub fn is_missing(msg: &str) -> bool {
+    MISSING.iter().any(|m| msg.contains(m))
+}
+
 impl From<anyhow::Error> for ApiError {
     /// User errors (editing refusals, missing files, no game) are 400 as in
-    /// Python; anything else is 500.
+    /// Python; a missing part is 404; anything else is 500.
     fn from(e: anyhow::Error) -> Self {
         let msg = format!("{e:#}");
         if mssb_core::edit::is_edit_error(&e) || e.downcast_ref::<crate::ctx::NoGame>().is_some() {
@@ -132,7 +152,23 @@ impl From<anyhow::Error> for ApiError {
                 return ApiError::bad(msg);
             }
         }
+        if is_missing(&msg) {
+            return ApiError::not_found(format!("'{msg}'"));
+        }
         ApiError::new(500, msg)
+    }
+}
+
+impl From<std::io::Error> for ApiError {
+    /// A file the route reads or writes: a missing one is a 400, as in Python.
+    fn from(e: std::io::Error) -> Self {
+        ApiError::from(anyhow::Error::from(e))
+    }
+}
+
+impl From<serde_json::Error> for ApiError {
+    fn from(e: serde_json::Error) -> Self {
+        ApiError::new(500, e.to_string())
     }
 }
 

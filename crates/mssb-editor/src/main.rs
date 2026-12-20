@@ -8,28 +8,11 @@
 //! `mssb-drop` window event carrying their paths.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod ctx;
-mod http;
-mod routes;
-
 use std::path::PathBuf;
-use std::sync::OnceLock;
 
+use mssb_editor::{app_ctx, http, routes, set_app_handle};
 use tauri::http::{Request, Response};
 use tauri::{AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-
-static CTX: OnceLock<ctx::Ctx> = OnceLock::new();
-static APP: OnceLock<AppHandle> = OnceLock::new();
-
-/// The app state, opened on first use.
-pub fn app_ctx() -> &'static ctx::Ctx {
-    CTX.get_or_init(ctx::Ctx::new)
-}
-
-/// The running app, once the window exists (dialogs need it).
-pub fn app_handle() -> Option<&'static AppHandle> {
-    APP.get()
-}
 
 /// The page's address: Windows and Android serve custom schemes as http://<scheme>.localhost.
 fn start_url() -> WebviewUrl {
@@ -104,7 +87,7 @@ fn main() {
             std::thread::spawn(move || responder.respond(serve(&app, &request)));
         })
         .setup(|app| {
-            let _ = APP.set(app.handle().clone());
+            set_app_handle(app.handle().clone());
             // open the game while the window comes up
             std::thread::spawn(|| {
                 app_ctx();

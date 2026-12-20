@@ -26,6 +26,12 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+impl Default for Ctx {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct Ctx {
     /// The open game. Reads share it; anything that changes the game takes the
     /// write side (Python's write_lock).
