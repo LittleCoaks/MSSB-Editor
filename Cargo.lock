@@ -2039,6 +2039,7 @@ name = "mssb-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "encoding_rs",
  "jpeg-encoder",
  "nod",
  "object",
