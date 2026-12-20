@@ -83,7 +83,7 @@ folder (see [Layout](#layout)). Any of these works:
   `sys/` side by side, or the `files/` folder itself) or a GameCube Rebuilder
   root (`&&systemdata/`). This is the writable form: custom music, file and
   texture replacement and character cloning write into it.
-- an **mssb-mods checkout** - the game rebuilt from the decomp's C source.
+- a **decomp folder** - a copy of the game's decomp, built from its C source.
   See below.
 
 Viewing works from both; editing needs the folder. When an ISO is selected the
@@ -203,37 +203,37 @@ produced from the user's own copy after a game is selected:
 
 `cache/` can be deleted at any time.
 
-### An mssb-mods checkout
+### A decomp folder
 
-[mssb-mods](https://github.com/ProjectRio/mssb-mods) builds the game from the
-decomp's C source. `python build.py --disc <image>` in it extracts the game's
+A decomp folder holds the game's C source and builds the game from it. It has a
+`build.py` and `config/GYQE01/assets.txt`. `python build.py --disc <image>` extracts the game's
 data into `assets/`: the files of ZZZZ.dat decompressed, under mssb-dtk's
 names, and the disc's music. Its build packs every file that differs from the
 disc back into ZZZZ.dat and rewrites the records that point at it.
 
-Pick the checkout's root folder and the editor reads the files from
+Pick the folder's root and the editor reads the files from
 `assets/`. A replaced file or texture is written to `assets/<path>`, and that
-is the whole edit: run `python build.py` in the checkout to put it in the ISO.
+is the whole edit: run `python build.py` in the folder to put it in the ISO.
 A file is *replaced* when its contents differ from what the disc held
 (`orig/GYQE01/assets.sha1`); before the first change the editor keeps the
 original in `orig/GYQE01/editor_backup/` for *Restore*. A file in the ARAM
 chunk can't grow, since the game loads the chunk whole, and the editor refuses
 a replacement that would not fit, as the build would.
 
-**Build** (top right) runs `python build.py` in the checkout and shows its
-output. That needs Python on PATH, because the checkout's build script is
+**Build** (top right) runs `python build.py` in the folder and shows its
+output. That needs Python on PATH, because the build script is
 Python. **Play** then starts the built ISO.
 
 Changes to the game's code (character clones, table edits) belong in the
-checkout's C source, so the editor doesn't make them there. The files no
+folder's C source, so the editor doesn't make them there. The files no
 record points at stay inside ZZZZ.dat: the editor lists them only when it can
-read the disc image the checkout was extracted from (`orig/GYQE01/disc_path.txt`,
+read the disc image the folder was extracted from (`orig/GYQE01/disc_path.txt`,
 an .iso or .gcm), and can't change them.
 
 ### Play
 
 **Play** (top right) starts the game in Dolphin or Project Rio (a Dolphin
-fork; both take `-e <game>`): an mssb-mods checkout's built ISO, a disc image
+fork; both take `-e <game>`): a decomp folder's built ISO, a disc image
 as it is, or an extracted folder through its `sys/main.dol`, which Dolphin
 boots as the whole extracted game, so edits to a folder can be tried without
 making an ISO. Rio and Dolphin are found where they usually install; another
@@ -556,7 +556,7 @@ The names shown are mssb-dtk's. The decompilation decides what each asset file
 is called: its `config/GYQE01/assets.txt` gives every file the game loads by a
 record a path such as `aram/char/mario/model.dat` or
 `stadium/mario_stadium.dat`, the decomp's C source names the file by a macro
-made from it, and mssb-mods extracts the files into an `assets/` folder under
+made from it, and a decomp folder extracts the files into an `assets/` folder under
 the same paths. The editor ships a copy (`index/assets_GYQE01.txt`; refresh
 it with `mssbtool editor update-asset-list`, or pass a mssb-dtk checkout) and
 *Browse assets* shows those paths as a folder tree. The streamed music keeps
@@ -948,7 +948,7 @@ crates/
   mssb-core/      the library: disc images (nod: ISO, RVZ, CISO, ...), FST, LZSS, ZZZZ.dat
                   extraction and packing, record rewriting, aaaa.dat / REL packing, ISO writing
   mssb-editor/    the Tauri app: the window, the `mssb` scheme and the /api routes
-  mssbtool/       the command line: `mssbtool editor <cmd>` and the build tools mssb-mods runs
+  mssbtool/       the command line: `mssbtool editor <cmd>` and the build tools a decomp folder runs
 frontend/         the Svelte + TypeScript UI (npm; builds into frontend/dist)
 index/            GYQE01.json (the US build's index), symbol names, the asset list
 tests/reference/    GYQE01.json, the reference hashes

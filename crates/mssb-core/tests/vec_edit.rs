@@ -1,7 +1,7 @@
 //! Checks edit.rs, clone.rs and project.rs against Python's edit sequence.
 //!
 //! `MSSB_VECTORS=<folder>` names the output of `edit-vectors/make_edit_vectors.py`:
-//! `base/` (an extracted game folder), `mods/` (an mssb-mods checkout copy),
+//! `base/` (an extracted game folder), `mods/` (a decomp folder copy),
 //! `inputs/` (the replacement payloads and PNGs), `project_paths.json` and
 //! `expected.json` (every step's result and the hashes of every file after it).
 //!

@@ -4,7 +4,7 @@
 //! mssb-dtk (the decompilation) owns the names of the game's asset files: its
 //! `config/GYQE01/assets.txt` gives each file the game loads by a record a path
 //! such as `stadium/mario_stadium.dat` or `aram/char/mario/model.dat`, and the C
-//! source refers to the file by a macro made from that path. mssb-mods extracts
+//! source refers to the file by a macro made from that path. A decomp folder extracts
 //! the files into an `assets/` folder under the same paths. The editor ships a
 //! copy (`index/assets_GYQE01.txt`; refresh it with `python
 //! tools/update_asset_list.py`) and shows the same tree.

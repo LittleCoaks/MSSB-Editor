@@ -1,7 +1,7 @@
 [package]
 name = "mssbtool"
 version.workspace = true
-description = "Disc tooling for Mario Superstar Baseball mods (used by mssb-mods' build)"
+description = "Disc tooling for Mario Superstar Baseball mods"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

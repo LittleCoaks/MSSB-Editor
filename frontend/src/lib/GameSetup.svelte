@@ -99,13 +99,13 @@
   <h1>Your game</h1>
   <p class="dim">MSSB Editor works with your own copy of Mario Superstar Baseball — the American (GYQE01), European (GYQP01)
     or Japanese (GYQJ01) disc, or either kiosk demo. Give it the <b>disc image</b> (.iso / .gcm), an <b>extracted game folder</b>, or an
-    <b>mssb-mods checkout</b> (the game rebuilt from the decomp's C source).</p>
+    <b>decomp folder</b> (the game rebuilt from the decomp's C source).</p>
 
   <div class="card current">
     {#if g?.ok}
       <div><b>{g.version_name ?? 'Mario Superstar Baseball'}</b></div>
       <div class="dim">{g.setting}</div>
-      <div class="dim">{g.project ? 'mssb-mods checkout' : g.layout === 'iso' ? 'Disc image' : 'Extracted folder'} · {g.entries} assets found</div>
+      <div class="dim">{g.project ? 'Decomp folder' : g.layout === 'iso' ? 'Disc image' : 'Extracted folder'} · {g.entries} assets found</div>
       {#if !g.indexed}
         <div class="warn" style="margin-top:8px">
           This version has no asset index yet. Building one reads the whole of ZZZZ.dat once

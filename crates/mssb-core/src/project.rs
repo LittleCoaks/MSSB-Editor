@@ -1,6 +1,6 @@
-//! Port of zzzzdat/project.py: editing an mssb-mods checkout, where edits are files in its assets/ folder.
+//! Port of zzzzdat/project.py: editing a decomp folder, where edits are files in its assets/ folder.
 //!
-//! mssb-mods (the decomp's C source rebuilt into an ISO) extracts the game's
+//! A decomp folder (the decomp's C source, rebuilt into an ISO) extracts the game's
 //! data from the user's disc into `assets/`: the files of ZZZZ.dat decompressed
 //! under mssb-dtk's names (`stadium/mario_stadium.dat`), and the disc's other
 //! files. Its build packs whatever differs from the original back into ZZZZ.dat
@@ -9,7 +9,7 @@
 //! contents to `assets/<path>`, and that is the whole edit. The next
 //! `python build.py` puts it in the ISO.
 //!
-//! What the original is comes from mssb-mods itself: `orig/GYQE01/assets.sha1`
+//! What the original is comes from the folder itself: `orig/GYQE01/assets.sha1`
 //! holds the SHA-1 of every extracted file as it came off the disc. A file whose
 //! hash differs is modified. Before the first replacement of an untouched file
 //! the editor copies it to `orig/GYQE01/editor_backup/` (ignored by git, like
@@ -37,7 +37,7 @@ use crate::lzss;
 
 /// The folder under `orig/<build>/` that holds the original copies.
 pub const BACKUP_DIRNAME: &str = "editor_backup";
-/// The game DMAs from ZZZZ.dat in 32-byte units; mssb-mods pads packed files so.
+/// The game DMAs from ZZZZ.dat in 32-byte units; the build pads packed files so.
 const ALIGN: u64 = 32;
 const SAVED_NOTE: &str =
     "Saved to the checkout's assets/. Run `python build.py` there to put it in the ISO.";
@@ -61,7 +61,7 @@ fn project_error<T>(msg: impl Into<String>) -> Result<T> {
 fn not_an_asset() -> anyhow::Error {
     ProjectError(
         "this file isn't one of the checkout's assets: nothing in the game's code loads it by a record, \
-         so mssb-mods leaves it inside ZZZZ.dat"
+         so the build leaves it inside ZZZZ.dat"
             .to_string(),
     )
     .into()
@@ -118,14 +118,14 @@ pub struct ProjectReplace {
     pub note: String,
 }
 
-/// An mssb-mods checkout, opened for editing.
+/// A decomp folder, opened for editing.
 pub struct Project {
     pub root: PathBuf,
     pub assets: PathBuf,
     pub orig: PathBuf,
     pub backup_dir: PathBuf,
     pub paths: BTreeMap<u64, String>,
-    /// path -> SHA-1 of the file as mssb-mods extracted it.
+    /// path -> SHA-1 of the file as it was extracted.
     pub original: BTreeMap<String, String>,
     /// path -> the checkout's own list entry (the build packs by it).
     pub slots: BTreeMap<String, ListedFile>,
@@ -136,7 +136,7 @@ impl Project {
     pub fn new(game: &Game, paths: BTreeMap<u64, String>) -> Result<Project> {
         let root = match game.project_root() {
             Some(r) if game.project() => r.to_path_buf(),
-            _ => return project_error("not an mssb-mods checkout"),
+            _ => return project_error("not a decomp folder"),
         };
         let assets = root.join("assets");
         let orig = root.join("orig").join(GAME_ID);
@@ -163,13 +163,13 @@ impl Project {
 
     // ------------------------------------------------------------ lookup --
 
-    /// The entry's file under assets/, or `None` if mssb-mods doesn't extract it.
+    /// The entry's file under assets/, or `None` if the folder doesn't extract it.
     pub fn path_of(&self, e: &Entry) -> Option<String> {
         let p = self.paths.get(&e.id)?;
         self.original.contains_key(p).then(|| p.clone())
     }
 
-    /// The entry's file under assets/. An error when mssb-mods doesn't extract it.
+    /// The entry's file under assets/. An error when the folder doesn't extract it.
     pub fn file_of(&self, e: &Entry) -> Result<PathBuf> {
         match self.path_of(e) {
             Some(p) => Ok(self.assets.join(p)),
@@ -185,7 +185,7 @@ impl Project {
         Ok(!f.exists() || sha1_file(&f)? != *sha)
     }
 
-    /// True when the entry's file differs from mssb-mods' original.
+    /// True when the entry's file differs from the extracted original.
     pub fn is_modified(&self, e: &Entry) -> Result<bool> {
         match self.path_of(e) {
             Some(p) => self.is_changed(&p),
@@ -267,7 +267,7 @@ impl Project {
     }
 
     /// Files inside the ARAM chunk can't move (the game loads the chunk whole), so
-    /// mssb-mods' build refuses one that outgrows its place; say so now rather than
+    /// the folder's build refuses one that outgrows its place; say so now rather than
     /// at the build.
     fn check_fits(&self, e: &Entry, path: &str, data: &[u8]) -> Result<()> {
         let Some(f) = self.slots.get(path) else {

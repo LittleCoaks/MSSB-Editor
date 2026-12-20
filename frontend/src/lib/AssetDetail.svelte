@@ -261,7 +261,7 @@
         {#if !app.game?.edit_ready}
           <p class="dim">To replace files, the game needs to be extracted with ZZZZ.dat and aaaa.dat. Use <a href="#game" onclick={() => app.go('game')}>Prepare for editing</a> on the Game page.</p>
         {:else}
-          <p class="dim">{#if app.game?.project}Swap this file's raw contents ({kb(d.size)}, the same format as "Raw file"). It is saved to the checkout's assets/ folder, and mssb-mods' build packs it into the ISO.{:else}Swap this file's raw contents ({kb(d.size)}, the same format as "Raw file"). It is compressed and the game's references are repointed automatically; if it doesn't fit its old slot it is appended to the archive. Single textures can be swapped from the Textures tab; models still have to be edited in the raw format for now.{/if}</p>
+          <p class="dim">{#if app.game?.project}Swap this file's raw contents ({kb(d.size)}, the same format as "Raw file"). It is saved to the decomp folder's assets/ folder, and its build packs it into the ISO.{:else}Swap this file's raw contents ({kb(d.size)}, the same format as "Raw file"). It is compressed and the game's references are repointed automatically; if it doesn't fit its old slot it is appended to the archive. Single textures can be swapped from the Textures tab; models still have to be edited in the raw format for now.{/if}</p>
           <div class="row">
             <label class="btn">Choose replacement file… <input type="file" hidden onchange={e => replaceWith((e.target as HTMLInputElement).files?.[0] ?? null)} disabled={replacing}></label>
             {#if modified}<button class="danger" onclick={restoreEntry}>Restore original</button>{/if}
