@@ -117,7 +117,8 @@ fn has_index(dir: &Path) -> bool {
 /// The shipped read-only data folder (the one holding `index/`).
 ///
 /// Order: `MSSB_EDITOR_DATA`, then the executable's own folder, then each
-/// ancestor of the executable. When none has the index, the executable's
+/// ancestor of the executable, then the macOS and Linux bundles' resource
+/// folders. When none has the index, the executable's
 /// folder is returned so callers get a clear "not found" later.
 pub fn package_data_dir() -> PathBuf {
     if let Some(d) = non_empty_env("MSSB_EDITOR_DATA") {
@@ -127,6 +128,16 @@ pub fn package_data_dir() -> PathBuf {
     for dir in exe.ancestors() {
         if has_index(dir) {
             return dir.to_path_buf();
+        }
+    }
+    // where the app bundles put their resources: Contents/Resources beside
+    // Contents/MacOS on macOS, usr/lib/<product> beside usr/bin on Linux
+    // (Windows keeps them next to the executable, found above)
+    if let Some(up) = exe.parent() {
+        for dir in [up.join("Resources"), up.join("lib").join("MSSB Editor")] {
+            if has_index(&dir) {
+                return dir;
+            }
         }
     }
     exe

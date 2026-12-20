@@ -258,6 +258,10 @@ impl Movie {
             a("-nostats"),
             a("-loglevel"),
             a("error"),
+            // the output is written to movie.part first, an extension ffmpeg
+            // cannot pick a format from (the Python had this bug too)
+            a("-f"),
+            a("mp4"),
             s(dest),
         ])
     }
