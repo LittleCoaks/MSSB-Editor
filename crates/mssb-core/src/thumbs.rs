@@ -9,12 +9,13 @@
 //!
 //! Both are safe to delete.
 //!
-//! `build_all` takes the store through the `ThumbStore` trait below. The Rust store
-//! is not ported yet, so the trait is the stand-in; the store will implement it.
+//! `build_all` takes the store through the `ThumbStore` trait below. The store
+//! (store/media.rs) implements it. Its reads take `&self`, like the store's.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use anyhow::{bail, Result};
 use sha1::{Digest, Sha1};
@@ -31,25 +32,26 @@ pub const CACHE_VERSION: &str = "v2";
 
 /// What `build_all` needs from an entry of the archive.
 pub trait ThumbEntry {
-    fn id(&self) -> u32;
+    fn id(&self) -> u64;
     /// Textures found inside. Entries without any are skipped.
     fn ntex(&self) -> usize;
     /// Index of the texture that best represents the entry.
     fn thumb(&self) -> usize;
 }
 
-/// What `build_all` needs from the store (Python's `Store`).
+/// What `build_all` needs from the store (Python's `Store`). Reads take `&self`:
+/// the store keeps its caches behind locks.
 pub trait ThumbStore {
     type Entry: ThumbEntry;
     fn game(&self) -> &Game;
     /// Every entry of the archive, in order (Python's `zzzz_entries`).
     fn zzzz_entries(&self) -> Vec<Self::Entry>;
     /// The entry's decompressed bytes.
-    fn data(&mut self, e: &Self::Entry) -> Result<Vec<u8>>;
+    fn data(&self, e: &Self::Entry) -> Result<Arc<Vec<u8>>>;
     /// The entry's file info (Python's `info`).
-    fn info(&mut self, e: &Self::Entry) -> Result<FileInfo>;
+    fn info(&self, e: &Self::Entry) -> Result<Arc<FileInfo>>;
     /// Drop whatever the store kept for this entry (Python's `forget_memory`).
-    fn forget_memory(&mut self, e: &Self::Entry);
+    fn forget_memory(&self, e: &Self::Entry);
 }
 
 /// The 12-hex-digit key of a game: the first six bytes of SHA-1 of its setting path.
@@ -129,7 +131,7 @@ pub fn thumb_texture(info: &FileInfo, thumb: usize) -> Result<&Texture> {
 }
 
 /// Writes one entry's thumbnail to `path`.
-fn make_thumb_file<S: ThumbStore>(store: &mut S, e: &S::Entry, path: &Path) -> Result<()> {
+fn make_thumb_file<S: ThumbStore>(store: &S, e: &S::Entry, path: &Path) -> Result<()> {
     let data = store.data(e)?;
     let info = store.info(e)?;
     let tex = thumb_texture(&info, e.thumb())?;
@@ -144,7 +146,7 @@ fn make_thumb_file<S: ThumbStore>(store: &mut S, e: &S::Entry, path: &Path) -> R
 /// each entry; without it `log` gets a line every 200 entries. `stop` ends the sweep
 /// early when set. Returns how many thumbnails were written.
 pub fn build_all<S: ThumbStore>(
-    store: &mut S,
+    store: &S,
     log: &mut dyn FnMut(&str),
     force: bool,
     mut progress: Option<&mut dyn FnMut(usize, usize)>,
