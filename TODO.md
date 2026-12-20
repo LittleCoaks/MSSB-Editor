@@ -11,12 +11,25 @@ game's data extracted into an `assets/` folder).
 
 - [ ] **Rewrite the backend in Rust.** Disc reading, LZSS, the archive
       index, the format decoders and the editing layer move from Python to
-      Rust; the Svelte UI stays. mssb-mods' `mssbtool` already has disc
-      reading, LZSS (any field widths), ZZZZ.dat extraction and packing, and
-      record rewriting, so the two can share one crate instead of keeping two
-      implementations. Python's decoders (C3 models, GX textures, MusyX, DSP,
-      HVQM4) are the bulk of the port; the scripts that only build the index
-      (`twins.py`, the scans) can stay in Python longer.
+      Rust, for fast start-up and low memory; the Svelte UI stays. The shared
+      crate lives in this repo: mssb-mods' `mssbtool` (disc reading through
+      `nod`, so .ciso and .rvz too; LZSS; ZZZZ.dat extraction and packing;
+      record rewriting; ISO writing) moves here, and mssb-mods depends on it.
+  - [x] Reference hashes: `tools/reference.py` records what the Python
+        backend produces for every entry of the retail US disc
+        (`tests/reference/GYQE01.json`). A module is ported when its output
+        hashes the same.
+  - [ ] Cargo workspace with the core crate, started from mssbtool.
+  - [ ] Archive and index layer (`disc.py`, `descriptors.py`, `layout.py`,
+        the reading half of `store.py`), files read lazily from a memory map.
+  - [ ] A Tauri app serving the same `/api/...` routes, so `api.ts` is the
+        only frontend change. Measure start-up and memory against the
+        Python build before porting the decoders.
+  - [ ] Decoders, in order: GX textures, C3 models and animation (with the
+        glTF/DAE export), audio (MusyX, DSP, DTK ADPCM), text, then editing
+        and project mode. The index builders (`twins.py`, the scans) go last,
+        since their output ships with the app.
+  - [ ] Rust in CI on Windows, Linux and macOS.
 - [x] **Browse by the original source layout.** Names come from mssb-dtk's
       `config/GYQE01/assets.txt` (`zzzzdat/assetlist.py`, a shipped copy
       refreshed by `tools/update_asset_list.py`), the same tree as mssb-mods'
