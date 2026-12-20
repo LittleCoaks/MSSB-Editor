@@ -321,9 +321,12 @@ mod tests {
     #[test]
     fn parse_synthetic_roster() {
         let data = file();
-        // TODO(port): needs formats::identify. test_presets.py also checks that
-        // identify returns kind "roster" with {rows: 54, lineups: 1} here.
         assert!(is_roster(&data));
+        // test_presets.py also checks that identify names it a roster with {rows: 54, lineups: 1}.
+        let fi = crate::formats::identify(&data).expect("identify");
+        assert_eq!(fi.kind, "roster");
+        let r = fi.roster.expect("roster");
+        assert_eq!((r.rows, r.lineups), (54, 1));
         assert_eq!(
             summary(&data),
             Summary {

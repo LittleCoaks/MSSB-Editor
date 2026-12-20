@@ -638,50 +638,19 @@ fn collides(offset: u64, end: u64, spans: &[(u64, u64)]) -> bool {
     i > 0 && spans[i - 1].1 > offset
 }
 
-/// Why a stream could not be decoded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DecodeError {
-    /// The stream is not valid LZSS. Python raised ValueError here.
-    #[allow(dead_code)] // constructed by the decoder once it is ported
-    Undecodable,
-    /// The decoder is not ported yet.
-    NotPorted,
-}
-
-/// Decodes an LZSS stream without knowing how far it reaches. Returns the bytes
-/// and how many input bytes were used. With `out_size` set, decodes exactly that
-/// many output bytes. With `tolerant`, stops at the first invalid code.
-///
-/// TODO(port): needs lzss::decompress_ex. The Python function is
-/// `decompress_ex(data, lookback_bits, repeat_bits, out_size, max_out, tolerant)`.
-/// Until it is ported every call returns [`DecodeError::NotPorted`], and the two
-/// archive scans return an error instead of guessing.
-fn decompress_ex(
-    _data: &[u8],
-    _lookback_bits: u32,
-    _repeat_bits: u32,
-    _out_size: Option<usize>,
-    _tolerant: bool,
-) -> Result<(Vec<u8>, usize), DecodeError> {
-    Err(DecodeError::NotPorted)
-}
-
-/// `decompress_ex` with the scans' error rule: `Ok(None)` for a stream that
-/// does not decode, `Err` when the decoder is not ported.
+/// Decodes an LZSS stream without knowing how far it reaches (Python's
+/// `decompress_ex` with its default output cap). Returns the bytes and how many
+/// input bytes were used. With `out_size` set, decodes exactly that many output
+/// bytes. With `tolerant`, stops at the first invalid code. `None` where Python
+/// raised `ValueError`: the stream is not valid LZSS.
 fn try_decode(
     data: &[u8],
     lb: u32,
     rb: u32,
     out_size: Option<usize>,
     tolerant: bool,
-) -> Result<Option<(Vec<u8>, usize)>> {
-    match decompress_ex(data, lb, rb, out_size, tolerant) {
-        Ok(v) => Ok(Some(v)),
-        Err(DecodeError::Undecodable) => Ok(None),
-        Err(DecodeError::NotPorted) => Err(anyhow!(
-            "TODO(port): needs lzss::decompress_ex, which is not ported yet"
-        )),
-    }
+) -> Option<(Vec<u8>, usize)> {
+    crate::lzss::decompress_ex(data, lb, rb, out_size, 1 << 28, tolerant).ok()
 }
 
 /// Keeps the descriptors that are demonstrably real.
@@ -934,7 +903,7 @@ pub fn scan_adgc(archive: &Archive, log: &mut dyn FnMut(&str)) -> Result<Vec<Ent
         } else {
             let raw_len = (size * 2 + 64).min(archive.size.saturating_sub(start));
             let raw = archive.read(start, raw_len)?;
-            match try_decode(&raw, lb, rb, Some(size as usize), false)? {
+            match try_decode(&raw, lb, rb, Some(size as usize), false) {
                 Some((_, used)) => Entry::new(0, start, used as u64, size, FLAG_COMPRESSED, lb, rb),
                 None => {
                     log(&format!("  AdGCForm at {h:#x}: undecodable, skipped"));
@@ -985,7 +954,7 @@ pub fn scan_unreferenced(
         while off < g1 {
             let b = archive.read(off, 0x1000.min(archive.size.saturating_sub(off)))?;
             for (lb, rb) in [(0xB, 4), (0xE, 5)] {
-                if let Some((o, _)) = try_decode(&b, lb, rb, Some(probe as usize), false)? {
+                if let Some((o, _)) = try_decode(&b, lb, rb, Some(probe as usize), false) {
                     if o.len() as u64 == probe {
                         hits.push((off, lb, rb, g1));
                         break;
@@ -1009,7 +978,7 @@ pub fn scan_unreferenced(
             g1
         };
         let raw = archive.read(off, end.saturating_sub(off))?;
-        let Some((o, used)) = try_decode(&raw, lb, rb, None, true)? else {
+        let Some((o, used)) = try_decode(&raw, lb, rb, None, true) else {
             bail!("tolerant decode failed at {off:#x}");
         };
         if (o.len() as u64) < probe {
