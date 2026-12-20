@@ -1,0 +1,4 @@
+# The UI is built on Windows and checked on Linux (CI compares the bundle),
+# so the page it is built from and the bundle keep LF everywhere.
+frontend/index.html text eol=lf
+zzzzdat/ui/dist/** text eol=lf

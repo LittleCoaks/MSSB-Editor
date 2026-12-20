@@ -17,12 +17,11 @@ game's data extracted into an `assets/` folder).
       implementations. Python's decoders (C3 models, GX textures, MusyX, DSP,
       HVQM4) are the bulk of the port; the scripts that only build the index
       (`twins.py`, the scans) can stay in Python longer.
-- [ ] **Browse by the original source layout.** The asset tree should look the
-      way the original developers' folders probably did, the same tree as
-      mssb-mods' `assets/`: `aram/char/mario/model.dat`, `stadium/...`,
-      `snd/...`, with paths from mssb-dtk's `config/GYQE01/assets.txt`. The
-      catalog groups (Characters, Stadiums, ...) can stay as views over that
-      tree.
+- [x] **Browse by the original source layout.** Names come from mssb-dtk's
+      `config/GYQE01/assets.txt` (`zzzzdat/assetlist.py`, a shipped copy
+      refreshed by `tools/update_asset_list.py`), the same tree as mssb-mods'
+      `assets/`, and Browse assets has a folder tree beside the table. The
+      catalog groups stay as filters.
 - [ ] **Open an mssb-mods checkout as well as a disc.** Treat `assets/` as
       `ZZZZ.dat` (and the other disc files beside it): read, view and edit
       the loose files, and write edits back to `assets/` instead of patching
