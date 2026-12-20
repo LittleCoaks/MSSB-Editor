@@ -27,6 +27,22 @@ fn opens_and_reads_every_entry() {
         bytes += d.len();
     }
     eprintln!("{bytes} bytes decompressed");
+    let mut st = st;
+    let before: Vec<String> = st
+        .entries
+        .iter()
+        .filter(|e| e.archive == "disc")
+        .map(|e| e.category.clone())
+        .collect();
+    assert!(before.iter().all(|c| c == "music"), "{before:?}");
+    st.refresh_disc_entries();
+    let after: Vec<String> = st
+        .entries
+        .iter()
+        .filter(|e| e.archive == "disc")
+        .map(|e| e.category.clone())
+        .collect();
+    assert_eq!(before, after);
     assert_eq!(
         st.get("0x00000000").map(|e| e.id).ok(),
         st.entries

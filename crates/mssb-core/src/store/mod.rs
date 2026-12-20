@@ -314,6 +314,12 @@ impl Store {
         self.entries.retain(|e| e.archive != "disc");
         let disc = self.disc_entries();
         self.entries.extend(disc);
+        // the new entries need their category, as at open (Python forgot this,
+        // so its music lost "music" after the Music page was opened)
+        let runs = catalog::ref_runs(&self.entries);
+        for e in self.entries.iter_mut().filter(|e| e.archive == "disc") {
+            e.category = catalog::categorise(e, None, Some(&runs));
+        }
         self.reindex();
         lock(&self.data).retain(|k| *k < DISC_ID_BASE);
         lock(&self.info).retain(|k, _| *k < DISC_ID_BASE);
