@@ -63,3 +63,27 @@ The whole-backend check is `tests/reference/GYQE01.json`
 (`tools/reference.py`): hashes of what the Python produces for every entry.
 `crates/mssb-core/tests/reference.rs` checks the Rust against it once the
 store is ported.
+
+## Notes for later ports
+
+Found while porting; whoever ports the named module must handle them.
+
+- **store** (`Store.data`): use `lzss::decompress_ex(raw, lb, rb, Some(size), ..)`
+  to decompress, not `lzss::decompress`: the latter errors on stored data
+  shorter than the size, where Python returns the short data.
+- **store** (`Store.font`): `textrender::Metrics::find(main.dol)` and
+  `textrender::Font::from_bank0(pages, icons, metrics, bank0_codes)`.
+- **edit** (LZSS encode): use `lzss::compress_lazy` (byte-identical to
+  Python's `lzss.compress`); `lzss::compress` is a different encoder.
+- **layout**: `chars` keeps the US table addresses as constants, and
+  `music::dolinfo::TABLE_VA` is an `AtomicU64`. Python's layout.py rewrites
+  module globals per build; the Rust layout has to make those addresses
+  settable per build (a struct passed in, or atomics like dolinfo).
+- **index**: `build_index` takes a `ScanLayout` standing in for
+  `layout::Layout`; fill it from the ported layout.
+- **movie** (hvqm.py): the ffmpeg command line for MP4 export lives there;
+  `mp4.rs` has the built-in muxer only. The old C helper had a bug
+  (negative sums in `sat_mean8` wrapped to 255); `hvqm4.rs` follows the
+  game's decoder, so one movie's frames differ from the old helper's.
+- **anim/c3**: Python 3.12+ `sum()` over floats is compensated; use
+  `anim::py_sum` wherever the Python sums floats.
