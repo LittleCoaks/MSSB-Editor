@@ -11,6 +11,12 @@ anyhow.workspace = true
 nod.workspace = true
 object.workspace = true
 sha1.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+png.workspace = true
+zip.workspace = true
+jpeg-encoder.workspace = true
+symphonia.workspace = true
 
 [dev-dependencies]
 object = { workspace = true, features = ["write"] }

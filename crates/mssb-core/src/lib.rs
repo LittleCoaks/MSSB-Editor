@@ -1,4 +1,6 @@
 //! Mario Superstar Baseball disc and archive code, shared by MSSB Editor and the `mssbtool` command line.
+//!
+//! Modules marked "port of" are being moved from the Python backend (`zzzzdat/`); see crates/PORTING.md.
 
 pub mod aaaa;
 pub mod assets;
@@ -9,3 +11,49 @@ pub mod elf;
 pub mod fst;
 pub mod lzss;
 pub mod pack;
+
+pub mod anim;
+pub mod assetlist;
+pub mod c3;
+pub mod catalog;
+pub mod chars;
+pub mod clone;
+pub mod collision;
+pub mod config;
+pub mod dae;
+pub mod dolphin;
+pub mod dsp;
+pub mod edit;
+pub mod formats;
+pub mod game;
+pub mod gltf;
+pub mod gx;
+pub mod handpose;
+pub mod hvqm4;
+pub mod image;
+pub mod index;
+pub mod layout;
+pub mod movie;
+pub mod mp4;
+pub mod music;
+pub mod musyx;
+pub mod names;
+pub mod placement;
+pub mod playtest;
+pub mod presets;
+pub mod project;
+pub mod rebase;
+pub mod render;
+pub mod roster;
+pub mod sf2;
+pub mod song;
+pub mod stadiums;
+pub mod store;
+pub mod structview;
+pub mod texedit;
+pub mod text;
+pub mod textrender;
+pub mod thumbs;
+pub mod twins;
+pub mod update;
+pub mod versions;
