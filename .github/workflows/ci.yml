@@ -26,6 +26,24 @@ jobs:
         env:
           MSSB_TESTS_NO_GAME: "1"
 
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests (game-backed tests skip without MSSB_ORIG_DIR)
+        run: cargo test --workspace
+
   frontend:
     name: Frontend builds and matches the committed bundle
     runs-on: ubuntu-latest

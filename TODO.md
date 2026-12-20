@@ -19,7 +19,11 @@ game's data extracted into an `assets/` folder).
         backend produces for every entry of the retail US disc
         (`tests/reference/GYQE01.json`). A module is ported when its output
         hashes the same.
-  - [ ] Cargo workspace with the core crate, started from mssbtool.
+  - [x] Cargo workspace (`crates/`): `mssb-core` (mssbtool's library) and
+        the `mssbtool` command line, moved from mssb-mods unchanged apart
+        from clippy fixes. Rust runs in CI on Windows, Linux and macOS.
+  - [ ] mssb-mods builds mssbtool from this repo and drops its own copy
+        (once this branch is on main).
   - [ ] Archive and index layer (`disc.py`, `descriptors.py`, `layout.py`,
         the reading half of `store.py`), files read lazily from a memory map.
   - [ ] A Tauri app serving the same `/api/...` routes, so `api.ts` is the
@@ -29,7 +33,6 @@ game's data extracted into an `assets/` folder).
         glTF/DAE export), audio (MusyX, DSP, DTK ADPCM), text, then editing
         and project mode. The index builders (`twins.py`, the scans) go last,
         since their output ships with the app.
-  - [ ] Rust in CI on Windows, Linux and macOS.
 - [x] **Browse by the original source layout.** Names come from mssb-dtk's
       `config/GYQE01/assets.txt` (`zzzzdat/assetlist.py`, a shipped copy
       refreshed by `tools/update_asset_list.py`), the same tree as mssb-mods'

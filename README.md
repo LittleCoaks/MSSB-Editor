@@ -928,6 +928,13 @@ that disc's) and look for it in `MSSB_TEST_GAME`, then the decomp repo's
 reason otherwise. `MSSB_GAME=<iso or folder>` overrides config.json for any
 run of the program or a script, without changing the saved setting.
 
+The backend is moving to Rust (see TODO.md). The Cargo workspace is at the
+root: `cargo build --release`, `cargo test` (the tests that need the game's
+code files read them from `MSSB_ORIG_DIR`, an extracted disc with
+`sys/main.dol` and `files/aaaa.dat`). `tools/reference.py` records hashes of
+what the Python backend produces for every entry; each Rust module is checked
+against `tests/reference/GYQE01.json`.
+
 ```
 zzzzdat/
   disc.py         find ZZZZ.dat (file or inside the ISO), FST parsing, decomp-repo path
@@ -967,4 +974,9 @@ pyproject.toml    package metadata; `pip install -e .` gives a `zzzzdat` command
 index/GYQE01.json the US build's generated index (checked in; rebuild with `index`).
                   Other builds' indexes are built on first use into the data folder
 extracted/        output folder (ignored)
+crates/
+  mssb-core/      Rust: disc images (nod: ISO, RVZ, CISO, ...), FST, LZSS, ZZZZ.dat
+                  extraction and packing, record rewriting, aaaa.dat / REL packing, ISO writing
+  mssbtool/       Rust: the command line mssb-mods' build runs (extract, assets, pack, build-disc)
+tools/reference.py  hashes of the Python backend's output, the Rust port's check
 ```

@@ -1,0 +1,12 @@
+[package]
+name = "mssbtool"
+version = "0.1.0"
+description = "Disc tooling for Mario Superstar Baseball mods (used by mssb-mods' build)"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+mssb-core = { path = "../mssb-core" }
+anyhow.workspace = true
+clap.workspace = true
