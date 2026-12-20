@@ -14,3 +14,4 @@ config.json
 !/index/editor_names.json
 !/index/symbol_names.json
 /target/
+crates/mssb-editor/gen/
