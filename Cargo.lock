@@ -2116,6 +2116,8 @@ dependencies = [
  "anyhow",
  "clap",
  "mssb-core",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

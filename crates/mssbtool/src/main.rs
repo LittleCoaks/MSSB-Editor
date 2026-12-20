@@ -5,6 +5,8 @@ use clap::{Parser, Subcommand};
 
 use mssb_core::{assets, builddisc, disc, pack};
 
+mod editor;
+
 /// Disc tooling for Mario Superstar Baseball mods.
 #[derive(Parser)]
 #[command(name = "mssbtool", version)]
@@ -66,6 +68,9 @@ enum Cmd {
     /// The files inside ZZZZ.dat, as loose files.
     #[command(subcommand)]
     Assets(AssetsCmd),
+    /// The MSSB Editor's commands: browse, extract, edit and export the game's files.
+    #[command(subcommand)]
+    Editor(editor::EditorCmd),
 }
 
 #[derive(Subcommand)]
@@ -166,5 +171,6 @@ fn main() -> Result<()> {
             hashes,
             out,
         }) => assets::pack(&disc, &manifest, &dir, &hashes, &out),
+        Cmd::Editor(cmd) => editor::run(cmd),
     }
 }
