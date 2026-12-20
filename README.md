@@ -508,7 +508,10 @@ cargo tauri build
 ```
 
 `cargo tauri build` makes an NSIS installer on Windows, a .dmg on macOS, and an
-AppImage and a .deb on Linux.
+AppImage and a .deb on Linux. The Windows installer installs for all users in
+`Program Files\MSSB Editor`, the folder versions up to 0.4 used, and first
+removes a 0.4 install silently (`crates/mssb-editor/windows/installer-hooks.nsh`)
+so an update leaves one copy.
 
 Releases are made by pushing a tag `vX.Y.Z`, where `X.Y.Z` matches `version`
 under `[workspace.package]` in the root `Cargo.toml`. `.github/workflows/release.yml`
