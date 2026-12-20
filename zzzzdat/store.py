@@ -889,10 +889,12 @@ class Store:
         else:
             sec = next(s for s in fi.sections if s.kind == "geopalette")
         m = c3.parse_geopalette(data, sec.offset)
-        if m and bat:
-            hp = self.poses(x, sec.index)
-            k = hp.bat_pose() if hp else None
-            if k is not None and m.meshes and hp.vertices == len(m.meshes[0].positions):
+        hp = self.poses(x, sec.index) if m and m.meshes else None
+        if hp and hp.vertices == len(m.meshes[0].positions):
+            # on the wrist a hand holds the bat or nothing: its rest pose, not
+            # whatever the file's own geometry holds (Shy Guy's is a ball)
+            k = hp.bat_pose() if bat else hp.rest_pose()
+            if k:
                 m.meshes[0].positions = list(hp.blocks[k])
         return (m.meshes if m else []), fi.all_textures(), data
 
@@ -930,7 +932,7 @@ class Store:
             # a prop pack (ball.gpc, ball_kage.gpc): each object is followed by
             # its own texture table, and its draws count from that table
             m = c3.Model([c3.Mesh(mm.name, mm.positions, mm.normals, mm.uvs,
-                                  [c3.Draw(None if d.texture is None else d.texture + base, d.tris, d.matrix, overlay=d.overlay) for d in mm.draws],
+                                  [c3.Draw(None if d.texture is None else d.texture + base, d.tris, d.matrix, wrap=d.wrap, overlay=d.overlay) for d in mm.draws],
                                   mm.tpl_names, attach=mm.attach) for mm in m.meshes])
         used = {d.texture for mm in m.meshes for d in mm.draws if d.texture is not None}
         pngs, modes = self._decode(texs, tex_data, used)
@@ -956,9 +958,12 @@ class Store:
                 # index the character's body texture set (skin, glove leather)
                 shift = next_tex if ptexs else 0
                 for mm in meshes:
-                    mm = c3.Mesh(mm.name, mm.positions, mm.normals, mm.uvs,
-                                 [c3.Draw(None if d.texture is None else d.texture + shift, d.tris, d.matrix, overlay=d.overlay) for d in mm.draws],
-                                 mm.tpl_names, attach=self.PART_BONES.get(mm.name))
+                    # a table file's side is the file's, not its mesh name's:
+                    # Dry Bones' R_glove01 names its mesh L_glove
+                    name = p["name"][:2] + mm.name[2:] if p["section"] is None and mm.name[:2] in ("L_", "R_") else mm.name
+                    mm = c3.Mesh(name, mm.positions, mm.normals, mm.uvs,
+                                 [c3.Draw(None if d.texture is None else d.texture + shift, d.tris, d.matrix, wrap=d.wrap, overlay=d.overlay) for d in mm.draws],
+                                 mm.tpl_names, attach=self.PART_BONES.get(name))
                     m.meshes.append(mm)
                 if ptexs:
                     ppngs, pmodes = self._decode(ptexs, pdata, set(range(len(ptexs))))
@@ -980,7 +985,7 @@ class Store:
             return self._glb[key]
         m, pngs, modes, bones = self.export_model(e, section, rig, parts, variant, pose)
         if bones:
-            banks = [b for b in (self.bank(k) for k in bank_keys) if b]
+            banks = [(*b, k) for k in bank_keys if (b := self.bank(k))]
             g = c3.to_glb(m, pngs, bones=bones, skin_weights=self.skin_weights(e, m, bones, section), banks=banks,
                           tex_modes=modes)
         else:

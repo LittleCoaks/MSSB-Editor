@@ -39,6 +39,7 @@ class Draw:
     texture: int | None
     tris: list[tuple]  # ((p,n,t),(p,n,t),(p,n,t)) index triples; None where absent
     matrix: tuple | None = None
+    wrap: int = 0x11             # the base texture's wrap modes, S in the high nibble, T in the low: 1 repeat, 0 clamp, 2 mirror
     overlay: int | None = None   # a second texture stage (setting byte 1 = 0x20): a reflection map or a decal laid over the base
 
 
@@ -227,6 +228,7 @@ def parse_geopalette(data: bytes, base: int) -> Model | None:
             pbank, pstates, nstates = struct.unpack_from(">IIH", data, dol + pdisp)
             layout = None
             tex = None
+            wrap = 0x11
             overlay = None
             mtx = None
             for s in range(nstates):
@@ -239,6 +241,7 @@ def parse_geopalette(data: bytes, base: int) -> Model | None:
                     # Chomp's eyes and teeth); FF = filtering (0x11 or 0x15)
                     if (setting >> 8) & 0xFF == 0:
                         tex = setting & 0xFF
+                        wrap = (setting >> 16) & 0xFF
                     elif overlay is None:
                         overlay = setting & 0xFF
                 elif sid == 2:
@@ -248,7 +251,7 @@ def parse_geopalette(data: bytes, base: int) -> Model | None:
                 if plist and layout:
                     tris = _primitives(data, dol + plist, blen, layout)
                     if tris:
-                        draws.append(Draw(tex, tris, mtx, overlay=overlay))
+                        draws.append(Draw(tex, tris, mtx, wrap=wrap, overlay=overlay))
                         overlay = None
         meshes.append(Mesh(name, positions, normals, uvs, draws, tpl_names, colors=colors))
     return Model(meshes)
@@ -370,7 +373,9 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
     skeleton as a node hierarchy: rigid meshes hang from their bone, the
     skinned mesh (per-vertex `skin_weights`, bone indices in pre-order, see
     anim.py) gets a glTF skin, and each (label, Bank) in `banks` becomes a set
-    of glTF animations named "label / sequence". Without bones the meshes are
+    of glTF animations named "label / sequence" (a third item, the bank's
+    key, goes into each animation's `extras.bank` so a viewer loading several
+    banks at once can tell which one a clip came from). Without bones the meshes are
     exported flat, as `apply_actor` left them.
 
     `tex_modes` says how each texture wants compositing (`gx.composite_kind`),
@@ -388,7 +393,10 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
     gtextures = []
     materials = []
     mat_for: dict[tuple, int] = {}
-    tex_index: dict[int, int] = {}
+    tex_index: dict[tuple, int] = {}
+    image_index: dict[int, int] = {}
+    sampler_index: dict[int, int] = {}
+    samplers: list = []
     tex_modes = tex_modes or {}
 
     def add_view(blob: bytes, target: int | None = None) -> int:
@@ -405,18 +413,27 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
         accessors.append(acc)
         return len(accessors) - 1
 
-    def gltf_texture(tex: int) -> int:
-        if tex not in tex_index:
+    def gltf_texture(tex: int, wrap: int = 0x11) -> int:
+        """One image per texture, one glTF texture per (texture, wrap modes): a
+        logo drawn clamped must not tile, which a shared repeating sampler did."""
+        if tex not in image_index:
             images.append({"bufferView": add_view(textures[tex]), "mimeType": "image/png"})
-            gtextures.append({"source": len(images) - 1, "sampler": 0})
-            tex_index[tex] = len(gtextures) - 1
-        return tex_index[tex]
+            image_index[tex] = len(images) - 1
+        if wrap not in sampler_index:
+            mode = {0: 33071, 1: 10497, 2: 33648}
+            samplers.append({"magFilter": 9729, "minFilter": 9987,
+                             "wrapS": mode.get(wrap >> 4, 10497), "wrapT": mode.get(wrap & 0xF, 10497)})
+            sampler_index[wrap] = len(samplers) - 1
+        if (tex, wrap) not in tex_index:
+            gtextures.append({"source": image_index[tex], "sampler": sampler_index[wrap]})
+            tex_index[(tex, wrap)] = len(gtextures) - 1
+        return tex_index[(tex, wrap)]
 
-    def material(tex: int | None, decal: int = 0, see_through: bool = False, glow: bool = False) -> int:
+    def material(tex: int | None, decal: int = 0, see_through: bool = False, glow: bool = False, wrap: int = 0x11) -> int:
         """`see_through` when the draw's own vertex colours carry alpha below 1:
         the game fades those polygons (the mown stripes on a field are painted at
         a third of full strength), which an OPAQUE material would throw away."""
-        key = (tex, decal, see_through, glow)
+        key = (tex, decal, see_through, glow, wrap)
         if key in mat_for:
             return mat_for[key]
         kind = tex_modes.get(tex, "opaque")
@@ -427,7 +444,7 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
         if see_through:
             mat["alphaMode"] = "BLEND"
         if tex is not None and tex in textures:
-            mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": gltf_texture(tex)}
+            mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": gltf_texture(tex, wrap)}
             # a gradient in the alpha only means "see through me" on a layer laid
             # over another surface. On a surface of its own it is part of how the
             # console shaded the texture, and blending it turns solid scenery
@@ -542,7 +559,7 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
             iblob = b"".join(struct.pack("<I", i) for i in idx)
             faded = has_c and any(c[3] < 0.99 for c in col)
             prims.append({"attributes": attrs, "indices": add_accessor(add_view(iblob, 34963), len(idx), 5125, "SCALAR"),
-                          "material": material(d.texture, levels[di], faded, glows[di]), "mode": 4})
+                          "material": material(d.texture, levels[di], faded, glows[di], d.wrap), "mode": 4})
         if prims:
             meshes.append({"name": m.name, "primitives": prims})
             nodes.append({"mesh": len(meshes) - 1, "name": m.name})
@@ -558,7 +575,7 @@ def to_glb(model: Model, textures: dict[int, bytes] | None = None, bones: list |
            "scenes": [{"nodes": scene_nodes}], "nodes": nodes, "meshes": meshes,
            "materials": materials, "accessors": accessors, "bufferViews": views,
            "buffers": [{"byteLength": len(bufs)}],
-           "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]}
+           "samplers": samplers or [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]}
     if skins:
         doc["skins"] = skins
     if animations:
@@ -619,7 +636,7 @@ def _rig(nodes: list, bones: list, mesh_node_of: dict, skinned_mesh, banks: list
         nodes[mesh_node_of[skinned_mesh]]["skin"] = 0
     by_id = {b.id: b for b in bones}
     animations = []
-    for label, bank in banks:
+    for label, bank, *key in banks:
         for seq in bank.sequences:
             if is_static(seq):
                 continue          # a placeholder that holds the rest pose: nothing to play
@@ -647,7 +664,8 @@ def _rig(nodes: list, bones: list, mesh_node_of: dict, skinned_mesh, banks: list
                                      "interpolation": "STEP" if tr.trans_step else "LINEAR"})
                     channels.append({"sampler": len(samplers) - 1, "target": {"node": node_of[b.offset], "path": "scale"}})
             if channels:
-                animations.append({"name": f"{label} / {seq.name}" if label else seq.name, "samplers": samplers, "channels": channels})
+                animations.append({"name": f"{label} / {seq.name}" if label else seq.name, "samplers": samplers, "channels": channels,
+                                   **({"extras": {"bank": key[0]}} if key else {})})
     return [flip], skins, animations
 
 

@@ -52,7 +52,7 @@ export interface FsListing { path: string; parent: string | null; dirs: string[]
 export interface RosterSlot { slot: number; name: string }
 export interface RosterEntry { id: number; name: string; slot: number; slots: RosterSlot[]; thumb: number | null; model_entry: number | null; sound_entry: number | null; variants: number }
 export interface RosterModel { role: string; entry: number; section: number; meshes: string[]; triangles: number; textures: number; size: number; models: ModelInfo[]; poses?: number; bat_pose?: number | null }
-export interface RosterVariant { slot: number; name: string; texture_entry: number | null; own: boolean }
+export interface RosterVariant { slot: number; name: string; texture_entry: number | null; own: boolean; models: Record<string, number> | null }
 export interface RosterBank { key: string; entry: number; track: number; category: string; label: string; sequences: string[]; playable: number; named: boolean }
 export interface RosterSounds { entry: number; group: number | null; samples: { n: number; seconds: number; rate: number; label: string }[]; sfx: SfxInfo[] }
 export interface RosterFile { entry: number; role: string; kind: string; size: number; slot: number | null; textures: number; audio: number }

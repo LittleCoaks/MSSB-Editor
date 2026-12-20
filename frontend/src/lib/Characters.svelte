@@ -36,7 +36,9 @@
   const isBody = $derived(!!d && d.models.some(m => m.role === modelRole))
   // the viewer takes the entry's own bank list; the roster's banks carry friendlier labels
   const viewerBanks = $derived(d && isBody ? d.banks.map(b => ({ key: b.key, entry: b.entry, section: 0, label: b.label, sequences: b.playable })) : [])
-  const viewerVariants = $derived(d && isBody ? d.variants.filter(v => v.texture_entry !== null).map(v => ({ slot: v.slot, name: v.name, entry: v.texture_entry! })) : [])
+  // texture-set variants recolour the shown model; a variant with a model of its own (red Dry Bones) swaps it
+  const viewerVariants = $derived(d && isBody ? d.variants.filter(v => v.slot !== d!.slot && (v.texture_entry !== null || v.models?.[modelRole] !== undefined))
+    .map(v => ({ slot: v.slot, name: v.name, entry: v.texture_entry ?? undefined, model: v.models?.[modelRole] })) : [])
   const viewerParts = $derived(d && isBody ? d.viewer_parts.flatMap(p => [`L_${p}`, `R_${p}`]) : [])
 
   // sounds
@@ -144,11 +146,11 @@
           </div>
           {#if model}
             {#key model.entry + ':' + model.section}
-              <ModelViewer entry={model.entry} models={model.models} banks={viewerBanks} parts={viewerParts} variants={viewerVariants} bind:bank height="56vh" {pose} />
+              <ModelViewer entry={model.entry} models={model.models} banks={viewerBanks} parts={viewerParts} variants={viewerVariants} ownName={d.variants[0]?.name} bind:bank height="56vh" {pose} />
             {/key}
             <p class="dim small" style="margin:8px 0 0">
               {model.role}: {model.meshes.join(', ')} · {model.triangles.toLocaleString()} triangles · {model.textures ? model.textures + ' textures' : 'drawn with the body textures'} · {kb(model.size)}.
-              {#if isBody}Pick an animation bank above to play its animations; the colour dropdown draws the model with a variant's texture set; hands, gloves and the bat attach to the wrists. The bat is not a separate model: it is built into the batting hands and pulled out by a hand pose.{/if}
+              {#if isBody}Pick an animation bank above to play its animations; the colour dropdown draws the model with a variant's texture set (red Dry Bones has a model of its own); hands, gloves and the bat attach to the wrists. The bat is not a separate model: it is built into the batting hands and pulled out by a hand pose.{/if}
             </p>
           {/if}
         {:else if section === 'sounds' && d.sounds}

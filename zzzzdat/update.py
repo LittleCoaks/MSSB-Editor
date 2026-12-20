@@ -58,7 +58,7 @@ def check(repo: str, force: bool = False, timeout: float = 8.0) -> dict:
         try:
             req = urllib.request.Request(API.format(repo=repo),
                                          headers={"Accept": "application/vnd.github+json", "User-Agent": f"MSSB-Editor/{VERSION}"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urllib.request.urlopen(req, timeout=timeout, context=_tls()) as r:
                 rel = json.load(r)
             tag = rel.get("tag_name") or rel.get("name") or ""
             out["latest"] = tag.lstrip("vV")
@@ -78,12 +78,43 @@ def check(repo: str, force: bool = False, timeout: float = 8.0) -> dict:
         return out
 
 
+_ssl_ctx = None
+
+
+def _tls():
+    """An SSL context that can verify GitHub. The Python inside the macOS app
+    has no CA bundle of its own (the python.org installer's "Install
+    Certificates" step never runs for a frozen app), so every HTTPS request
+    failed with CERTIFICATE_VERIFY_FAILED. Use certifi when it is bundled,
+    otherwise the roots macOS keeps in its keychain."""
+    global _ssl_ctx
+    if _ssl_ctx is not None:
+        return _ssl_ctx
+    import ssl
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(cafile=certifi.where())
+    except Exception:
+        if sys.platform == "darwin" and not ctx.cert_store_stats().get("x509_ca"):
+            try:
+                pem = subprocess.run(["/usr/bin/security", "find-certificate", "-a", "-p",
+                                      "/System/Library/Keychains/SystemRootCertificates.keychain"],
+                                     capture_output=True, text=True, timeout=15).stdout
+                if pem:
+                    ctx.load_verify_locations(cadata=pem)
+            except (OSError, subprocess.SubprocessError, ssl.SSLError):
+                pass
+    _ssl_ctx = ctx
+    return ctx
+
+
 def download(asset: dict, progress=lambda done, total: None) -> Path:
     UPDATE_DIR.mkdir(parents=True, exist_ok=True)
     dest = UPDATE_DIR / asset["name"]
     tmp = dest.with_suffix(dest.suffix + ".part")
     req = urllib.request.Request(asset["url"], headers={"User-Agent": f"MSSB-Editor/{VERSION}"})
-    with urllib.request.urlopen(req, timeout=30) as r, open(tmp, "wb") as f:
+    with urllib.request.urlopen(req, timeout=30, context=_tls()) as r, open(tmp, "wb") as f:
         total = int(r.headers.get("Content-Length") or asset.get("size") or 0)
         done = 0
         while True:

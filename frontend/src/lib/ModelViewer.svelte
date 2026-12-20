@@ -11,7 +11,7 @@
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type BankInfo, type ModelInfo } from './api'
 
-  let { entry, models, banks = [], parts = [], variants = [], bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry: number }[]; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean } = $props()
+  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean } = $props()
   // banks that animate the shown model: a prop pack's banks each belong to one of its models
   const shownBanks = $derived(banks.filter(b => b.model === undefined || b.model === null || b.model === section))
   let showLines = $state(false)   // the collision overlay hides the stadium; ask for it
@@ -24,6 +24,10 @@
   const part = $derived([left && `L_${left}`, right && `R_${right}`].filter(Boolean).join(','))
   const choices = (side: 'L' | 'R') => (['hand', 'glove', 'bat'] as const).filter(c => parts.includes(`${side}_${c}`))
   let variant = $state<number | undefined>(undefined)  // colour variant slot
+  // a variant is either a texture set on this model or, like red Dry Bones, a model of its own
+  const variantModel = $derived(variants.find(v => v.slot === variant)?.model)
+  const shownEntry = $derived(variantModel ?? entry)
+  const texVariant = $derived(variantModel === undefined ? variant : undefined)
   let canvas: HTMLCanvasElement
   let section = $state(models[0]?.section ?? 0)
   let wire = $state(false)
@@ -35,6 +39,27 @@
   let playing = $state(true)
   const FPS = 30                    // the banks' key times are frames, stepped at 30 a second (anim.FRAME_RATE)
   let speed = $state(1)
+  // a sequence: clips (from any of the model's banks) played one after another as one
+  // long animation; the banks they come from stay loaded alongside the picked one
+  let seq = $state<{ name: string; bank: string }[]>([])
+  let seqOn = $state(false)       // playing the sequence rather than the single clip
+  let seqLoop = $state(true)
+  let blend = $state(0)           // frames each clip fades in over the one before's last pose
+  let seqT = 0                    // seconds into the sequence
+  let seqIdx = $state(-1)         // the item whose action is playing
+  let seqFrame = $state(0)
+  let clipBank = $state(new Map<string, string>())   // clip name -> the bank key it came from
+  const animKeys = $derived([...new Set([bank, ...seq.map(x => x.bank)].filter(Boolean))].sort().join(','))
+  const seqClips = $derived(seq.map(x => clips.find(c => c.name === x.name)).filter((c): c is THREE.AnimationClip => !!c))
+  const seqFrames = $derived(seqClips.map(c => Math.round(c.duration * FPS)))
+  const seqTotal = $derived(seqFrames.reduce((a, b) => a + b, 0))
+  // the loaded clips grouped by bank, the picked bank first
+  const clipGroups = $derived.by(() => {
+    const out = new Map<string, THREE.AnimationClip[]>()
+    for (const c of clips) { const k = clipBank.get(c.name) ?? ''; out.set(k, [...(out.get(k) ?? []), c]) }
+    return [...out.entries()].sort((a, b) => (b[0] === bank ? 1 : 0) - (a[0] === bank ? 1 : 0))
+      .map(([k, cs]) => ({ key: k, label: banks.find(b => b.key === k)?.label ?? k, clips: cs }))
+  })
   let frame = $state(0)
   let msg = $state('')
   let renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, controls: OrbitControls
@@ -72,7 +97,12 @@
       const w = canvas.clientWidth, h = canvas.clientHeight
       if (w && h && (canvas.width !== w * devicePixelRatio || canvas.height !== h * devicePixelRatio)) { renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix() }
       const dt = clock.getDelta()
-      if (mixer && playing) { mixer.update(dt * speed); if (action) frame = Math.round(action.time * FPS) }
+      if (mixer && playing && seqOn && seqClips.length) {
+        seqT += dt * speed
+        const total = seqTotal / FPS
+        if (seqT >= total) { if (seqLoop) seqT %= total; else { seqT = total; playing = false } }
+        seqApply(seqT)
+      } else if (mixer && playing) { mixer.update(dt * speed); if (action) frame = Math.round(action.time * FPS) }
       if (animateProps) for (const g of propRoots.values()) for (const mx of (g.userData.mixers ?? []) as THREE.AnimationMixer[]) mx.update(dt)
       fly(dt)
       // a stadium spans thousands of units, so a fixed near plane leaves the depth
@@ -132,10 +162,11 @@
   }
 
   $effect(() => { if (bank && !shownBanks.some(b => b.key === bank)) bank = '' })
-  $effect(() => { const s = section, e = entry, b = bank, p = part, v = variant, k = pose; if (renderer) load(e, s, b, p, v, k) })
+  $effect(() => { const s = section, e = shownEntry, b = animKeys, p = part, v = texVariant, k = pose; if (renderer) load(e, s, b, p, v, k) })
   $effect(() => { const w = wire; scene?.traverse(o => { const ms = (o as THREE.Mesh).userData?.mats; if (ms) { ms.lit.wireframe = w; ms.unlit.wireframe = w } }) })
   $effect(() => { const on = lit; scene?.traverse(o => { const ms = (o as THREE.Mesh).userData?.mats; if (ms) (o as THREE.Mesh).material = on ? ms.lit : ms.unlit }) })
-  $effect(() => { const c = clip; if (mixer) play(c) })
+  // picking a clip plays it on its own (the sequence sets `clip` too, without this)
+  function pickClip(name: string) { clip = name; play(name); playing = true }
   // field lines: fences, walls and base paths from the stadium's collision table
   $effect(() => {
     const url = overlay
@@ -169,7 +200,7 @@
   let lastEntry = entry
   // the parts list can arrive after the entry (the Characters page fetches it), so key on both
   let lastParts = ''
-  $effect(() => { const key = parts.join(','); if (entry !== lastEntry || key !== lastParts) { if (entry !== lastEntry) { bank = ''; variant = undefined } lastEntry = entry; lastParts = key; left = defaultPart('L'); right = defaultPart('R') } })
+  $effect(() => { const key = parts.join(','); if (entry !== lastEntry || key !== lastParts) { if (entry !== lastEntry) { bank = ''; variant = undefined; seq = []; seqOn = false } lastEntry = entry; lastParts = key; left = defaultPart('L'); right = defaultPart('R') } })
 
   function load(e: number, s: number, b: string, p: string, v?: number, k?: number) {
     msg = 'loading…'
@@ -179,9 +210,16 @@
       const tris = dress(root)
       mixer = g.animations.length ? new THREE.AnimationMixer(root) : null
       action = null
+      // which bank each clip came from (the server tags each animation with its bank key)
+      const raw = (g.parser.json.animations ?? []) as { extras?: { bank?: string } }[]
+      clipBank = new Map(g.animations.map((a, i) => [a.name, raw[i]?.extras?.bank ?? '']))
+      // loading another bank for the sequence keeps the shown clip; picking a bank shows its first
+      const keep = clipBank.get(clip) === bank ? clip : ''
       clips = g.animations
-      clip = g.animations[0]?.name ?? ''
-      if (mixer) play(clip)
+      clip = keep || ((g.animations.find(a => clipBank.get(a.name) === bank) ?? g.animations[0])?.name ?? '')
+      seqIdx = -1
+      if (mixer && seqOn && seq.length) seqApply(seqT)
+      else if (mixer) play(clip)
       reset()
       msg = `${Math.round(tris).toLocaleString()} triangles` + (g.animations.length ? ` · ${g.animations.length} animations` : '') + ' · drag to orbit, wheel to zoom, right-drag to pan · W/A/S/D flies (Q/E down/up), arrow keys turn, shift faster'
     }, undefined, err => (msg = 'could not load model: ' + err))
@@ -274,6 +312,7 @@
   }
   function play(name: string) {
     if (!mixer) return
+    seqOn = false; seqIdx = -1
     const c = clips.find(x => x.name === name)
     if (!c) return
     mixer.stopAllAction()
@@ -281,6 +320,54 @@
     frame = 0
   }
   function seek(f: number) { if (action) { action.paused = false; action.time = f / FPS; playing = false; action.paused = true; frame = f } }
+
+  // sequence playback: the time is driven here rather than by the mixer, so seeking
+  // and the jump from one clip to the next are exact
+  function seqApply(t: number) {
+    if (!mixer || !seqClips.length) return
+    let i = 0, start = 0
+    while (i < seqClips.length - 1 && t >= start + seqClips[i].duration) { start += seqClips[i].duration; i++ }
+    const c = seqClips[i], local = Math.max(0, Math.min(t - start, c.duration - 1e-4))
+    // the clip before: the previous item, or on a loop the last one
+    const prev = i > 0 ? seqClips[i - 1] : seqLoop && seqClips.length > 1 && t > 0 ? seqClips[seqClips.length - 1] : null
+    const fade = blend / FPS
+    const fading = !!prev && prev !== c && fade > 0 && local < fade
+    if (i !== seqIdx) { mixer.stopAllAction(); seqIdx = i }
+    action = mixer.clipAction(c)
+    action.enabled = true; action.paused = false
+    if (!action.isRunning()) action.play()
+    action.time = local
+    action.setEffectiveWeight(fading ? local / fade : 1)
+    if (prev && prev !== c) {
+      const pa = mixer.clipAction(prev)
+      if (fading) {
+        // the clip before holds its last pose while this one fades in over it
+        pa.enabled = true; pa.paused = false
+        if (!pa.isRunning()) pa.play()
+        pa.time = prev.duration - 1e-4
+        pa.setEffectiveWeight(1 - local / fade)
+      } else if (pa.isRunning()) pa.stop()
+    }
+    mixer.update(0)
+    seqFrame = Math.round(t * FPS)
+    clip = c.name
+  }
+  function seqStart() { if (!seq.length) return; seqOn = true; seqT = 0; seqIdx = -1; playing = true; seqApply(0) }
+  function seqSeek(f: number) { seqOn = true; seqT = f / FPS; playing = false; seqApply(seqT) }
+  function seqAdd() { if (clip) seq = [...seq, { name: clip, bank: clipBank.get(clip) || bank }] }
+  function seqRemove(i: number) {
+    seq = seq.filter((_, k) => k !== i); seqIdx = -1
+    if (!seq.length) { seqOn = false; if (clip) play(clip) }
+    else if (seqOn) queueMicrotask(() => seqApply(Math.min(seqT, seqTotal / FPS)))
+  }
+  function seqMove(i: number, d: number) {
+    const j = i + d
+    if (j < 0 || j >= seq.length) return
+    const s2 = [...seq]; [s2[i], s2[j]] = [s2[j], s2[i]]; seq = s2; seqIdx = -1
+    if (seqOn) queueMicrotask(() => seqApply(seqT))
+  }
+  function seqJump(i: number) { seqSeek(seqFrames.slice(0, i).reduce((a, b) => a + b, 0)) }
+  const shortName = (n: string) => n.includes(' / ') ? n.slice(n.indexOf(' / ') + 3) : n
   function reset() {
     if (!root) return
     if (mixer) mixer.update(0)
@@ -306,9 +393,9 @@
   // the whole-scene routes only do glb and dae, so obj is not offered there
   const downloadUrl = $derived(whole
     ? (fmt === 'dae' ? urls.sceneDaeZip(entry) : urls.scene(entry))
-    : fmt === 'obj' ? urls.obj(entry, section, pose)
-    : fmt === 'dae' ? urls.daeZip(entry, section, bank || undefined, part || undefined, variant, pose)
-    : urls.glb(entry, section, bank || undefined, part || undefined, variant, pose))
+    : fmt === 'obj' ? urls.obj(shownEntry, section, pose)
+    : fmt === 'dae' ? urls.daeZip(shownEntry, section, bank || undefined, part || undefined, texVariant, pose)
+    : urls.glb(shownEntry, section, bank || undefined, part || undefined, texVariant, pose))
   $effect(() => { if (action) action.paused = !playing })
 </script>
 
@@ -325,8 +412,8 @@
     </select>
   {/if}
   {#if variants.length}
-    <select bind:value={variant} title="Colour variant (same model, another texture set)">
-      <option value={undefined}>own colours</option>
+    <select bind:value={variant} title="Colour variant">
+      <option value={undefined}>{ownName}</option>
       {#each variants as v}<option value={v.slot}>{v.name}</option>{/each}
     </select>
   {/if}
@@ -355,21 +442,60 @@
 </div>
 {#if clips.length}
   <div class="tools anim">
-    <select bind:value={clip}>
-      {#each clips as c}<option value={c.name}>{c.name} ({Math.round(c.duration * FPS)} frames)</option>{/each}
+    <select value={clip} onchange={e => pickClip((e.target as HTMLSelectElement).value)}>
+      {#each clipGroups as g}
+        {#if clipGroups.length > 1}
+          <optgroup label={g.label}>{#each g.clips as c}<option value={c.name}>{c.name} ({Math.round(c.duration * FPS)} frames)</option>{/each}</optgroup>
+        {:else}
+          {#each g.clips as c}<option value={c.name}>{c.name} ({Math.round(c.duration * FPS)} frames)</option>{/each}
+        {/if}
+      {/each}
     </select>
-    <button onclick={() => (playing = !playing)}>{playing ? '⏸ pause' : '▶ play'}</button>
-    <input type="range" min="0" max={Math.max(1, Math.round(duration * FPS))} value={frame} oninput={e => seek(+(e.target as HTMLInputElement).value)} style="flex:1;min-width:120px">
-    <span class="dim mono">frame {frame} / {Math.round(duration * FPS)}</span>
+    <button onclick={seqAdd} title="add this animation to the end of the sequence; a sequence can mix animations from different banks">+ add to sequence</button>
+    <button onclick={() => { if (seqOn && !playing && seqFrame >= seqTotal) seqT = 0; playing = !playing }}>{playing ? '⏸ pause' : '▶ play'}</button>
+    {#if seqOn && seqClips.length}
+      <input type="range" min="0" max={Math.max(1, seqTotal)} value={seqFrame} oninput={e => seqSeek(+(e.target as HTMLInputElement).value)} style="flex:1;min-width:120px">
+      <span class="dim mono">sequence frame {seqFrame} / {seqTotal}</span>
+    {:else}
+      <input type="range" min="0" max={Math.max(1, Math.round(duration * FPS))} value={frame} oninput={e => seek(+(e.target as HTMLInputElement).value)} style="flex:1;min-width:120px">
+      <span class="dim mono">frame {frame} / {Math.round(duration * FPS)}</span>
+    {/if}
     <select bind:value={speed} title="speed">
       <option value={0.25}>¼×</option><option value={0.5}>½×</option><option value={1}>1×</option><option value={2}>2×</option>
     </select>
   </div>
+  {#if seq.length}
+    <div class="tools seq">
+      <button class:primary={!seqOn} onclick={seqStart} title="play the animations below one after another as one long animation">▶ play sequence</button>
+      {#each seq as it, i}
+        <span class="item" class:on={seqOn && seqIdx === i} class:missing={!clips.some(c => c.name === it.name)}>
+          <button class="lnk" onclick={() => seqJump(i)} title={`${it.name} · starts at sequence frame ${seqFrames.slice(0, i).reduce((a, b) => a + b, 0)}`}>{i + 1}. {shortName(it.name)}</button>
+          <button class="x" onclick={() => seqMove(i, -1)} disabled={i === 0} title="move earlier">←</button>
+          <button class="x" onclick={() => seqMove(i, 1)} disabled={i === seq.length - 1} title="move later">→</button>
+          <button class="x" onclick={() => seqRemove(i)} title="remove">×</button>
+        </span>
+      {/each}
+      <label title="start over after the last animation"><input type="checkbox" bind:checked={seqLoop}> loop</label>
+      <select bind:value={blend} title="how each animation takes over from the one before: a straight cut, or a short fade from the previous one's last pose">
+        <option value={0}>cut</option><option value={4}>blend 4 frames</option><option value={8}>blend 8 frames</option><option value={15}>blend 15 frames</option>
+      </select>
+      <button onclick={() => { seq = []; seqOn = false; if (clip) play(clip) }}>clear</button>
+      <span class="dim mono">{seq.length} animation{seq.length === 1 ? '' : 's'} · {seqTotal} frames ({(seqTotal / FPS).toFixed(1)} s)</span>
+    </div>
+  {/if}
 {/if}
 <canvas bind:this={canvas} style="height:{height}"></canvas>
 
 <style>
   .tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }  /* not .bar: app.css uses that for progress bars */
+  .seq { gap: 6px; }
+  .seq .item { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 12px; padding: 1px 4px 1px 8px; font-size: 12px; }
+  .seq .item.on { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 18%, transparent); }
+  .seq .item.missing { opacity: 0.5; }
+  .seq .lnk { background: none; border: 0; padding: 0 2px; color: inherit; cursor: pointer; font-size: 12px; }
+  .seq .x { background: none; border: 0; padding: 0 3px; color: var(--fg); opacity: 0.7; cursor: pointer; font-size: 13px; line-height: 1; }
+  .seq .x:hover:not(:disabled) { opacity: 1; }
+  .seq .x:disabled { opacity: 0.2; cursor: default; }
   .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
   .legend { display: inline-flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--dim); }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
