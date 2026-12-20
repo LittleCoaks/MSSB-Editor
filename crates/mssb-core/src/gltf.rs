@@ -1,1 +1,1090 @@
-//! Port of zzzzdat/c3.py (to_glb, to_obj).
+//! Port of zzzzdat/c3.py's `to_obj` and `to_glb` (with `_rig`): the OBJ text and
+//! the binary glTF 2.0 writer, with materials, samplers per wrap mode, textures,
+//! skins and animations.
+//!
+//! The JSON chunk is built with serde_json (`preserve_order`), with keys in the
+//! order the Python dict literals list them. The BIN chunk is byte-identical to
+//! the Python output: views and accessors are created in the same order.
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde_json::{json, Map, Value};
+
+use crate::anim::{bone_order, is_static, py_sum, Bank, OrderedMap, FRAME_RATE};
+use crate::c3::{
+    decal_levels, invert, mtx_column_major, skinned_mesh_index, unit, Bone, Draw, Key, Mat4, Mesh,
+    Model,
+};
+
+const IDENTITY: Mat4 = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+/// One animation bank for a rigged glTF: its label, the bank, and the bank's
+/// key (the optional third item of c3.py's tuples), written to each animation's
+/// `extras.bank` when present.
+#[derive(Debug, Clone)]
+pub struct RigBank<'a> {
+    pub label: String,
+    pub bank: &'a Bank,
+    pub key: Option<Value>,
+}
+
+/// Python's `repr()` of a float: the shortest text that reads back as the same
+/// double, in fixed notation for exponents -4..16 and `1e-05` style otherwise.
+pub fn py_repr(x: f64) -> String {
+    if x.is_nan() {
+        return "nan".to_string();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf" } else { "-inf" }.to_string();
+    }
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0.0" } else { "0.0" }.to_string();
+    }
+    // Rust's shortest form can round a tie in the last digit up where Python
+    // rounds half to even. When the correctly rounded text of the same length
+    // reads back as x, it is the one Python prints.
+    let shortest = format!("{x:e}");
+    let shortest_mant = shortest
+        .split_once('e')
+        .map_or(shortest.as_str(), |(m, _)| m);
+    let ndigits = shortest_mant.chars().filter(|c| c.is_ascii_digit()).count();
+    let rounded = format!("{x:.*e}", ndigits - 1);
+    let sci = if ndigits > 0 && rounded.parse::<f64>() == Ok(x) {
+        rounded
+    } else {
+        shortest
+    };
+    let (mant, exp) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let (sign, mant) = match mant.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", mant),
+    };
+    let digits: String = mant.chars().filter(|&c| c != '.').collect();
+    if (-4..16).contains(&exp) {
+        let body = if exp >= 0 {
+            let point = exp as usize + 1;
+            if digits.len() <= point {
+                format!("{digits}{}.0", "0".repeat(point - digits.len()))
+            } else {
+                format!("{}.{}", &digits[..point], &digits[point..])
+            }
+        } else {
+            format!("0.{}{}", "0".repeat((-exp - 1) as usize), digits)
+        };
+        format!("{sign}{body}")
+    } else {
+        let (first, rest) = digits.split_at(1);
+        let mant = if rest.is_empty() {
+            first.to_string()
+        } else {
+            format!("{first}.{rest}")
+        };
+        format!(
+            "{sign}{mant}e{}{:02}",
+            if exp < 0 { '-' } else { '+' },
+            exp.unsigned_abs()
+        )
+    }
+}
+
+/// The OBJ text of a model. Vertices carry the colour index too; OBJ has no
+/// place for it, so it is dropped.
+pub fn to_obj(model: &Model, mtl_name: Option<&str>) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(name) = mtl_name.filter(|s| !s.is_empty()) {
+        lines.push(format!("mtllib {name}"));
+    }
+    let (mut vbase, mut nbase, mut tbase) = (0usize, 0usize, 0usize);
+    for m in &model.meshes {
+        lines.push(format!("o {}", m.name));
+        for [x, y, z] in &m.positions {
+            lines.push(format!("v {} {} {}", py_repr(*x), py_repr(*y), py_repr(*z)));
+        }
+        for [x, y, z] in &m.normals {
+            lines.push(format!(
+                "vn {} {} {}",
+                py_repr(*x),
+                py_repr(*y),
+                py_repr(*z)
+            ));
+        }
+        for [u, v] in &m.uvs {
+            lines.push(format!("vt {} {}", py_repr(*u), py_repr(1.0 - v)));
+        }
+        for (k, d) in m.draws.iter().enumerate() {
+            lines.push(format!("g {}_{k}", m.name));
+            if let Some(t) = d.texture {
+                lines.push(format!("usemtl tex{t}"));
+            }
+            for tri in &d.tris {
+                let mut parts: Vec<String> = Vec::new();
+                for &(p, n, t, _col) in tri {
+                    let Some(p) = p else { break };
+                    let mut s = (p + 1 + vbase).to_string();
+                    if t.is_some() || n.is_some() {
+                        s.push('/');
+                        if let Some(t) = t {
+                            s.push_str(&(t + 1 + tbase).to_string());
+                        }
+                    }
+                    if let Some(n) = n {
+                        s.push('/');
+                        s.push_str(&(n + 1 + nbase).to_string());
+                    }
+                    parts.push(s);
+                }
+                if parts.len() == 3 {
+                    lines.push(format!("f {}", parts.join(" ")));
+                }
+            }
+        }
+        vbase += m.positions.len();
+        nbase += m.normals.len();
+        tbase += m.uvs.len();
+    }
+    lines.join("\n") + "\n"
+}
+
+/// The glTF buffer, views, accessors, images, textures, materials and samplers
+/// being built, with the lookup tables that share them (c3.py's closures).
+struct Writer<'a> {
+    bufs: Vec<u8>,
+    views: Vec<Value>,
+    accessors: Vec<Value>,
+    images: Vec<Value>,
+    gtextures: Vec<Value>,
+    samplers: Vec<Value>,
+    materials: Vec<Value>,
+    mat_for: HashMap<(Option<usize>, usize, bool, bool, u32), usize>,
+    tex_index: HashMap<(usize, u32), usize>,
+    image_index: HashMap<usize, usize>,
+    sampler_index: HashMap<u32, usize>,
+    textures: &'a HashMap<usize, Vec<u8>>,
+    tex_modes: &'a HashMap<usize, String>,
+}
+
+const TARGET_ARRAY_BUFFER: u32 = 34962;
+const TARGET_ELEMENT_ARRAY_BUFFER: u32 = 34963;
+const FLOAT: u32 = 5126;
+const UNSIGNED_SHORT: u32 = 5123;
+const UNSIGNED_INT: u32 = 5125;
+
+impl<'a> Writer<'a> {
+    fn new(textures: &'a HashMap<usize, Vec<u8>>, tex_modes: &'a HashMap<usize, String>) -> Self {
+        Writer {
+            bufs: Vec::new(),
+            views: Vec::new(),
+            accessors: Vec::new(),
+            images: Vec::new(),
+            gtextures: Vec::new(),
+            samplers: Vec::new(),
+            materials: Vec::new(),
+            mat_for: HashMap::new(),
+            tex_index: HashMap::new(),
+            image_index: HashMap::new(),
+            sampler_index: HashMap::new(),
+            textures,
+            tex_modes,
+        }
+    }
+
+    /// Append `blob` to the buffer (4-byte aligned) as a new buffer view.
+    fn add_view(&mut self, blob: &[u8], target: Option<u32>) -> usize {
+        while !self.bufs.len().is_multiple_of(4) {
+            self.bufs.push(0);
+        }
+        let mut view =
+            json!({"buffer": 0, "byteOffset": self.bufs.len(), "byteLength": blob.len()});
+        if let Some(t) = target {
+            view["target"] = json!(t);
+        }
+        self.bufs.extend_from_slice(blob);
+        self.views.push(view);
+        self.views.len() - 1
+    }
+
+    fn add_accessor(
+        &mut self,
+        view: usize,
+        count: usize,
+        ctype: u32,
+        atype: &str,
+        min_max: Option<(Vec<f64>, Vec<f64>)>,
+    ) -> usize {
+        let mut acc =
+            json!({"bufferView": view, "componentType": ctype, "count": count, "type": atype});
+        if let Some((mn, mx)) = min_max {
+            acc["min"] = json!(mn);
+            acc["max"] = json!(mx);
+        }
+        self.accessors.push(acc);
+        self.accessors.len() - 1
+    }
+
+    /// One image per texture, one glTF texture per (texture, wrap modes): a
+    /// logo drawn clamped must not tile, which a shared repeating sampler did.
+    fn gltf_texture(&mut self, tex: usize, wrap: u32) -> usize {
+        let textures = self.textures;
+        if !self.image_index.contains_key(&tex) {
+            if let Some(blob) = textures.get(&tex) {
+                let view = self.add_view(blob, None);
+                self.images
+                    .push(json!({"bufferView": view, "mimeType": "image/png"}));
+                self.image_index.insert(tex, self.images.len() - 1);
+            }
+        }
+        if !self.sampler_index.contains_key(&wrap) {
+            let mode = |m: u32| match m {
+                0 => 33071,
+                2 => 33648,
+                _ => 10497,
+            };
+            self.samplers.push(json!({
+                "magFilter": 9729,
+                "minFilter": 9987,
+                "wrapS": mode(wrap >> 4),
+                "wrapT": mode(wrap & 0xF),
+            }));
+            self.sampler_index.insert(wrap, self.samplers.len() - 1);
+        }
+        if !self.tex_index.contains_key(&(tex, wrap)) {
+            let source = self.image_index.get(&tex).copied().unwrap_or(0);
+            let sampler = self.sampler_index.get(&wrap).copied().unwrap_or(0);
+            self.gtextures
+                .push(json!({"source": source, "sampler": sampler}));
+            self.tex_index.insert((tex, wrap), self.gtextures.len() - 1);
+        }
+        self.tex_index.get(&(tex, wrap)).copied().unwrap_or(0)
+    }
+
+    /// The material for a draw. `see_through` when the draw's own vertex colours
+    /// carry alpha below 1: the game fades those polygons (the mown stripes on a
+    /// field are painted at a third of full strength), which an OPAQUE material
+    /// would throw away.
+    fn material(
+        &mut self,
+        tex: Option<usize>,
+        decal: usize,
+        see_through: bool,
+        glow: bool,
+        wrap: u32,
+    ) -> usize {
+        let key = (tex, decal, see_through, glow, wrap);
+        if let Some(&i) = self.mat_for.get(&key) {
+            return i;
+        }
+        let tex_modes = self.tex_modes;
+        let kind: &str = match tex {
+            Some(t) => tex_modes.get(&t).map_or("opaque", String::as_str),
+            None => "opaque",
+        };
+        let mut name = match tex {
+            Some(t) => format!("tex{t}"),
+            None => "untextured".to_string(),
+        };
+        if decal != 0 {
+            name.push_str(&format!("_decal{decal}"));
+        }
+        if see_through {
+            name.push_str("_fade");
+        }
+        let mut mat = json!({
+            "name": name,
+            "doubleSided": true,
+            "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 1.0},
+        });
+        if see_through {
+            mat["alphaMode"] = json!("BLEND");
+        }
+        if let Some(t) = tex {
+            if self.textures.contains_key(&t) {
+                let index = self.gltf_texture(t, wrap);
+                mat["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": index});
+                // a gradient in the alpha only means "see through me" on a layer laid
+                // over another surface. On a surface of its own it is part of how the
+                // console shaded the texture, and blending it turns solid scenery
+                // translucent - Wario Palace's statues are a greyscale atlas whose
+                // palette is two thirds part-alpha.
+                if kind == "alpha" || (matches!(kind, "blend" | "add") && decal != 0) {
+                    mat["alphaMode"] = json!("BLEND");
+                } else if kind == "mask" || (kind == "blend" && !see_through) {
+                    mat["alphaMode"] = json!("MASK");
+                    mat["alphaCutoff"] = json!(0.5);
+                }
+            }
+        }
+        let mut extras = Map::new();
+        if decal != 0 {
+            extras.insert("decal".into(), json!(decal));
+        }
+        if (kind == "add" && decal != 0) || glow {
+            extras.insert("blend".into(), json!("add"));
+        } else if tex.is_none() && see_through {
+            // no texture, only a white-to-clear vertex fade: a shaft of light (DK Jungle's
+            // sun rays). How strong the game draws it is set in code; a third is a guess.
+            extras.insert("blend".into(), json!("add"));
+            extras.insert("dim".into(), json!(0.35));
+        }
+        if !extras.is_empty() {
+            mat["extras"] = Value::Object(extras);
+        }
+        self.materials.push(mat);
+        let index = self.materials.len() - 1;
+        self.mat_for.insert(key, index);
+        index
+    }
+}
+
+/// Add `child` to the `children` list of `nodes[parent]`, if both exist.
+fn add_child(nodes: &mut [Value], parent: usize, child: usize) {
+    if let Some(arr) = nodes
+        .get_mut(parent)
+        .and_then(|n| n.get_mut("children"))
+        .and_then(Value::as_array_mut)
+    {
+        arr.push(json!(child));
+    }
+}
+
+/// Node index of the bone at `offset` (0 when the bone is not in the tree).
+fn node_index(node_of: &HashMap<u32, usize>, offset: u32) -> usize {
+    node_of.get(&offset).copied().unwrap_or(0)
+}
+
+/// Bone nodes, the actor root, and the animation and skin records of a rig.
+/// Returns (scene root nodes, skins, animations).
+fn rig(
+    w: &mut Writer,
+    nodes: &mut Vec<Value>,
+    bones: &[Bone],
+    mesh_node_of: &BTreeMap<usize, usize>,
+    skinned_mesh: Option<usize>,
+    banks: &[RigBank],
+    model_meshes: &[Mesh],
+) -> (Vec<usize>, Vec<Value>, Vec<Value>) {
+    // Bone node order is the pre-order traversal, so skin joint indices need no remapping.
+    let order = bone_order(bones);
+    let mut node_of: HashMap<u32, usize> = HashMap::new();
+    for b in &order {
+        node_of.insert(b.offset, nodes.len());
+        nodes.push(json!({
+            "name": format!("bone{}", b.id),
+            "translation": b.trans,
+            "rotation": b.quat,
+            "scale": b.scale,
+            "children": [],
+        }));
+    }
+    let parent_node = |b: &Bone| {
+        if b.parent != 0 {
+            node_of.get(&b.parent).copied()
+        } else {
+            None
+        }
+    };
+    for b in &order {
+        if let (Some(pb), true) = (parent_node(b), b.inherit) {
+            add_child(nodes, pb, node_index(&node_of, b.offset));
+        }
+    }
+    let flip = nodes.len();
+    nodes.push(json!({"name": "actor", "rotation": [1.0, 0.0, 0.0, 0.0], "children": []})); // 180 deg about X
+    for b in &order {
+        if parent_node(b).is_none() || !b.inherit {
+            add_child(nodes, flip, node_index(&node_of, b.offset));
+        }
+    }
+    let by_id: HashMap<u16, &Bone> = bones.iter().map(|b| (b.id, b)).collect();
+    for (&mi, &ni) in mesh_node_of {
+        let owner = order
+            .iter()
+            .find(|b| b.geo.is_some_and(|g| usize::from(g) == mi));
+        let att = model_meshes.get(mi).and_then(|m| m.attach);
+        if let Some(ab) = att.and_then(|a| by_id.get(&a)) {
+            add_child(nodes, node_index(&node_of, ab.offset), ni);
+        } else if let (Some(ow), true) = (owner, Some(mi) != skinned_mesh) {
+            add_child(nodes, node_index(&node_of, ow.offset), ni);
+        } else {
+            add_child(nodes, flip, ni);
+        }
+    }
+    for n in nodes.iter_mut() {
+        if let Some(obj) = n.as_object_mut() {
+            if obj
+                .get("children")
+                .and_then(Value::as_array)
+                .is_some_and(|c| c.is_empty())
+            {
+                obj.remove("children");
+            }
+        }
+    }
+
+    let mut skins = Vec::new();
+    if let Some(sk) = skinned_mesh.filter(|s| mesh_node_of.contains_key(s)) {
+        let mut ibm = Vec::with_capacity(order.len() * 64);
+        for b in &order {
+            let world = b.world.unwrap_or(IDENTITY);
+            ibm.extend(mtx_column_major(&invert(&world)));
+        }
+        let joints: Vec<usize> = order
+            .iter()
+            .map(|b| node_index(&node_of, b.offset))
+            .collect();
+        let view = w.add_view(&ibm, None);
+        let accessor = w.add_accessor(view, order.len(), FLOAT, "MAT4", None);
+        skins.push(json!({"joints": joints, "skeleton": flip, "inverseBindMatrices": accessor}));
+        if let Some(node) = mesh_node_of.get(&sk).and_then(|&n| nodes.get_mut(n)) {
+            node["skin"] = json!(0);
+        }
+    }
+
+    let by_bone = |id: u16| by_id.get(&id).copied();
+    let mut animations = Vec::new();
+    for rb in banks {
+        for seq in &rb.bank.sequences {
+            if is_static(seq) {
+                continue; // a placeholder that holds the rest pose: nothing to play
+            }
+            let mut samplers: Vec<Value> = Vec::new();
+            let mut channels: Vec<Value> = Vec::new();
+            for tr in &seq.tracks {
+                let (Some(b), Some(first), Some(last)) =
+                    (by_bone(tr.bone), tr.keys.first(), tr.keys.last())
+                else {
+                    continue;
+                };
+                let node = node_index(&node_of, b.offset);
+                let n = tr.keys.len();
+                let times: Vec<u8> = tr
+                    .keys
+                    .iter()
+                    .flat_map(|k| ((k.time / FRAME_RATE) as f32).to_le_bytes())
+                    .collect();
+                let view = w.add_view(&times, None);
+                let tacc = w.add_accessor(
+                    view,
+                    n,
+                    FLOAT,
+                    "SCALAR",
+                    Some((vec![first.time / FRAME_RATE], vec![last.time / FRAME_RATE])),
+                );
+                let step = |is_step: bool| if is_step { "STEP" } else { "LINEAR" };
+                if first.quat.is_some() {
+                    let blob: Vec<u8> = tr
+                        .keys
+                        .iter()
+                        .flat_map(|k| k.quat.unwrap_or([0.0, 0.0, 0.0, 1.0]))
+                        .flat_map(|c| (c as f32).to_le_bytes())
+                        .collect();
+                    let view = w.add_view(&blob, None);
+                    let out = w.add_accessor(view, n, FLOAT, "VEC4", None);
+                    samplers.push(
+                        json!({"input": tacc, "output": out, "interpolation": step(tr.quat_step)}),
+                    );
+                    channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": node, "path": "rotation"}}));
+                }
+                if first.trans.is_some() {
+                    let blob: Vec<u8> = tr
+                        .keys
+                        .iter()
+                        .flat_map(|k| k.trans.unwrap_or([0.0, 0.0, 0.0]))
+                        .flat_map(|c| (c as f32).to_le_bytes())
+                        .collect();
+                    let view = w.add_view(&blob, None);
+                    let out = w.add_accessor(view, n, FLOAT, "VEC3", None);
+                    samplers.push(
+                        json!({"input": tacc, "output": out, "interpolation": step(tr.trans_step)}),
+                    );
+                    channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": node, "path": "translation"}}));
+                }
+                if first.scale.is_some() {
+                    // the scale follows the translation's step flag, as c3.py does
+                    let blob: Vec<u8> = tr
+                        .keys
+                        .iter()
+                        .flat_map(|k| k.scale.unwrap_or([1.0, 1.0, 1.0]))
+                        .flat_map(|c| (c as f32).to_le_bytes())
+                        .collect();
+                    let view = w.add_view(&blob, None);
+                    let out = w.add_accessor(view, n, FLOAT, "VEC3", None);
+                    samplers.push(
+                        json!({"input": tacc, "output": out, "interpolation": step(tr.trans_step)}),
+                    );
+                    channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": node, "path": "scale"}}));
+                }
+            }
+            if !channels.is_empty() {
+                let name = if rb.label.is_empty() {
+                    seq.name.clone()
+                } else {
+                    format!("{} / {}", rb.label, seq.name)
+                };
+                let mut anim = json!({"name": name, "samplers": samplers, "channels": channels});
+                if let Some(key) = &rb.key {
+                    anim["extras"] = json!({"bank": key});
+                }
+                animations.push(anim);
+            }
+        }
+    }
+    (vec![flip], skins, animations)
+}
+
+/// The primitives of one mesh, in c3.py's order: per draw, its vertex
+/// accessors, then the index accessor, then the material.
+fn mesh_primitives(
+    w: &mut Writer,
+    m: &Mesh,
+    mi: usize,
+    skinned: Option<usize>,
+    skin: &HashMap<usize, Vec<(u16, f64)>>,
+) -> Vec<Value> {
+    let mut prims = Vec::new();
+    let levels = decal_levels(m);
+    let tex_modes = w.tex_modes;
+    let mode = |t: Option<usize>| t.and_then(|t| tex_modes.get(&t)).map(String::as_str);
+    let pale = |k: Option<&str>| matches!(k, Some("white") | Some("beam"));
+    let level = |i: usize| levels.get(i).copied().unwrap_or(0);
+    // light effects, which the console added to the scene: a flare (a
+    // light-on-black texture that is not a decal on some surface) and a beam -
+    // a white or pale-gradient texture on a draw whose vertex colours fade to
+    // black, in a mesh with flares or one that is nothing but beams (solid
+    // white trim shaded to black is common: Peach's castle). Mario Stadium's light
+    // towers, Toy Field's spotlights. Drawn solid they are black blobs and grey cones.
+    let colour_of = |d: &Draw| -> Vec<[f64; 4]> {
+        d.tris
+            .iter()
+            .flatten()
+            .filter_map(|v| v.3)
+            .filter(|&c| c < m.colors.len())
+            .map(|c| m.colors[c])
+            .collect()
+    };
+    let fades = |d: &Draw| {
+        colour_of(d)
+            .iter()
+            .any(|k| 0.299 * k[0] + 0.587 * k[1] + 0.114 * k[2] < 0.02)
+    };
+    // no vertex alpha: a white layer that fades out by alpha is a shadow laid on the field, not a beam
+    let solid = |d: &Draw| colour_of(d).iter().all(|k| k[3] > 0.99);
+    let flares: Vec<bool> = m
+        .draws
+        .iter()
+        .enumerate()
+        .map(|(i, d)| mode(d.texture) == Some("add") && level(i) == 0)
+        .collect();
+    let only_light = m.draws.iter().all(|d| pale(mode(d.texture)));
+    let glows: Vec<bool> = m
+        .draws
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            (flares[i] && m.colors.len() > 1)
+                || (pale(mode(d.texture))
+                    && level(i) == 0
+                    && solid(d)
+                    && fades(d)
+                    && (flares.iter().any(|&f| f)
+                        || (only_light && mode(d.texture) == Some("beam"))))
+        })
+        .collect();
+
+    for (di, d) in m.draws.iter().enumerate() {
+        let mut vmap: HashMap<Key, usize> = HashMap::new();
+        let mut pos: Vec<[f64; 3]> = Vec::new();
+        let mut nrm: Vec<[f64; 3]> = Vec::new();
+        let mut uv: Vec<[f64; 2]> = Vec::new();
+        let mut col: Vec<[f64; 4]> = Vec::new();
+        let mut idx: Vec<usize> = Vec::new();
+        let mut joints: Vec<[u16; 4]> = Vec::new();
+        let mut weights: Vec<[f64; 4]> = Vec::new();
+        let any_key = |f: fn(&Key) -> bool| d.tris.iter().flatten().any(f);
+        // vertex colours carry the baked lighting; a single colour for the whole mesh is left out
+        let has_n = !m.normals.is_empty() && any_key(|v| v.1.is_some());
+        let has_t = !m.uvs.is_empty() && any_key(|v| v.2.is_some());
+        let has_c = m.colors.len() > 1 && any_key(|v| v.3.is_some());
+        for key in d.tris.iter().flatten() {
+            let Some(p) = key.0.filter(|&p| p < m.positions.len()) else {
+                idx.push(0);
+                continue;
+            };
+            let slot = match vmap.get(key) {
+                Some(&s) => s,
+                None => {
+                    let s = pos.len();
+                    vmap.insert(*key, s);
+                    pos.push(m.positions[p]);
+                    if Some(mi) == skinned {
+                        let mut ws4 = [(0u16, 0.0f64); 4];
+                        let ws: Vec<(u16, f64)> = skin
+                            .get(&p)
+                            .filter(|w| !w.is_empty())
+                            .cloned()
+                            .unwrap_or_else(|| vec![(0, 1.0)]);
+                        for (slot4, &x) in ws4.iter_mut().zip(ws.iter()) {
+                            *slot4 = x;
+                        }
+                        joints.push([ws4[0].0, ws4[1].0, ws4[2].0, ws4[3].0]);
+                        weights.push([ws4[0].1, ws4[1].1, ws4[2].1, ws4[3].1]);
+                    }
+                    if has_n {
+                        nrm.push(
+                            key.1
+                                .filter(|&i| i < m.normals.len())
+                                .map_or([0.0, 1.0, 0.0], |i| m.normals[i]),
+                        );
+                    }
+                    if has_t {
+                        uv.push(
+                            key.2
+                                .filter(|&i| i < m.uvs.len())
+                                .map_or([0.0, 0.0], |i| m.uvs[i]),
+                        );
+                    }
+                    if has_c {
+                        col.push(
+                            key.3
+                                .filter(|&i| i < m.colors.len())
+                                .map_or([1.0, 1.0, 1.0, 1.0], |i| m.colors[i]),
+                        );
+                    }
+                    s
+                }
+            };
+            idx.push(slot);
+        }
+        if pos.is_empty() {
+            continue;
+        }
+        let pblob: Vec<u8> = pos
+            .iter()
+            .flatten()
+            .flat_map(|c| (*c as f32).to_le_bytes())
+            .collect();
+        let mn: Vec<f64> = (0..3)
+            .map(|i| pos.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min))
+            .collect();
+        let mx: Vec<f64> = (0..3)
+            .map(|i| pos.iter().map(|p| p[i]).fold(f64::NEG_INFINITY, f64::max))
+            .collect();
+        let mut attrs = Map::new();
+        let view = w.add_view(&pblob, Some(TARGET_ARRAY_BUFFER));
+        attrs.insert(
+            "POSITION".into(),
+            json!(w.add_accessor(view, pos.len(), FLOAT, "VEC3", Some((mn, mx)))),
+        );
+        if has_n {
+            let blob: Vec<u8> = nrm
+                .iter()
+                .flat_map(|&n| unit(n))
+                .flat_map(|c| (c as f32).to_le_bytes())
+                .collect();
+            let view = w.add_view(&blob, Some(TARGET_ARRAY_BUFFER));
+            attrs.insert(
+                "NORMAL".into(),
+                json!(w.add_accessor(view, nrm.len(), FLOAT, "VEC3", None)),
+            );
+        }
+        if has_t {
+            let blob: Vec<u8> = uv
+                .iter()
+                .flatten()
+                .flat_map(|c| (*c as f32).to_le_bytes())
+                .collect();
+            let view = w.add_view(&blob, Some(TARGET_ARRAY_BUFFER));
+            attrs.insert(
+                "TEXCOORD_0".into(),
+                json!(w.add_accessor(view, uv.len(), FLOAT, "VEC2", None)),
+            );
+        }
+        if has_c {
+            let blob: Vec<u8> = col
+                .iter()
+                .flatten()
+                .flat_map(|c| (*c as f32).to_le_bytes())
+                .collect();
+            let view = w.add_view(&blob, Some(TARGET_ARRAY_BUFFER));
+            attrs.insert(
+                "COLOR_0".into(),
+                json!(w.add_accessor(view, col.len(), FLOAT, "VEC4", None)),
+            );
+        }
+        if Some(mi) == skinned {
+            let blob: Vec<u8> = joints
+                .iter()
+                .flatten()
+                .flat_map(|j| j.to_le_bytes())
+                .collect();
+            let view = w.add_view(&blob, Some(TARGET_ARRAY_BUFFER));
+            attrs.insert(
+                "JOINTS_0".into(),
+                json!(w.add_accessor(view, joints.len(), UNSIGNED_SHORT, "VEC4", None)),
+            );
+            let blob: Vec<u8> = weights
+                .iter()
+                .flatten()
+                .flat_map(|c| (*c as f32).to_le_bytes())
+                .collect();
+            let view = w.add_view(&blob, Some(TARGET_ARRAY_BUFFER));
+            attrs.insert(
+                "WEIGHTS_0".into(),
+                json!(w.add_accessor(view, weights.len(), FLOAT, "VEC4", None)),
+            );
+        }
+        let iblob: Vec<u8> = idx.iter().flat_map(|&i| (i as u32).to_le_bytes()).collect();
+        let view = w.add_view(&iblob, Some(TARGET_ELEMENT_ARRAY_BUFFER));
+        let indices = w.add_accessor(view, idx.len(), UNSIGNED_INT, "SCALAR", None);
+        let faded = has_c && col.iter().any(|c| c[3] < 0.99);
+        let material = w.material(d.texture, level(di), faded, glows[di], d.wrap);
+        prims.push(json!({
+            "attributes": Value::Object(attrs),
+            "indices": indices,
+            "material": material,
+            "mode": 4,
+        }));
+    }
+    prims
+}
+
+/// Binary glTF 2.0 of a model: one primitive per draw with its textures
+/// embedded as PNG. With `bones` the file carries the skeleton (see `rig`); with
+/// `skin_weights` the body mesh gets a skin; each bank in `banks` becomes a set
+/// of animations. `tex_modes` gives each texture's composite kind, which becomes
+/// the material's alphaMode.
+pub fn to_glb(
+    model: &Model,
+    textures: &HashMap<usize, Vec<u8>>,
+    bones: &[Bone],
+    skin_weights: Option<&OrderedMap<usize, Vec<(u16, f64)>>>,
+    banks: &[RigBank],
+    tex_modes: &HashMap<usize, String>,
+) -> Vec<u8> {
+    let mut w = Writer::new(textures, tex_modes);
+    let has_skin = skin_weights.is_some_and(|s| !s.is_empty());
+    let skinned = if !bones.is_empty() && has_skin {
+        skinned_mesh_index(model, bones)
+    } else {
+        None
+    };
+    let mut skin: HashMap<usize, Vec<(u16, f64)>> = HashMap::new();
+    if let (Some(si), Some(sw)) = (skinned, skin_weights) {
+        for (k, v) in sw.iter() {
+            skin.insert(*k, v.clone());
+        }
+        // a few vertices of every body sit in no skin table (18 of Mario's
+        // 628); bound to the root they stretch to the origin as the body
+        // moves, so give each the weights of its nearest weighted vertex
+        if let Some(m0) = model.meshes.get(si) {
+            let covered: Vec<usize> = (0..m0.positions.len())
+                .filter(|v| skin.contains_key(v))
+                .collect();
+            if !covered.is_empty() {
+                let mut fill: Vec<(usize, Vec<(u16, f64)>)> = Vec::new();
+                for v in 0..m0.positions.len() {
+                    if skin.contains_key(&v) {
+                        continue;
+                    }
+                    let p = m0.positions[v];
+                    // the first covered vertex with the least squared distance, as Python's min()
+                    let mut best: Option<(usize, f64)> = None;
+                    for &c in &covered {
+                        let cp = m0.positions[c];
+                        let d = py_sum((0..3).map(|k| (cp[k] - p[k]).powf(2.0)));
+                        if best.is_none_or(|(_, bd)| d < bd) {
+                            best = Some((c, d));
+                        }
+                    }
+                    if let Some(near) = best.and_then(|(c, _)| sw.get(&c)) {
+                        fill.push((v, near.clone()));
+                    }
+                }
+                for (v, ws) in fill {
+                    skin.insert(v, ws);
+                }
+            }
+        }
+    }
+
+    let mut nodes: Vec<Value> = Vec::new();
+    let mut meshes: Vec<Value> = Vec::new();
+    let mut mesh_node_of: BTreeMap<usize, usize> = BTreeMap::new();
+    for (mi, m) in model.meshes.iter().enumerate() {
+        let prims = mesh_primitives(&mut w, m, mi, skinned, &skin);
+        if !prims.is_empty() {
+            meshes.push(json!({"name": m.name, "primitives": prims}));
+            nodes.push(json!({"mesh": meshes.len() - 1, "name": m.name}));
+            mesh_node_of.insert(mi, nodes.len() - 1);
+        }
+    }
+
+    let mut scene_nodes: Vec<usize> = (0..nodes.len()).collect();
+    let mut skins: Vec<Value> = Vec::new();
+    let mut animations: Vec<Value> = Vec::new();
+    if !bones.is_empty() {
+        let (roots, s, a) = rig(
+            &mut w,
+            &mut nodes,
+            bones,
+            &mesh_node_of,
+            skinned,
+            banks,
+            &model.meshes,
+        );
+        scene_nodes = roots;
+        skins = s;
+        animations = a;
+    }
+    // the buffer length is taken before the final padding, as c3.py does
+    let buffer_len = w.bufs.len();
+    let samplers = if w.samplers.is_empty() {
+        vec![json!({"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497})]
+    } else {
+        std::mem::take(&mut w.samplers)
+    };
+    let mut doc = json!({
+        "asset": {"version": "2.0", "generator": "zzzzdat"},
+        "scene": 0,
+        "scenes": [{"nodes": scene_nodes}],
+        "nodes": nodes,
+        "meshes": meshes,
+        "materials": w.materials,
+        "accessors": w.accessors,
+        "bufferViews": w.views,
+        "buffers": [{"byteLength": buffer_len}],
+        "samplers": samplers,
+    });
+    if !skins.is_empty() {
+        doc["skins"] = json!(skins);
+    }
+    if !animations.is_empty() {
+        doc["animations"] = json!(animations);
+    }
+    if !w.images.is_empty() {
+        doc["images"] = json!(w.images);
+        doc["textures"] = json!(w.gtextures);
+    }
+    let mut js = serde_json::to_vec(&doc).unwrap_or_default();
+    while !js.len().is_multiple_of(4) {
+        js.push(b' ');
+    }
+    while !w.bufs.len().is_multiple_of(4) {
+        w.bufs.push(0);
+    }
+    let total = 12 + 8 + js.len() + 8 + w.bufs.len();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(b"glTF");
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&(js.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"JSON");
+    out.extend_from_slice(&js);
+    out.extend_from_slice(&(w.bufs.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"BIN\0");
+    out.extend_from_slice(&w.bufs);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::anim::parse_bank;
+    use crate::c3::{parse_actor, tests as c3_fixtures};
+
+    fn glb_json(glb: &[u8]) -> Value {
+        let n = u32::from_le_bytes(glb[12..16].try_into().expect("4 bytes")) as usize;
+        serde_json::from_slice(&glb[20..20 + n]).expect("json chunk")
+    }
+
+    fn tri_draw(tex: Option<usize>, keys: [(usize, Option<usize>, Option<usize>); 3]) -> Draw {
+        let k = |(p, n, t): (usize, Option<usize>, Option<usize>)| (Some(p), n, t, None);
+        Draw::new(tex, vec![[k(keys[0]), k(keys[1]), k(keys[2])]])
+    }
+
+    #[test]
+    fn py_repr_matches_python() {
+        assert_eq!(py_repr(1.0), "1.0");
+        // an exact tie in the 16th digit: Python rounds half to even
+        assert_eq!(
+            py_repr(f64::from_bits(0xc0533e6680000000)),
+            "-76.97500610351562"
+        );
+        assert_eq!(py_repr(0.1), "0.1");
+        assert_eq!(py_repr(-0.0), "-0.0");
+        assert_eq!(py_repr(1e-5), "1e-05");
+        assert_eq!(py_repr(0.0001), "0.0001");
+        assert_eq!(py_repr(1.5e16), "1.5e+16");
+        assert_eq!(py_repr(123456.5), "123456.5");
+        assert_eq!(py_repr(f64::INFINITY), "inf");
+    }
+
+    #[test]
+    fn obj_text_for_a_triangle() {
+        let m = Model {
+            meshes: vec![Mesh::new(
+                "tri",
+                vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                vec![],
+                vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+                vec![tri_draw(
+                    None,
+                    [(0, None, Some(0)), (1, None, Some(1)), (2, None, Some(2))],
+                )],
+            )],
+        };
+        let obj = to_obj(&m, None);
+        assert_eq!(obj.matches("\nv ").count(), 3);
+        assert!(obj.contains("f 1/1 2/2 3/3"), "{obj}");
+        assert!(obj.contains("vt 0.0 1.0"), "{obj}");
+        assert!(to_obj(&m, Some("m.mtl")).starts_with("mtllib m.mtl\n"));
+    }
+
+    #[test]
+    fn glb_is_a_valid_container() {
+        let m = Model {
+            meshes: vec![Mesh::new(
+                "tri",
+                vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                vec![],
+                vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+                vec![tri_draw(
+                    None,
+                    [(0, None, Some(0)), (1, None, Some(1)), (2, None, Some(2))],
+                )],
+            )],
+        };
+        let glb = to_glb(&m, &HashMap::new(), &[], None, &[], &HashMap::new());
+        assert_eq!(&glb[..4], b"glTF");
+        assert_eq!(
+            u32::from_le_bytes(glb[8..12].try_into().expect("4 bytes")) as usize,
+            glb.len()
+        );
+        let text = String::from_utf8_lossy(&glb);
+        assert!(text.contains("\"POSITION\"") && text.contains("\"TEXCOORD_0\""));
+    }
+
+    fn flat_mesh(heights: &[f64]) -> Mesh {
+        let mut positions = Vec::new();
+        let mut draws = Vec::new();
+        for (tex, &y) in heights.iter().enumerate() {
+            let b = positions.len();
+            positions.extend([
+                [0.0, y, 0.0],
+                [10.0, y, 0.0],
+                [10.0, y, 10.0],
+                [0.0, y, 10.0],
+            ]);
+            let k = |i: usize| (Some(b + i), None, None, None);
+            draws.push(Draw::new(
+                Some(tex),
+                vec![[k(0), k(1), k(2)], [k(0), k(2), k(3)]],
+            ));
+        }
+        Mesh::new("m", positions, vec![], vec![], draws)
+    }
+
+    #[test]
+    fn glb_materials_carry_the_composite_mode() {
+        let m = flat_mesh(&[0.0, 0.0]);
+        let png = b"\x89PNG\r\n\x1a\n".to_vec(); // the writer only embeds the bytes
+        let textures = HashMap::from([(0, png.clone()), (1, png)]);
+        let modes = HashMap::from([(0, "opaque".to_string()), (1, "add".to_string())]);
+        let glb = to_glb(
+            &Model { meshes: vec![m] },
+            &textures,
+            &[],
+            None,
+            &[],
+            &modes,
+        );
+        let doc = glb_json(&glb);
+        let mats = doc["materials"].as_array().expect("materials");
+        assert!(mats[0].get("extras").is_none());
+        assert!(mats[0].get("alphaMode").is_none());
+        assert_eq!(mats[1]["extras"], json!({"decal": 1, "blend": "add"}));
+        assert_eq!(mats[1]["alphaMode"], json!("BLEND"));
+        assert_eq!(doc["images"].as_array().map(Vec::len), Some(2)); // one per texture, not one per material
+    }
+
+    #[test]
+    fn rig_export_has_skin_and_animation() {
+        let data = c3_fixtures::actor();
+        let bones = parse_actor(&data, 0).expect("actor");
+        let mesh = Mesh::new(
+            "body",
+            vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 2.0, 0.0]],
+            vec![],
+            vec![],
+            vec![tri_draw(
+                None,
+                [(0, None, None), (1, None, None), (2, None, None)],
+            )],
+        );
+        let mut weights: OrderedMap<usize, Vec<(u16, f64)>> = OrderedMap::default();
+        weights.insert(0, vec![(0, 1.0)]);
+        weights.insert(1, vec![(1, 1.0)]);
+        weights.insert(2, vec![(2, 1.0)]);
+        let bank = parse_bank(&c3_fixtures::bank(), 0).expect("bank");
+        let banks = [RigBank {
+            label: "test".into(),
+            bank: &bank,
+            key: None,
+        }];
+        let glb = to_glb(
+            &Model { meshes: vec![mesh] },
+            &HashMap::new(),
+            &bones,
+            Some(&weights),
+            &banks,
+            &HashMap::new(),
+        );
+        let doc = glb_json(&glb);
+        let skins = doc["skins"].as_array().expect("skins");
+        assert_eq!(skins.len(), 1);
+        assert_eq!(skins[0]["joints"], json!([1, 2, 3]));
+        assert_eq!(doc["nodes"][0]["skin"], json!(0));
+        assert_eq!(doc["nodes"][4]["name"], json!("actor"));
+        assert_eq!(doc["nodes"][2]["translation"], json!([0.0, 1.0, 0.0]));
+        let a = &doc["animations"][0];
+        assert_eq!(a["name"], json!("test / sequence 1"));
+        let mut paths: Vec<(u64, String)> = a["channels"]
+            .as_array()
+            .expect("channels")
+            .iter()
+            .map(|c| {
+                (
+                    c["target"]["node"].as_u64().unwrap_or(u64::MAX),
+                    c["target"]["path"].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec![
+                (1, "rotation".to_string()),
+                (1, "translation".to_string()),
+                (2, "rotation".to_string())
+            ]
+        );
+        let input = a["samplers"][0]["input"].as_u64().unwrap_or(0) as usize;
+        assert_eq!(doc["accessors"][input]["max"], json!([10.0 / FRAME_RATE]));
+    }
+
+    #[test]
+    fn an_empty_mesh_writes_no_primitive() {
+        let m = Model {
+            meshes: vec![Mesh::new("e", vec![], vec![], vec![], vec![])],
+        };
+        let glb = to_glb(&m, &HashMap::new(), &[], None, &[], &HashMap::new());
+        let doc = glb_json(&glb);
+        assert_eq!(doc["meshes"], json!([]));
+        assert_eq!(doc["scenes"][0]["nodes"], json!([]));
+    }
+}

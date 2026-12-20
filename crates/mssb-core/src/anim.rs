@@ -48,6 +48,10 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
+// The actor (ACT) pieces live in c3.rs; re-exported here for the callers that use them through anim.
+use crate::c3::{cstr, ACT_VERSION};
+pub use crate::c3::{is_actor, parse_actor, Bone, Mat4};
+
 pub const QUAT_SCALE: f64 = 16384.0;
 /// Key times are frames; the game steps them at 30 a second (checked against play by the testers).
 pub const FRAME_RATE: f64 = 30.0;
@@ -237,15 +241,6 @@ fn i16s<const N: usize>(data: &[u8], off: usize) -> Option<[i16; N]> {
     let mut out = [0i16; N];
     for (i, v) in out.iter_mut().enumerate() {
         *v = i16_at(data, off + 2 * i)?;
-    }
-    Some(out)
-}
-
-/// `N` big-endian f32 values at `off`, widened to f64 (`struct.unpack_from(">Nf")`).
-fn f32s<const N: usize>(data: &[u8], off: usize) -> Option<[f64; N]> {
-    let mut out = [0.0f64; N];
-    for (i, v) in out.iter_mut().enumerate() {
-        *v = f64::from(f32_at(data, off + 4 * i)?);
     }
     Some(out)
 }
@@ -598,243 +593,6 @@ pub fn fill_weight_gaps(sk: &Skin, positions: &[[f64; 3]]) -> OrderedMap<usize, 
     out
 }
 
-// ------------------------------------------------- TODO(port): move to c3.rs --
-// The C3 actor pieces that anim.py uses (Bone, is_actor, _cstr, ACT_VERSION)
-// and parse_actor, which the actor check needs. Ported from zzzzdat/c3.py
-// unchanged; c3.rs should take these over.
-
-pub const ACT_VERSION: u32 = 0x007B7960;
-
-/// 4x4 matrix, rows first, as c3.py's lists of lists.
-pub type Mat4 = [[f64; 4]; 4];
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Bone {
-    pub offset: u32,
-    pub id: u16,
-    /// offset, 0 = root
-    pub parent: u32,
-    pub geo: Option<u16>,
-    pub inherit: bool,
-    pub scale: [f64; 3],
-    pub quat: [f64; 4],
-    pub trans: [f64; 3],
-    pub world: Option<Mat4>,
-    /// offset of the first child (DSBranch), 0 = none
-    pub children: u32,
-    /// offset of the next sibling, 0 = none
-    pub next: u32,
-}
-
-/// NUL-terminated name at `off`, at most 128 bytes. Bytes that are not ASCII
-/// become U+FFFD, one per byte.
-// TODO(port): needs a cp932 decoder (encoding_rs) for the Shift-JIS names that
-// c3.py decodes. Until then a non-ASCII name differs from Python.
-pub fn cstr(data: &[u8], off: usize) -> String {
-    const LIMIT: usize = 128;
-    let start = off.min(data.len());
-    let stop = off.saturating_add(LIMIT).min(data.len());
-    let window = data.get(start..stop).unwrap_or(&[]);
-    let raw = match window.iter().position(|&b| b == 0) {
-        Some(i) => &window[..i],
-        None => window,
-    };
-    raw.iter()
-        .map(|&b| if b < 0x80 { char::from(b) } else { '\u{FFFD}' })
-        .collect()
-}
-
-pub fn is_actor(data: &[u8], base: usize) -> bool {
-    if base + 0x20 > data.len() {
-        return false;
-    }
-    let (Some(v), Some(off), Some(root), Some(nb)) = (
-        u32_at(data, base),
-        u32_at(data, base + 8),
-        u32_at(data, base + 12),
-        u16_at(data, base + 6),
-    ) else {
-        return false;
-    };
-    // Wario Palace's and Toy Field's park actors carry a version word of 0, as
-    // their GeoPalettes do...
-    let nb = nb as usize;
-    let sane = root == 0x20 && 0 < nb && nb < 512 && base + 0x20 + nb * 0x1C <= data.len();
-    if v == 0 {
-        // ...and a stale pointer where the 0xC belongs; the first bone's control offset vouches for it
-        let ctrl = if sane {
-            u32_at(data, base + 0x20).unwrap_or(0) as usize
-        } else {
-            0
-        };
-        return sane
-            && 0x20 + nb * 0x1C <= ctrl
-            && ctrl < 0x10000
-            && base + ctrl + 44 <= data.len();
-    }
-    v == ACT_VERSION && off == 0xC && sane
-}
-
-/// The bones of the actor at `base` in file order, with their world matrices.
-/// None where c3.py would raise (a control offset past the data).
-pub fn parse_actor(data: &[u8], base: usize) -> Option<Vec<Bone>> {
-    if !is_actor(data, base) {
-        return None;
-    }
-    let nb = u16_at(data, base + 6)? as usize;
-    let mut bones = Vec::with_capacity(nb);
-    for i in 0..nb {
-        let off = 0x20 + i * 0x1C;
-        let ctrl = u32_at(data, base + off)? as usize;
-        let nxt = u32_at(data, base + off + 8)?;
-        let parent = u32_at(data, base + off + 12)?;
-        let child = u32_at(data, base + off + 16)?;
-        let geo = u16_at(data, base + off + 20)?;
-        let bid = u16_at(data, base + off + 22)?;
-        let inh = u8_at(data, base + off + 24)?;
-        let typ = u8_at(data, base + ctrl)?;
-        let mut scale = f32s::<3>(data, base + ctrl + 4)?;
-        let mut quat = f32s::<4>(data, base + ctrl + 16)?;
-        let mut trans = f32s::<3>(data, base + ctrl + 32)?;
-        if typ & 1 == 0 {
-            scale = [1.0, 1.0, 1.0];
-        }
-        if typ & 4 == 0 {
-            quat = [0.0, 0.0, 0.0, 1.0];
-        }
-        if typ & 8 == 0 {
-            trans = [0.0, 0.0, 0.0];
-        }
-        bones.push(Bone {
-            offset: off as u32,
-            id: bid,
-            parent,
-            geo: if geo == 0xFFFF { None } else { Some(geo) },
-            inherit: inh != 0,
-            scale,
-            quat,
-            trans,
-            world: None,
-            children: child,
-            next: nxt,
-        });
-    }
-    compute_world(&mut bones);
-    Some(bones)
-}
-
-fn srt(b: &Bone) -> Mat4 {
-    let [x, y, z, w] = b.quat;
-    let [sx, sy, sz] = b.scale;
-    let r = [
-        [
-            1.0 - 2.0 * (y * y + z * z),
-            2.0 * (x * y - z * w),
-            2.0 * (x * z + y * w),
-        ],
-        [
-            2.0 * (x * y + z * w),
-            1.0 - 2.0 * (x * x + z * z),
-            2.0 * (y * z - x * w),
-        ],
-        [
-            2.0 * (x * z - y * w),
-            2.0 * (y * z + x * w),
-            1.0 - 2.0 * (x * x + y * y),
-        ],
-    ];
-    let mut m = [[0.0; 4]; 4];
-    for (i, row) in m.iter_mut().take(3).enumerate() {
-        *row = [r[i][0] * sx, r[i][1] * sy, r[i][2] * sz, b.trans[i]];
-    }
-    m[3] = [0.0, 0.0, 0.0, 1.0];
-    m
-}
-
-/// Matrix product, each entry summed as Python's `sum()` does.
-pub fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
-    let mut m = [[0.0; 4]; 4];
-    for (i, row) in m.iter_mut().enumerate() {
-        for (j, cell) in row.iter_mut().enumerate() {
-            *cell = py_sum((0..4).map(|k| a[i][k] * b[k][j]));
-        }
-    }
-    m
-}
-
-/// Shared state for the world-matrix walk.
-struct WorldWalk<'a> {
-    local: &'a [Mat4],
-    parent: &'a [Option<usize>],
-    inherit: &'a [bool],
-    memo: Vec<Option<Mat4>>,
-    /// bones on the current walk up the parent chain
-    busy: Vec<bool>,
-}
-
-impl WorldWalk<'_> {
-    /// World matrix of bone `i`, memoised. A busy parent is a cycle in the
-    /// file: the bone then uses its own local matrix, where c3.py recursed forever.
-    fn resolve(&mut self, i: usize) -> Mat4 {
-        if let Some(w) = self.memo.get(i).copied().flatten() {
-            return w;
-        }
-        if let Some(flag) = self.busy.get_mut(i) {
-            *flag = true;
-        }
-        let own = self.local.get(i).copied().unwrap_or([[0.0; 4]; 4]);
-        let parent = self.parent.get(i).copied().flatten();
-        let inherit = self.inherit.get(i).copied().unwrap_or(false);
-        let w = match parent {
-            Some(p) if inherit && !self.busy.get(p).copied().unwrap_or(true) => {
-                let pw = self.resolve(p);
-                mul(&pw, &own)
-            }
-            _ => own,
-        };
-        if let Some(flag) = self.busy.get_mut(i) {
-            *flag = false;
-        }
-        if let Some(slot) = self.memo.get_mut(i) {
-            *slot = Some(w);
-        }
-        w
-    }
-}
-
-fn compute_world(bones: &mut [Bone]) {
-    let index: HashMap<u32, usize> = bones
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.offset, i))
-        .collect();
-    let local: Vec<Mat4> = bones.iter().map(srt).collect();
-    let parent: Vec<Option<usize>> = bones
-        .iter()
-        .map(|b| {
-            if b.parent != 0 {
-                index.get(&b.parent).copied()
-            } else {
-                None
-            }
-        })
-        .collect();
-    let inherit: Vec<bool> = bones.iter().map(|b| b.inherit).collect();
-    let mut walk = WorldWalk {
-        local: &local,
-        parent: &parent,
-        inherit: &inherit,
-        memo: vec![None; bones.len()],
-        busy: vec![false; bones.len()],
-    };
-    for i in 0..bones.len() {
-        walk.resolve(i);
-    }
-    for (b, w) in bones.iter_mut().zip(walk.memo) {
-        b.world = w;
-    }
-}
-
 // ---------------------------------------------------------------- bones --
 
 /// Bones in pre-order traversal of the actor's tree (the SDK's bone array
@@ -930,56 +688,6 @@ mod tests {
         v.to_be_bytes().to_vec()
     }
 
-    /// Three bones: root 0 at origin, child 1 translated (0, 1, 0), child 2 of 1 at (0, 1, 0).
-    fn actor() -> Vec<u8> {
-        let nb = 3u16;
-        let ctrl_base = 0x20 + nb as u32 * 0x1C;
-        let offs: Vec<u32> = (0..3).map(|i| 0x20 + i * 0x1C).collect();
-        // (parent offset, first child offset, translation)
-        let specs = [
-            (0u32, offs[1], [0.0f32, 0.0, 0.0]),
-            (offs[0], offs[2], [0.0, 1.0, 0.0]),
-            (offs[1], 0, [0.0, 1.0, 0.0]),
-        ];
-        let mut out = cat(&[
-            u32b(ACT_VERSION),
-            u16b(0),
-            u16b(nb),
-            u32b(0xC),
-            u32b(0x20),
-            u32b(0),
-            u16b(0),
-            u16b(0),
-            u32b(0),
-            u32b(0),
-        ]);
-        for (i, (parent, child, _)) in specs.iter().enumerate() {
-            out.extend(cat(&[
-                u32b(ctrl_base + i as u32 * 0x34),
-                u32b(0),
-                u32b(0),
-                u32b(*parent),
-                u32b(*child),
-                u16b(0xFFFF),
-                u16b(i as u16),
-                vec![1, 0],
-                u16b(0),
-            ]));
-        }
-        for (_, _, trans) in specs.iter() {
-            let mut c = vec![0xD, 0, 0, 0];
-            for v in [1.0f32, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0] {
-                c.extend(f32b(v));
-            }
-            for v in trans {
-                c.extend(f32b(*v));
-            }
-            c.extend(vec![0u8; 0x34 - 4 - 40]);
-            out.extend(c);
-        }
-        out
-    }
-
     /// One sequence, two tracks: bone 1 rotates 90 degrees about Z over 10 frames
     /// (quat only), bone 0 translates (quat + trans, 14 fraction bits).
     fn bank() -> Vec<u8> {
@@ -1053,15 +761,6 @@ mod tests {
         assert_eq!(tr(0).keys[1].quat, Some([0.0, 0.0, 0.0, 1.0]));
         assert!(!tr(1).quat_step && !tr(0).trans_step);
         assert_eq!(b.sequences[0].duration(), 10.0);
-    }
-
-    #[test]
-    fn actor_tree_order() {
-        let data = actor();
-        let bones = parse_actor(&data, 0).expect("actor");
-        let ids: Vec<u16> = bone_order(&bones).iter().map(|b| b.id).collect();
-        assert_eq!(ids, vec![0, 1, 2]);
-        assert_eq!(bones[2].world.expect("world")[1][3], 2.0);
     }
 
     #[test]
