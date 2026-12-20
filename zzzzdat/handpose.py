@@ -14,7 +14,7 @@ This is also where the bat lives: the batting hands (`L/R_hand07`, 556
 triangles) model the bat as triangles collapsed onto the palm in the rest
 pose; poses 2 and 3 pull them out into a 1.8-unit bat held in the fist. The
 simpler hands (`L/R_hand00`) have three poses: open, holding the bat, and
-hidden. There is no separate bat file for characters with hands.
+hidden (Shy Guy's: the ball, the bat, and nothing; see `Poses.rest_pose`). There is no separate bat file for characters with hands.
 """
 from __future__ import annotations
 
@@ -69,6 +69,22 @@ class Poses:
             return max(a / b for a, b in zip(self.axes[i], rest))
         k = max(range(self.count), key=growth)
         return k if growth(k) >= 1.6 else None
+
+    def rest_pose(self) -> int:
+        """The pose a hand shows when it holds nothing: of the poses other
+        than the bat pose, the one that draws the fewest vertices (ties go to
+        the lower pose). That is pose 0 for nearly every hand, since the ball
+        and the bat unfold only in their own poses. Shy Guy's hands are the
+        exception: his file has no hand at all (he has none; the sleeves end
+        empty), only a ball in pose 0, the bat in pose 1 and nothing in pose
+        2, so drawing pose 0 on his wrists shows two baseballs."""
+        if not self.groups or self.count < 2:
+            return 0
+        bat = self.bat_pose()
+
+        def drawn(k: int) -> int:
+            return sum(len(ids) for ids in self.groups if self.diagonal(k, ids) > 0.1)
+        return min((k for k in range(self.count) if k != bat), key=lambda k: (drawn(k), k), default=0)
 
 
 def _align(raw0, sc: float, rest) -> list[int] | None:

@@ -9,7 +9,7 @@ module folds the slots onto those 32 and gathers, per character:
 * the models: the slot's model pack, its low-detail copy (the second
   sub-file, used at a distance) and the body model in the ARAM chunk;
 * the colour variants: every slot sharing the model, with the texture set
-  that recolours it;
+  that recolours it (red Dry Bones instead has a body model of its own);
 * the equipment: hands and gloves from the master table's sub-items;
 * the 17 animation banks, labelled by what they animate (batting, running,
   ...) from the sequence names the source banks kept;
@@ -147,8 +147,16 @@ def _detail(store, cid: int) -> dict:
     variants = []
     for s in [base] + [x["slot"] for x in c["slots"] if x["slot"] != base]:
         t = sets.get(s)
-        variants.append({"slot": s, "name": chars.SLOT_NAMES[s], "texture_entry": t.id if t else None,
-                         "own": s == base or t is None})
+        v = {"slot": s, "name": chars.SLOT_NAMES[s], "texture_entry": t.id if t else None,
+             "own": s == base or t is None, "models": None}
+        if chars.SLOT_MODEL[s] != chars.SLOT_MODEL[base]:
+            # a variant with a body model of its own (red Dry Bones is
+            # bloodyKaron, not Karon retextured): its entry for each model role
+            own = [(r, _sub(by_va, s, tr)) for tr, r in MODEL_ROLES.items()]
+            own.append(("body model (ARAM copy)", _master(by_va, chars.SLOT_MODEL[s])))
+            v["models"] = {r: e.id for r, e in own if e is not None}
+            add_file(own[-1][1], f"body model (ARAM copy) ({chars.SLOT_NAMES[s]})", s)
+        variants.append(v)
         add_file(t, "texture set", s)
         if s != base:  # the variant's own copies of the packs
             for tr, role in MODEL_ROLES.items():
@@ -237,12 +245,23 @@ def export(store, cid: int, dest, what: set[str]) -> list:
                 p = folder / f"model_{re.sub(r'[^A-Za-z0-9_.-]+', '_', v['name'])}.glb"
                 p.write_bytes(store.glb(store.get(m["entry"]), m["section"], variant=v["slot"]))
                 out.append(p)
+            elif v["models"] and "model" in v["models"]:
+                # a variant on its own body model, rigged and animated like the base
+                e = store.get(v["models"]["model"])
+                rig = store.actor(e) is not None
+                p = folder / f"model_{re.sub(r'[^A-Za-z0-9_.-]+', '_', v['name'])}.glb"
+                p.write_bytes(store.glb(e, store.models(e)[0]["section"], rig=rig,
+                                        bank_keys=tuple(b["key"] for b in d["banks"]) if rig else ()))
+                out.append(p)
     if "textures" in what:
         for m in d["models"][:1]:
             out += store.extract_textures(store.get(m["entry"]), folder / "textures")
         for v in d["variants"]:
             if v["texture_entry"] is not None:
                 out += store.extract_textures(store.get(v["texture_entry"]),
+                                              folder / f"textures_{re.sub(r'[^A-Za-z0-9_.-]+', '_', v['name'])}")
+            elif v["models"] and "model" in v["models"]:
+                out += store.extract_textures(store.get(v["models"]["model"]),
                                               folder / f"textures_{re.sub(r'[^A-Za-z0-9_.-]+', '_', v['name'])}")
     if "dolphin" in what:
         # every texture the character's files carry, named for a Dolphin custom-texture pack
