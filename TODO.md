@@ -72,7 +72,7 @@ game's data extracted into an `assets/` folder).
   - *Versions.* A decomp folder builds only the US disc (GYQE01); the editor reads
     all five. Project mode is US-only until mssb-dtk covers the others.
 
-## Layout: one view
+## Layout: one view (v0.6)
 
 The goal: anyone can find every asset and view, download, replace or restore
 it, whether they mod the game or only want a model, texture or song. Today
@@ -80,7 +80,8 @@ five top tabs sit side by side: Browse assets is a table of every file
 (offsets, symbols, a folder tree, and the catalog groups as a dropdown), and
 Characters, Stadiums and Audio are separate pages that link into it but are
 not linked back. The plan replaces them with one layout: the file tree and a
-panel for what is selected. Its own PR.
+panel for what is selected. This is the focus of v0.6; v0.5 ships the Rust
+rebuild with the current UI.
 
 - [ ] **One tree, readable names.** The tree uses the decomp's paths, with the
       editor's name beside each one where the path doesn't say it
