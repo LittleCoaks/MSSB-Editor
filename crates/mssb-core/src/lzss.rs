@@ -35,6 +35,11 @@ impl<'a> BitReader<'a> {
         }
     }
 
+    /// Python `BitReader.exhausted`: no input word left and no buffered bits.
+    fn exhausted(&self) -> bool {
+        self.pos + 4 > self.data.len() && self.buf == 0
+    }
+
     fn read(&mut self, count: u32) -> Result<u64> {
         if count <= self.nbits {
             let v = self.buf & ((1u64 << count) - 1);
@@ -149,6 +154,19 @@ impl BitWriter {
         }
         self.out
     }
+    /// Python `BitWriter.finish(align)`: flush, then pad with zero bytes to a
+    /// multiple of `align` (no padding when `align` is 0).
+    pub fn finish_aligned(mut self, align: usize) -> Vec<u8> {
+        if self.nbits > 0 {
+            self.flush();
+        }
+        if align > 0 {
+            while !self.out.len().is_multiple_of(align) {
+                self.out.push(0);
+            }
+        }
+        self.out
+    }
 }
 
 /// Compress `data` so `decompress(.., LOOKBACK_BITS, REPEAT_BITS, data.len())`
@@ -213,6 +231,208 @@ pub fn compress_with(data: &[u8], lookback_bits: u32, repeat_bits: u32) -> Vec<u
         }
     }
     w.finish()
+}
+
+/// Port of Python `decompress_ex`: decompress and also return how many input
+/// bytes were consumed.
+///
+/// With `out_size` None the stream is read until the input is exhausted (or,
+/// when `tolerant`, until it becomes invalid), and the output stops at
+/// `max_out` bytes. A copy that starts below that limit can run past it, as in
+/// Python. With `out_size` given, the output is cut to that size. When
+/// `tolerant` is set, a bad back-reference or a read past the end ends the
+/// stream and the output so far is returned; otherwise it is an error.
+///
+/// Bit counts above 32 are an error here (Python reads them as big integers;
+/// only a corrupt descriptor asks for them).
+pub fn decompress_ex(
+    data: &[u8],
+    lookback_bits: u32,
+    repeat_bits: u32,
+    out_size: Option<usize>,
+    max_out: usize,
+    tolerant: bool,
+) -> Result<(Vec<u8>, usize)> {
+    if lookback_bits == 0 && repeat_bits == 0 {
+        let o = match out_size {
+            None => data.to_vec(),
+            Some(n) => data[..n.min(data.len())].to_vec(),
+        };
+        let used = o.len();
+        return Ok((o, used));
+    }
+    if lookback_bits > 32 || repeat_bits > 32 {
+        // Python reads wider fields as big integers; this port reads 32-bit
+        // fields at most. Only corrupt descriptors ask for more.
+        bail!("implausible LZSS bit counts ({lookback_bits}, {repeat_bits})");
+    }
+    let limit = out_size.unwrap_or(max_out);
+    let mut out: Vec<u8> = Vec::new();
+    let mut rd = BitReader::new(data);
+    let res = decode_stream(
+        &mut rd,
+        &mut out,
+        lookback_bits,
+        repeat_bits,
+        limit,
+        out_size.is_none(),
+    );
+    if let Err(e) = res {
+        if !tolerant {
+            return Err(e);
+        }
+    }
+    if let Some(n) = out_size {
+        out.truncate(n);
+    }
+    Ok((out, rd.pos))
+}
+
+/// The loop of `decompress_ex`. Stops at `limit` output bytes, or when the
+/// input is used up (`unbounded`, the out_size None case).
+fn decode_stream(
+    rd: &mut BitReader,
+    out: &mut Vec<u8>,
+    lookback_bits: u32,
+    repeat_bits: u32,
+    limit: usize,
+    unbounded: bool,
+) -> Result<()> {
+    while out.len() < limit {
+        if unbounded && rd.exhausted() {
+            break;
+        }
+        if rd.read(1)? == 1 {
+            out.push(rd.read(8)? as u8);
+        } else {
+            let dist = rd.read(lookback_bits)?;
+            let length = rd
+                .read(repeat_bits)?
+                .checked_add(2)
+                .ok_or_else(|| anyhow::anyhow!("copy length overflows"))?;
+            let n = out.len() as u64;
+            if dist >= n {
+                bail!("bad back-reference: distance {dist} at output {n}");
+            }
+            let src = (n - 1 - dist) as usize;
+            let length = length as usize;
+            if dist + 1 >= length as u64 {
+                out.extend_from_within(src..src + length);
+            } else {
+                // overlapping run: byte-wise copy from the bytes just written
+                for k in 0..length {
+                    let b = out[src + k];
+                    out.push(b);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Port of Python `compress` (the packer's encoder): greedy longest match
+/// with one step of lazy matching, a hash chain of at most 256 candidates,
+/// and the output padded to `align` bytes (0 for no padding). Decodes with
+/// `decompress_ex`. This is the exact Python output; `compress_with` is a
+/// different greedy encoder that decodes to the same bytes.
+pub fn compress_lazy(data: &[u8], lookback_bits: u32, repeat_bits: u32, align: usize) -> Vec<u8> {
+    let mut bw = BitWriter::new();
+    let n = data.len();
+    if n == 0 {
+        return bw.finish_aligned(align);
+    }
+    let max_dist = 1i64.checked_shl(lookback_bits).unwrap_or(i64::MAX);
+    let max_len = 1i64
+        .checked_shl(repeat_bits)
+        .unwrap_or(i64::MAX)
+        .saturating_sub(1)
+        .saturating_add(2);
+    let mut m = Matcher {
+        data,
+        head: vec![-1; 1 << 16],
+        prev: vec![-1; n],
+    };
+    let mut pos = 0usize;
+    while pos < n {
+        let (mut best_len, best_dist) = m.find(pos, max_dist, max_len);
+        if best_len >= 2 && pos + 1 < n {
+            // lazy matching: a literal now may enable a longer match next byte
+            let (nl, _) = m.find(pos + 1, max_dist, max_len);
+            if nl > best_len {
+                best_len = 0;
+            }
+        }
+        if best_len >= 2 {
+            bw.write(0, 1);
+            bw.write((best_dist - 1) as u64, lookback_bits);
+            bw.write((best_len - 2) as u64, repeat_bits);
+            for i in 0..best_len as usize {
+                m.insert(pos + i);
+            }
+            pos += best_len as usize;
+        } else {
+            bw.write(1, 1);
+            bw.write(data[pos] as u64, 8);
+            m.insert(pos);
+            pos += 1;
+        }
+    }
+    bw.finish_aligned(align)
+}
+
+/// The hash chain behind `compress_lazy`. `head` holds the last position of
+/// each 2-byte key, `prev` the position before it with the same key (-1 for
+/// none).
+struct Matcher<'a> {
+    data: &'a [u8],
+    head: Vec<i64>,
+    prev: Vec<i64>,
+}
+
+impl Matcher<'_> {
+    fn key(&self, p: usize) -> usize {
+        ((self.data[p] as usize) << 8) | self.data[p + 1] as usize
+    }
+
+    fn insert(&mut self, p: usize) {
+        if p + 1 < self.data.len() {
+            let h = self.key(p);
+            self.prev[p] = self.head[h];
+            self.head[h] = p as i64;
+        }
+    }
+
+    /// (length, distance) of the longest match at `pos`, length below 2 when
+    /// there is none.
+    fn find(&self, pos: usize, max_dist: i64, max_len: i64) -> (i64, i64) {
+        let data = self.data;
+        let n = data.len();
+        let limit = max_len.min((n - pos) as i64);
+        let mut best_len = 0i64;
+        let mut best_dist = 0i64;
+        if limit >= 2 && pos + 1 < n {
+            let win = (pos as i64 - max_dist).max(0);
+            let mut p = self.head[self.key(pos)];
+            let mut depth = 0;
+            while p >= win && depth < 256 {
+                let pu = p as usize;
+                let mut l = 2i64;
+                while l < limit && data[pu + l as usize] == data[pos + l as usize] {
+                    l += 1;
+                }
+                if l > best_len {
+                    best_len = l;
+                    best_dist = (pos - pu) as i64;
+                    if l == limit {
+                        break;
+                    }
+                }
+                p = self.prev[pu];
+                depth += 1;
+            }
+        }
+        (best_len, best_dist)
+    }
 }
 
 #[cfg(test)]
@@ -319,5 +539,154 @@ pub(crate) mod tests {
                 "lookback {lb}, repeat {rb}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    /// Deterministic pseudo-random bytes (LCG), with some repeats at distance.
+    fn noise(n: usize, seed: u32) -> Vec<u8> {
+        let mut x = seed;
+        let mut v: Vec<u8> = Vec::with_capacity(n);
+        for i in 0..n {
+            x = x.wrapping_mul(1103515245).wrapping_add(12345);
+            if i > 40 && (x >> 8).is_multiple_of(5) {
+                let d = (x >> 12) as usize % 40 + 1;
+                v.push(v[v.len() - d]);
+            } else {
+                v.push((x >> 16) as u8);
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn bitwriter_reader_symmetry() {
+        let mut x: u32 = 1;
+        let mut fields = Vec::new();
+        for _ in 0..500 {
+            x = x.wrapping_mul(1103515245).wrapping_add(12345);
+            let bits = (x >> 4) % 16 + 1;
+            let val = ((x >> 8) as u64) & ((1 << bits) - 1);
+            fields.push((bits, val));
+        }
+        let mut bw = BitWriter::new();
+        for &(bits, val) in &fields {
+            bw.write(val, bits);
+        }
+        let data = bw.finish_aligned(4);
+        let mut rd = BitReader::new(&data);
+        for &(bits, val) in &fields {
+            assert_eq!(rd.read(bits).unwrap(), val);
+        }
+    }
+
+    #[test]
+    fn roundtrip_compress_lazy() {
+        let text = b"stadium0.gpc Group01 Group02 the quick brown fox ".repeat(80);
+        let kinds: Vec<Vec<u8>> = vec![
+            vec![0; 5000],
+            noise(3000, 7),
+            text[..3777].to_vec(),
+            noise(6000, 9)[..].iter().map(|b| b & 0x0f).collect(),
+        ];
+        for (lb, rb) in [(11u32, 4u32), (14, 5)] {
+            for raw in &kinds {
+                let comp = compress_lazy(raw, lb, rb, 32);
+                assert_eq!(decompress(&comp, lb, rb, raw.len()).unwrap(), *raw);
+                let (out, used) = decompress_ex(&comp, lb, rb, None, 1 << 28, false).unwrap();
+                assert_eq!(&out[..raw.len()], &raw[..]);
+                assert!(used <= comp.len());
+            }
+        }
+    }
+
+    #[test]
+    fn compress_lazy_compresses_repetition() {
+        let raw = b"abcdefgh".repeat(500);
+        let comp = compress_lazy(&raw, 11, 4, 32);
+        assert!(comp.len() < raw.len() / 4);
+        assert_eq!(comp.len() % 32, 0);
+    }
+
+    #[test]
+    fn compress_lazy_empty_and_tiny() {
+        assert!(compress_lazy(b"", 11, 4, 32).is_empty());
+        for n in 1..5u8 {
+            let raw: Vec<u8> = (0..n).collect();
+            let comp = compress_lazy(&raw, 11, 4, 32);
+            assert_eq!(decompress(&comp, 11, 4, n as usize).unwrap(), raw);
+        }
+    }
+
+    #[test]
+    fn decompress_ex_stored() {
+        let raw = noise(100, 3);
+        assert_eq!(
+            decompress_ex(&raw, 0, 0, Some(50), 1 << 28, false).unwrap(),
+            (raw[..50].to_vec(), 50)
+        );
+        assert_eq!(
+            decompress_ex(&raw, 0, 0, None, 1 << 28, false).unwrap(),
+            (raw.clone(), 100)
+        );
+        // Short stored data: Python slices, so the output is short without an error.
+        assert_eq!(
+            decompress_ex(&raw[..10], 0, 0, Some(50), 1 << 28, false)
+                .unwrap()
+                .0
+                .len(),
+            10
+        );
+    }
+
+    #[test]
+    fn decompress_ex_consumed_and_limits() {
+        let raw = noise(20000, 11);
+        let comp = compress_lazy(&raw, 11, 4, 32);
+        // Sized read: exactly the bytes asked for, consumed up to the end of the stream.
+        let (out, used) = decompress_ex(&comp, 11, 4, Some(raw.len()), 1 << 28, false).unwrap();
+        assert_eq!(out, raw);
+        // The reader stops at the last word it needed; alignment padding follows.
+        assert!(used <= comp.len() && used + 32 > comp.len());
+        // Unsized read stops at max_out; a copy may run past it.
+        let (out, _) = decompress_ex(&comp, 11, 4, None, 1000, false).unwrap();
+        assert!(out.len() >= 1000 && out.len() < 1000 + 18);
+        assert_eq!(&out[..], &raw[..out.len()]);
+        // Sized read of a larger size than the stream gives: error unless tolerant.
+        assert!(decompress_ex(&comp, 11, 4, Some(raw.len() + 100), 1 << 28, false).is_err());
+        // Alignment padding decodes as more data, so only the prefix is the input.
+        let (part, _) = decompress_ex(&comp, 11, 4, Some(raw.len() + 100), 1 << 28, true).unwrap();
+        assert_eq!(&part[..raw.len()], &raw[..]);
+    }
+
+    #[test]
+    fn decompress_ex_truncated_and_tolerant() {
+        let raw = noise(4000, 5);
+        let comp = compress_lazy(&raw, 11, 4, 32);
+        let cut = &comp[..comp.len() / 2];
+        assert!(decompress_ex(cut, 11, 4, Some(raw.len()), 1 << 28, false).is_err());
+        assert!(decompress_ex(cut, 11, 4, None, 1 << 28, false).is_err());
+        let (out, used) = decompress_ex(cut, 11, 4, None, 1 << 28, true).unwrap();
+        assert!(!out.is_empty() && out.len() < raw.len());
+        assert_eq!(&out[..], &raw[..out.len()]);
+        assert!(used <= cut.len());
+    }
+
+    #[test]
+    fn decompress_ex_bad_backref_and_wide_fields() {
+        let mut w = BitWriter::new();
+        w.write(0, 1);
+        w.write(0, 11);
+        w.write(0, 4);
+        let bad = w.finish();
+        assert!(decompress_ex(&bad, 11, 4, Some(4), 1 << 28, false).is_err());
+        assert_eq!(
+            decompress_ex(&bad, 11, 4, None, 1 << 28, true).unwrap(),
+            (Vec::new(), 4)
+        );
+        assert!(decompress_ex(&bad, 40, 4, None, 1 << 28, true).is_err());
     }
 }
