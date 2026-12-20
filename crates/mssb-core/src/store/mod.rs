@@ -589,7 +589,17 @@ impl Store {
         let out = if from_assets {
             raw // assets/ files are already decompressed
         } else if e.compressed() {
-            lzss::decompress(&raw, e.lookback_bits, e.repeat_bits, e.size as usize)?
+            // decompress_ex, as Python's decompress: short data comes back short
+            let size = e.size as usize;
+            lzss::decompress_ex(
+                &raw,
+                e.lookback_bits,
+                e.repeat_bits,
+                Some(size),
+                size,
+                false,
+            )?
+            .0
         } else {
             let mut raw = raw;
             raw.truncate(e.size as usize);

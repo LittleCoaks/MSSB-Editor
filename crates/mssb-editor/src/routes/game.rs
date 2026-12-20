@@ -83,10 +83,7 @@ pub fn post_index(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
         let st = w
             .as_mut()
             .ok_or_else(|| anyhow::Error::new(ctx_ptr.no_game()))?;
-        // TODO(port): Store::rebuild_index comes with the store media port.
-        let _ = (st, job);
-        anyhow::bail!("indexing is not ported yet");
-        #[allow(unreachable_code)]
+        st.rebuild_index(true, true, true, &mut |line: &str| job.set_note(line))?;
         let path = w
             .as_ref()
             .map(|s| s.index_path.display().to_string())

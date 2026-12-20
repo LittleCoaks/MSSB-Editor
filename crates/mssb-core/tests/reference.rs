@@ -189,7 +189,7 @@ fn text_hash(data: &[u8]) -> String {
     p.hash()
 }
 
-/// reference.py's `entry_record`, minus audio (see `audio_hashes`).
+/// reference.py's `entry_record`.
 fn entry_record(st: &Store, e: &Entry) -> Map<String, Value> {
     let mut rec = Map::new();
     rec.insert("kind".into(), json!(e.kind));
@@ -272,6 +272,15 @@ fn entry_record(st: &Store, e: &Entry) -> Map<String, Value> {
             rec.insert(k.into(), Value::Object(m));
         }
     }
+    if !fi.audio.is_empty() {
+        let out: Vec<Value> = (0..fi.audio.len())
+            .map(|n| match st.wav(e, n, None) {
+                Ok(w) => json!(h(w.get(44..).unwrap_or(&[]))),
+                Err(_) => json!("error"),
+            })
+            .collect();
+        rec.insert("audio".into(), json!(out));
+    }
     if fi.text.is_some() {
         rec.insert("text".into(), json!(text_hash(&data)));
     }
@@ -316,7 +325,7 @@ fn every_entry_matches_the_reference() {
             }
         }
         for k in w.keys() {
-            if !got.contains_key(k) && k != "audio" {
+            if !got.contains_key(k) {
                 bad.push(format!("entry {} {k}: missing", e.id));
             }
         }
