@@ -542,8 +542,8 @@ fn routes_match_python() {
     let index = serde_json::from_slice::<Value>(&py_get(&base, "/api/index").body)
         .expect("the Python index");
     let urls = plan(&index);
-    // Routes the port has not built yet (see routes/roster.rs): expected to differ.
-    const NOT_PORTED: &[&str] = &["/api/roster"];
+    // Routes the port has not built yet: expected to differ. None left.
+    const NOT_PORTED: &[&str] = &[];
     // Differences that come from mssb-core or the build, not the routes. Each
     // names the URL prefix and text the difference must contain.
     const KNOWN: &[(&str, &str)] = &[

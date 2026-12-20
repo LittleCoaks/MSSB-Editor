@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use mssb_core::{anim, chars, stadiums};
+use mssb_core::{anim, chars, roster, stadiums};
 use serde_json::{json, Value};
 
 use super::open;
@@ -13,16 +13,11 @@ use crate::http::{ApiResult, Params, Req, Resp};
 /// The seven parks' sound groups, in stadium order (identified by ear by the user, 2026-09-17).
 const STADIUM_GROUPS: [u16; 7] = [42, 43, 44, 52, 2, 1, 6];
 
-/// The 32 characters' names by id (Python roster.character_ids, names only).
+/// The 32 characters' names by id (Python `{c["id"]: c["name"] for c in roster.character_ids()}`).
 fn character_names() -> BTreeMap<usize, String> {
-    chars::ID_BASE_SLOT
-        .iter()
-        .enumerate()
-        .map(|(cid, &base)| {
-            let slot = chars::SLOT_NAMES.get(base as usize).copied().unwrap_or("");
-            let name = chars::base_name(slot).to_string();
-            (cid, name)
-        })
+    roster::character_ids()
+        .into_iter()
+        .map(|c| (c.id, c.name.to_string()))
         .collect()
 }
 
