@@ -27,13 +27,25 @@ game's data extracted into an `assets/` folder).
       replacements are written there with the original kept for Restore, and
       mssb-mods' build packs them. The music page writes into
       `assets/snd/my_snd_h/` the same way (not tried yet with a real
-      install). Still to do: a Build button (below), and listing the files no
-      record points at when the disc image is a .ciso/.rvz.
+      install). Still to do: listing the files no record points
+      at when the disc image is a .ciso/.rvz.
+- [x] **Build and Play.** Build (a checkout only) runs its `python build.py`
+      as a job and shows the log; Play starts Dolphin or Rio on the game: a
+      checkout's built ISO, a disc image, or an extracted folder through
+      `sys/main.dol`, so a disc can be tested without a build
+      (`zzzzdat/playtest.py`). The emulator's path is set on the Game page;
+      Rio and Dolphin are found in their usual places until then.
+- [ ] **Make ISO for a disc.** Build for an extracted folder: pack it into an
+      image for sharing or a console. To decide: ship mssbtool (its
+      `build-disc` is tested, and the editor's Rust backend starts there) or
+      write a small Python ISO writer until the Rust rewrite.
+- [ ] **Start a project from a disc.** Clone mssb-mods and run
+      `build.py --disc` for someone who has only a disc. Needs the build's
+      toolchain installed, so it comes after the rest.
 - [ ] **Decide how building works between the two.** Open questions:
-  - *Who packs.* In a checkout, mssb-mods' build packs `assets/` into
-    ZZZZ.dat and rewrites the records after linking. The editor should hand
-    off to it (`python build.py`) rather than patch binaries the next build
-    would overwrite. Should it run the build itself, and show the result?
+  - *Who packs.* Settled: in a checkout mssb-mods' build packs `assets/`
+    and the editor runs it (Build) rather than patching binaries the next
+    build would overwrite; mssb-mods builds the same without the editor.
   - *One implementation.* The packing (placement, ARAM-chunk limits, record
     rewriting) should exist once, in the shared Rust crate, used by both the
     editor's disc mode and mssbtool.
