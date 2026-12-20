@@ -100,6 +100,76 @@ fn px(buf: &[u8], index: isize) -> u8 {
     }
 }
 
+/// True when every sample of a `w` by `h` block at `off`, with row distance `stride`, lies
+/// inside `buf`. When it does, the block can be read or written without a check per sample.
+fn span_in(buf: &[u8], off: isize, stride: isize, w: usize, h: usize) -> bool {
+    if off < 0 || stride < 0 || w == 0 || h == 0 {
+        return false;
+    }
+    let last = off as usize + (h - 1) * stride as usize + (w - 1);
+    last < buf.len()
+}
+
+/// Reads the 5 by 5 samples at `off` (row distance `stride`) of a picture, with `px`
+/// semantics: samples past the picture are 0.
+fn window5(src: &[u8], off: isize, stride: isize) -> [[u8; 5]; 5] {
+    let mut win = [[0u8; 5]; 5];
+    if span_in(src, off, stride, 5, 5) {
+        let (o, st) = (off as usize, stride as usize);
+        for (r, row) in win.iter_mut().enumerate() {
+            row.copy_from_slice(&src[o + r * st..o + r * st + 5]);
+        }
+    } else {
+        for (r, row) in win.iter_mut().enumerate() {
+            for (c, v) in row.iter_mut().enumerate() {
+                *v = px(src, off + r as isize * stride + c as isize);
+            }
+        }
+    }
+    win
+}
+
+/// Gathers the 16 samples of a 4 by 4 block at `off`, with the given row and column
+/// distances, with `px` semantics.
+fn gather4(buf: &[u8], off: isize, row_step: isize, col_step: isize) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    if off >= 0 && row_step >= 0 && col_step >= 0 {
+        let last = off as usize + 3 * row_step as usize + 3 * col_step as usize;
+        if last < buf.len() {
+            let (o, rs, cs) = (off as usize, row_step as usize, col_step as usize);
+            for r in 0..4 {
+                for c in 0..4 {
+                    out[r * 4 + c] = buf[o + r * rs + c * cs];
+                }
+            }
+            return out;
+        }
+    }
+    for r in 0..4isize {
+        for c in 0..4isize {
+            out[(r * 4 + c) as usize] = px(buf, off + r * row_step + c * col_step);
+        }
+    }
+    out
+}
+
+/// Writes a 4 by 4 block of a picture from a row-major array. Samples past the picture are
+/// dropped.
+fn put4(out: &mut [u8], dst: isize, stride: isize, block: &[u8; 16]) {
+    if span_in(out, dst, stride, 4, 4) {
+        let (o, st) = (dst as usize, stride as usize);
+        for (r, row) in block.as_chunks::<4>().0.iter().enumerate() {
+            out[o + r * st..o + r * st + 4].copy_from_slice(row);
+        }
+        return;
+    }
+    for r in 0..4isize {
+        for c in 0..4isize {
+            put(out, dst + r * stride + c, block[(r * 4 + c) as usize]);
+        }
+    }
+}
+
 /// Sets the mode byte of a cell. Out-of-range writes are dropped.
 fn set_mode(plane: &mut Plane, index: usize, mode: u8) {
     if let Some(cell) = plane.cells.get_mut(index) {
@@ -272,25 +342,32 @@ fn clamp_u8(v: f32) -> u8 {
 }
 
 /// Converts a YUV frame to RGB8 (w * h * 3 bytes, row by row). The conversion is the one
-/// the helper used for its JPEG frames: video-range BT.601, computed in f32.
+/// the helper used for its JPEG frames: video-range BT.601, computed in f32. Each term that
+/// depends on one sample is computed once per sample value, with the same f32 operations
+/// as the per-pixel formula, so the result is unchanged.
 pub fn yuv_to_rgb(frame: &YuvFrame, rgb: &mut Vec<u8>) {
     let (w, h) = (frame.width, frame.height);
     rgb.clear();
     rgb.resize(w * h * 3, 0);
     let (cw, ch) = (frame.chroma_width, frame.chroma_height);
+    let y_term: [f32; 256] = std::array::from_fn(|v| 1.164383f32 * (v as f32 - 16.0));
+    let r_v: [f32; 256] = std::array::from_fn(|v| 1.596027f32 * (v as f32 - 128.0));
+    let g_u: [f32; 256] = std::array::from_fn(|v| 0.391762f32 * (v as f32 - 128.0));
+    let g_v: [f32; 256] = std::array::from_fn(|v| 0.812968f32 * (v as f32 - 128.0));
+    let b_u: [f32; 256] = std::array::from_fn(|v| 2.017232f32 * (v as f32 - 128.0));
     for i in 0..h {
+        let row = i * w;
+        let crow = (i / 2).min(ch.saturating_sub(1)) * cw;
         for j in 0..w {
-            let yv = frame.y.get(i * w + j).copied().unwrap_or(0);
-            let ci = (i / 2).min(ch.saturating_sub(1)) * cw + (j / 2).min(cw.saturating_sub(1));
-            let uv = frame.u.get(ci).copied().unwrap_or(0);
-            let vv = frame.v.get(ci).copied().unwrap_or(0);
-            let y = 1.164383f32 * (yv as f32 - 16.0);
-            let u = uv as f32 - 128.0;
-            let v = vv as f32 - 128.0;
-            let o = (i * w + j) * 3;
-            rgb[o] = clamp_u8(y + 1.596027f32 * v);
-            rgb[o + 1] = clamp_u8(y - 0.391762f32 * u - 0.812968f32 * v);
-            rgb[o + 2] = clamp_u8(y + 2.017232f32 * u);
+            let yv = frame.y.get(row + j).copied().unwrap_or(0) as usize;
+            let ci = crow + (j / 2).min(cw.saturating_sub(1));
+            let uv = frame.u.get(ci).copied().unwrap_or(0) as usize;
+            let vv = frame.v.get(ci).copied().unwrap_or(0) as usize;
+            let y = y_term[yv];
+            let o = (row + j) * 3;
+            rgb[o] = clamp_u8(y + r_v[vv]);
+            rgb[o + 1] = clamp_u8(y - g_u[uv] - g_v[vv]);
+            rgb[o + 2] = clamp_u8(y + b_u[uv]);
         }
     }
 }
@@ -646,7 +723,15 @@ struct Tree {
     root: i32,
     left: Vec<i16>,
     right: Vec<i16>,
+    /// Decoded symbol and code length for each HUFF_BITS-bit prefix of the stream. A code
+    /// longer than HUFF_BITS has the length HUFF_SLOW, and is walked bit by bit.
+    lut: Vec<(i16, u8)>,
 }
+
+/// Prefix length of the lookup table of each tree.
+const HUFF_BITS: u32 = 10;
+/// Lookup table length marking a prefix that is not resolved within HUFF_BITS.
+const HUFF_SLOW: u8 = 0xFF;
 
 impl Default for Tree {
     fn default() -> Self {
@@ -655,6 +740,48 @@ impl Default for Tree {
             root: 0,
             left: vec![0; 0x200],
             right: vec![0; 0x200],
+            lut: vec![(0, 0); 1 << HUFF_BITS],
+        }
+    }
+}
+
+/// Fills the lookup table of a tree from its nodes. A walk of the tree from the root reads
+/// one bit per internal node, so a leaf at depth d is the symbol for every prefix that
+/// starts with its code of d bits.
+fn build_lut(tree: &mut Tree) {
+    let root = tree.root as u16 as usize;
+    tree.lut.clear();
+    tree.lut
+        .resize(1 << HUFF_BITS, (HUFF_SLOW as i16, HUFF_SLOW));
+    if root < 0x100 {
+        // The walk reads no bits and returns the root's value.
+        let v = tree.left.get(root).copied().unwrap_or(0);
+        tree.lut.fill((v, 0));
+        return;
+    }
+    let mut stack = vec![(root, 0usize, 0u32)];
+    while let Some((node, code, depth)) = stack.pop() {
+        for bit in 0..2usize {
+            let next = if bit == 0 {
+                tree.left.get(node).copied()
+            } else {
+                tree.right.get(node).copied()
+            };
+            let child = next.unwrap_or(0) as u16 as usize;
+            let (ccode, cdepth) = ((code << 1) | bit, depth + 1);
+            if cdepth > HUFF_BITS {
+                continue;
+            }
+            if child < 0x100 {
+                let v = tree.left.get(child).copied().unwrap_or(0);
+                let shift = HUFF_BITS - cdepth;
+                let first = ccode << shift;
+                for slot in &mut tree.lut[first..first + (1 << shift)] {
+                    *slot = (v, cdepth as u8);
+                }
+            } else {
+                stack.push((child, ccode, cdepth));
+            }
         }
     }
 }
@@ -662,10 +789,11 @@ impl Default for Tree {
 /// An MSB-first bit reader over the picture data, with its tree.
 #[derive(Debug, Clone, Copy, Default)]
 struct Reader {
+    /// Byte offset of the stream in the picture data.
     ptr: usize,
     size: u32,
-    cur: u8,
-    mask: u8,
+    /// Bits read so far, counted from `ptr`.
+    pos: usize,
     tree: usize,
 }
 
@@ -744,16 +872,21 @@ impl Work {
 // Bit reading and Huffman trees
 // ---------------------------------------------------------------------------
 
-/// Reads the next bit (MSB first), refilling the byte when it is used up.
+/// Reads the next bit (MSB first). Bits past the end of the data are 0.
 fn read_bit(rd: &mut Reader, data: &[u8]) -> bool {
-    if rd.mask == 0 {
-        rd.cur = byte(data, rd.ptr);
-        rd.ptr += 1;
-        rd.mask = 0x80;
-    }
-    let bit = rd.cur & rd.mask;
-    rd.mask >>= 1;
-    bit != 0
+    let bit = byte(data, rd.ptr + (rd.pos >> 3)) >> (7 - (rd.pos & 7));
+    rd.pos += 1;
+    bit & 1 != 0
+}
+
+/// The next `n` bits (n <= 16) without reading them, MSB first, as an index.
+fn peek_bits(rd: &Reader, data: &[u8], n: u32) -> usize {
+    let i = rd.ptr + (rd.pos >> 3);
+    let word = (u32::from(byte(data, i)) << 16)
+        | (u32::from(byte(data, i + 1)) << 8)
+        | u32::from(byte(data, i + 2));
+    let shift = 24 - (rd.pos & 7) as u32 - n;
+    ((word >> shift) & ((1 << n) - 1)) as usize
 }
 
 /// Reads eight bits, MSB first.
@@ -812,12 +945,18 @@ fn read_tree(
     } else {
         tree.root = 0;
     }
+    build_lut(tree);
     Ok(())
 }
 
 /// Decodes one symbol from a reader's tree (decomp decodeHuff / decodeSymbol).
 fn huff(rd: &mut Reader, trees: &[Tree; 6], data: &[u8]) -> i16 {
     let tree = &trees[rd.tree];
+    let (sym, len) = tree.lut[peek_bits(rd, data, HUFF_BITS)];
+    if len != HUFF_SLOW {
+        rd.pos += usize::from(len);
+        return sym;
+    }
     let mut node = tree.root as i16;
     let mut steps = 0;
     while node >= 0x100 && steps < 0x200 {
@@ -884,7 +1023,7 @@ fn setup_reader(rd: &mut Reader, data: &[u8], blocks: usize, index: usize) {
     let (ptr, size) = setup_stream(data, blocks, index);
     rd.ptr = ptr;
     rd.size = size;
-    rd.mask = 0;
+    rd.pos = 0;
 }
 
 /// Sets up a raw stream from the picture's stream table (decomp SETUP_STREAM).
@@ -1126,11 +1265,13 @@ fn weight_im_block(
             mid - sum + dr,
         ],
     ];
+    let mut res = [0u8; 16];
     for (r, row) in rows.iter().enumerate() {
         for (c, &v) in row.iter().enumerate() {
-            put(out, dst + r as isize * stride + c as isize, tbl(v >> 3));
+            res[r * 4 + c] = tbl(v >> 3);
         }
     }
+    put4(out, dst, stride, &res);
 }
 
 /// Reads a 4x4 block code and returns the weight of the block and its 16 samples
@@ -1163,18 +1304,14 @@ fn get_aot_basis(
             stride << ((code >> 11) & 1),
         )
     };
-    let mut block = [0u8; 16];
-    let mut min = u8::MAX;
-    let mut max = 0u8;
-    for r in 0..4isize {
-        for c in 0..4isize {
-            let raw = px(base, src + r * row_step + c * col_step);
-            let v = if nibble { (raw >> 4) & 0xF } else { raw };
-            block[(r * 4 + c) as usize] = v;
-            min = min.min(v);
-            max = max.max(v);
+    let mut block = gather4(base, src, row_step, col_step);
+    if nibble {
+        for v in block.iter_mut() {
+            *v = (*v >> 4) & 0xF;
         }
     }
+    let min = block.iter().copied().min().unwrap_or(0);
+    let max = block.iter().copied().max().unwrap_or(0);
     let v = huff(wr, trees, data) as i32;
     *acc = acc.wrapping_add(v);
     let scale = WEIGHT_SCALE.get((max - min) as usize).copied().unwrap_or(0);
@@ -1218,11 +1355,7 @@ fn aot_sum(
 
 /// Writes a 4x4 block of a picture from a row-major array.
 fn put_block(out: &mut [u8], dst: isize, stride: isize, block: &[u8; 16]) {
-    for r in 0..4isize {
-        for c in 0..4isize {
-            put(out, dst + r * stride + c, block[(r * 4 + c) as usize]);
-        }
-    }
+    put4(out, dst, stride, block);
 }
 
 /// Copies a raw 4x4 block from a stream (mode 6). Advances the stream by 16 bytes.
@@ -1528,17 +1661,18 @@ fn init_mc_handler(w: &Work, plane_off: [usize; 3]) -> [Cursor; 3] {
 /// Half-pel prediction of a 4x4 block (decomp fn_800E2C18). `xf` and `yf` pick the half-pel
 /// averages.
 fn mc_hpel(src: &[u8], off: isize, stride: isize, xf: bool, yf: bool) -> [u8; 16] {
+    let win = window5(src, off, stride);
     let mut b = [0u8; 16];
-    for r in 0..4isize {
-        for c in 0..4isize {
-            let s = |rr: isize, cc: isize| px(src, off + rr * stride + cc) as u32;
+    for r in 0..4 {
+        for c in 0..4 {
+            let s = |rr: usize, cc: usize| u32::from(win[rr][cc]);
             let v = match (xf, yf) {
                 (false, false) => s(r, c),
                 (true, false) => (s(r, c) + s(r, c + 1) + 1) >> 1,
                 (false, true) => (s(r, c) + s(r + 1, c) + 1) >> 1,
                 (true, true) => (s(r, c) + s(r, c + 1) + s(r + 1, c) + s(r + 1, c + 1) + 2) >> 2,
             };
-            b[(r * 4 + c) as usize] = v as u8;
+            b[r * 4 + c] = v as u8;
         }
     }
     b
@@ -1774,15 +1908,14 @@ fn residual_block(
     for (a, &d) in acc.iter_mut().zip(diff.iter()) {
         *a = dc.wrapping_add(contrast.wrapping_mul(d)).wrapping_add(*a);
     }
-    for r in 0..4usize {
-        for c in 0..4usize {
-            let i = r * 4 + c;
-            let index = (pred[i] as i32)
-                .wrapping_add(acc[i].wrapping_shr(shift))
-                .wrapping_add(0x80);
-            put(out, dst + r as isize * stride + c as isize, tbl(index));
-        }
+    let mut res = [0u8; 16];
+    for (i, r) in res.iter_mut().enumerate() {
+        let index = (pred[i] as i32)
+            .wrapping_add(acc[i].wrapping_shr(shift))
+            .wrapping_add(0x80);
+        *r = tbl(index);
     }
+    put4(out, dst, stride, &res);
 }
 
 /// Predicts a block of plane `i` from the reference picture, with a residual
@@ -2153,6 +2286,43 @@ mod tests {
         yuv_to_rgb(&frame, &mut rgb);
         assert_eq!(&rgb[..3], &[0, 0, 0]);
         assert_eq!(&rgb[3..6], &[255, 255, 255]);
+    }
+
+    #[test]
+    fn yuv_to_rgb_matches_the_per_pixel_formula() {
+        // Every sample value appears in Y, U and V. Each pixel is checked against the
+        // formula applied to its own samples.
+        let (w, h, cw, ch) = (32usize, 32usize, 16usize, 16usize);
+        let y: Vec<u8> = (0..w * h).map(|i| (i % 256) as u8).collect();
+        let u: Vec<u8> = (0..cw * ch).map(|i| (i % 256) as u8).collect();
+        let v: Vec<u8> = (0..cw * ch).map(|i| (255 - i % 256) as u8).collect();
+        let frame = YuvFrame {
+            width: w,
+            height: h,
+            chroma_width: cw,
+            chroma_height: ch,
+            y: &y,
+            u: &u,
+            v: &v,
+        };
+        let mut rgb = Vec::new();
+        yuv_to_rgb(&frame, &mut rgb);
+        assert_eq!(rgb.len(), w * h * 3);
+        for i in 0..h {
+            for j in 0..w {
+                let ci = (i / 2) * cw + j / 2;
+                let (yv, uv, vv) = (y[i * w + j] as f32, u[ci] as f32, v[ci] as f32);
+                let yy = 1.164383f32 * (yv - 16.0);
+                let (uu, vv) = (uv - 128.0, vv - 128.0);
+                let want = [
+                    clamp_u8(yy + 1.596027f32 * vv),
+                    clamp_u8(yy - 0.391762f32 * uu - 0.812968f32 * vv),
+                    clamp_u8(yy + 2.017232f32 * uu),
+                ];
+                let o = (i * w + j) * 3;
+                assert_eq!(&rgb[o..o + 3], &want, "pixel ({i}, {j})");
+            }
+        }
     }
 
     #[test]
