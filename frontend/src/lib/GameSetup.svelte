@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { app } from './state.svelte'
-  import { api, native, kb, pollJob, type FsListing, type Job } from './api'
+  import { api, native, kb, pollJob, type EmulatorState, type FsListing, type Job } from './api'
 
   // updates
   let updBusy = $state(false)
@@ -76,6 +76,23 @@
       if (dump.state === 'done') await app.refresh()
     } catch (e: any) { msg = e.message }
   }
+  // the emulator Play starts
+  let emu = $state<EmulatorState | null>(null)
+  let emuPath = $state('')
+  let emuMsg = $state('')
+  async function setEmu(p: string) {
+    emuMsg = ''
+    try { emu = await api.setEmulator(p); emuPath = emu.path ?? '' } catch (e: any) { emuMsg = e.message }
+  }
+  async function pickEmu() {
+    const n = native()
+    if (!n) { emuMsg = 'File dialogs open only in the desktop window. In a browser tab, type the path.'; return }
+    const p = await n.pick_folder()
+    if (p) setEmu(p)
+  }
+  onMount(async () => {
+    try { emu = await api.emulator(); emuPath = emu.path ?? '' } catch {}
+  })
   onMount(() => {
     path = g?.setting ?? ''
     const start = g?.setting ? (g.layout === 'iso' ? g.setting.replace(/[\\/][^\\/]*$/, '') : g.setting) : ''
@@ -183,6 +200,23 @@
         <li class="iso" onclick={() => use(join(fs!.path, f.name))}><span>💿 {f.name}</span><span class="dim">{kb(f.size)} · click to use</span></li>
       {/each}
     </ul>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2 style="margin:0 0 6px">Dolphin or Rio</h2>
+    <p class="dim" style="margin:0 0 8px">Play (top right) starts the game in this emulator: {g?.project ? "the checkout's built ISO" : g?.layout === 'iso' ? 'the disc image' : 'the extracted folder, through sys/main.dol'}.</p>
+    {#if emu?.exists}
+      <div class="ok">{emu.configured ? 'Using' : 'Found'} {emu.path}</div>
+    {:else}
+      <div class="warn">No Dolphin or Rio found yet. Give the path of Dolphin.exe or Project Rio.exe, or the folder holding it.</div>
+    {/if}
+    <div class="row" style="margin-top:8px">
+      <button onclick={pickEmu}>Browse for folder…</button>
+      <input style="flex:1" bind:value={emuPath} placeholder="…or paste the path of Dolphin.exe / Project Rio.exe" />
+      <button class="primary" onclick={() => setEmu(emuPath)}>Use</button>
+      {#if emu?.configured}<button onclick={() => setEmu('')} title="forget it and look in the usual places">Reset</button>{/if}
+    </div>
+    {#if emuMsg}<div class="warn" style="margin-top:6px">{emuMsg}</div>{/if}
   </div>
 
   <div class="card" style="margin-top:16px">

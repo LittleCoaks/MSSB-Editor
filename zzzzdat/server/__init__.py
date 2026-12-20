@@ -17,6 +17,7 @@ from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
 from ..edit import EditError
+from ..playtest import PlayError
 from .context import AppContext, NoGame
 
 
@@ -116,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": "not found"}, 404)
         except HttpError as ex:
             self.send_json({"error": str(ex)}, ex.status)
-        except (NoGame, EditError, FileNotFoundError) as ex:
+        except (NoGame, EditError, PlayError, FileNotFoundError) as ex:
             self.send_json({"error": str(ex)}, 400)
         except KeyError as ex:
             self.send_json({"error": str(ex)}, 404)

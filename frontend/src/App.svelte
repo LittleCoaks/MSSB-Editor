@@ -6,6 +6,7 @@
   import Files from './lib/Files.svelte'
   import Characters from './lib/Characters.svelte'
   import Stadiums from './lib/Stadiums.svelte'
+  import PlayBar from './lib/PlayBar.svelte'
 
   const pages: { id: Page; label: string }[] = [
     { id: 'files', label: 'Browse assets' }, { id: 'characters', label: 'Characters' }, { id: 'stadiums', label: 'Stadiums' }, { id: 'music', label: 'Audio' }, { id: 'game', label: 'Game' },
@@ -40,6 +41,7 @@
       {#if !app.game.indexed}
         <button class="pill bad" onclick={() => app.go('game')} title="this version has not been indexed yet">not indexed</button>
       {/if}
+      <PlayBar />
     {:else}
       <span class="pill bad">no game selected</span>
     {/if}
