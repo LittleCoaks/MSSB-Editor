@@ -22,18 +22,19 @@
 //! The helper's C source (vendored under native/hvqm4) remains the reference for the
 //! file layout above.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 
 use crate::config;
-use crate::hvqm4::{Audio, Hvqm4};
+use crate::hvqm4::{yuv_to_rgb, Audio, Hvqm4, YuvFrame};
 use crate::mp4;
 
 /// Progress callback: (done, total).
@@ -402,8 +403,69 @@ pub fn decode(game_key: &str, entry_id: u32, h4m: &[u8], progress: Progress) -> 
     decode_into(&movie_dir(game_key, entry_id), h4m, progress)
 }
 
+/// One decoded picture on its way to a JPEG worker. The planes are copied out because the
+/// decoder reuses its picture buffer for the next frame.
+struct PlaneJob {
+    /// Position in decode order (the order the frames are stored in).
+    seq: usize,
+    /// Display index of the picture.
+    index: u32,
+    width: usize,
+    height: usize,
+    chroma_width: usize,
+    chroma_height: usize,
+    y_len: usize,
+    u_len: usize,
+    /// Y, then U, then V.
+    planes: Vec<u8>,
+}
+
+/// The JPEG of one picture, from a worker.
+struct Encoded {
+    seq: usize,
+    index: u32,
+    jpeg: Result<Vec<u8>>,
+}
+
+/// Converts and encodes pictures until the jobs run out or the writer stops.
+fn encode_worker(jobs: &Mutex<mpsc::Receiver<PlaneJob>>, done: &mpsc::Sender<Encoded>) {
+    let mut rgb = Vec::new();
+    loop {
+        let job = match jobs.lock() {
+            Ok(rx) => rx.recv(),
+            Err(_) => return,
+        };
+        let Ok(job) = job else { return };
+        let (yl, ul) = (job.y_len, job.u_len);
+        let frame = YuvFrame {
+            width: job.width,
+            height: job.height,
+            chroma_width: job.chroma_width,
+            chroma_height: job.chroma_height,
+            y: &job.planes[..yl],
+            u: &job.planes[yl..yl + ul],
+            v: &job.planes[yl + ul..],
+        };
+        yuv_to_rgb(&frame, &mut rgb);
+        let mut jpeg = Vec::new();
+        let jpeg = encode_jpeg(&mut jpeg, &rgb, job.width as u16, job.height as u16).map(|()| jpeg);
+        let out = Encoded {
+            seq: job.seq,
+            index: job.index,
+            jpeg,
+        };
+        if done.send(out).is_err() {
+            return;
+        }
+    }
+}
+
 /// Decodes the movie bytes into `d` (replacing whatever is there). Writes the files the
 /// helper wrote; see the module comment.
+///
+/// The picture decode is one thread, because each picture depends on the ones before it.
+/// Each picture's RGB conversion and JPEG encode run on a worker thread, and this thread
+/// writes the JPEGs in decode order.
 pub fn decode_into(d: &Path, h4m: &[u8], mut progress: Progress) -> Result<Movie> {
     if d.exists() {
         fs::remove_dir_all(d)?;
@@ -412,42 +474,96 @@ pub fn decode_into(d: &Path, h4m: &[u8], mut progress: Progress) -> Result<Movie
     let movie = Hvqm4::open(h4m).context("hvqm4 decode")?;
     let header = movie.header().clone();
     let count = header.video_frames as usize;
-    let (w, h) = (header.width, header.height);
 
     let mut frames = BufWriter::new(File::create(d.join("frames.mjpg"))?);
     let mut idx = vec![(0u32, 0u32); count];
     let mut pos: u64 = 0;
     let mut written: usize = 0;
-    let mut jpeg = Vec::new();
-    let mut err: Option<anyhow::Error> = None;
-    movie.decode_rgb(|index, rgb| {
-        if err.is_some() {
-            return;
+
+    let workers = thread::available_parallelism().map_or(1, |n| n.get());
+    let (job_tx, job_rx) = mpsc::sync_channel::<PlaneJob>(2 * workers);
+    let job_rx = Arc::new(Mutex::new(job_rx));
+    let (done_tx, done_rx) = mpsc::channel::<Encoded>();
+
+    let (audio, written_ok) = thread::scope(|s| {
+        for _ in 0..workers {
+            let jobs = Arc::clone(&job_rx);
+            let done = done_tx.clone();
+            s.spawn(move || encode_worker(&jobs, &done));
         }
-        jpeg.clear();
-        if let Err(e) = encode_jpeg(&mut jpeg, rgb, w, h) {
-            err = Some(e);
-            return;
-        }
-        let len = jpeg.len() as u64;
-        if (index as usize) < count {
-            idx[index as usize] = (pos as u32, len as u32);
-        }
-        if let Err(e) = frames.write_all(&jpeg) {
-            err = Some(e.into());
-            return;
-        }
-        pos += len;
-        written += 1;
-        if written.is_multiple_of(16) || written == count {
-            if let Some(p) = progress.as_mut() {
-                p(written, count);
+        drop(done_tx);
+        drop(job_rx);
+
+        let decoder = s.spawn(move || {
+            let mut seq = 0usize;
+            let mut open = true;
+            movie.decode_yuv(|index, frame: &YuvFrame| {
+                if !open {
+                    return;
+                }
+                let (yl, ul) = (frame.y.len(), frame.u.len());
+                let mut planes = Vec::with_capacity(yl + ul + frame.v.len());
+                planes.extend_from_slice(frame.y);
+                planes.extend_from_slice(frame.u);
+                planes.extend_from_slice(frame.v);
+                let job = PlaneJob {
+                    seq,
+                    index,
+                    width: frame.width,
+                    height: frame.height,
+                    chroma_width: frame.chroma_width,
+                    chroma_height: frame.chroma_height,
+                    y_len: yl,
+                    u_len: ul,
+                    planes,
+                };
+                seq += 1;
+                // Fails only when every worker has stopped, after a write error.
+                open = job_tx.send(job).is_ok();
+            })?;
+            movie.decode_audio()
+        });
+
+        // Write in decode order: a worker may finish a later picture first.
+        let mut write_one = |index: u32, jpeg: &[u8]| -> Result<()> {
+            if (index as usize) < count {
+                idx[index as usize] = (pos as u32, jpeg.len() as u32);
+            }
+            frames.write_all(jpeg)?;
+            pos += jpeg.len() as u64;
+            written += 1;
+            if written.is_multiple_of(16) || written == count {
+                if let Some(p) = progress.as_mut() {
+                    p(written, count);
+                }
+            }
+            Ok(())
+        };
+        let mut next = 0usize;
+        let mut waiting: BTreeMap<usize, Encoded> = BTreeMap::new();
+        let mut write_result: Result<()> = Ok(());
+        'recv: for done in done_rx {
+            waiting.insert(done.seq, done);
+            while let Some(item) = waiting.remove(&next) {
+                next += 1;
+                let step = item.jpeg.and_then(|jpeg| write_one(item.index, &jpeg));
+                if let Err(e) = step {
+                    write_result = Err(e);
+                    break 'recv;
+                }
             }
         }
-    })?;
-    if let Some(e) = err {
-        return Err(e);
-    }
+        // Dropping done_rx (and the job receiver, held only by the workers) lets the
+        // threads stop after an error.
+        drop(waiting);
+        let decoded = match decoder.join() {
+            Ok(r) => r,
+            Err(_) => Err(anyhow!("hvqm4 decoder thread panicked")),
+        };
+        (decoded, write_result)
+    });
+    let audio = audio.context("hvqm4 decode")?;
+    written_ok?;
     frames.flush()?;
 
     let mut idx_bytes = Vec::with_capacity(count * 8);
@@ -457,7 +573,6 @@ pub fn decode_into(d: &Path, h4m: &[u8], mut progress: Progress) -> Result<Movie
     }
     fs::write(d.join("frames.idx"), idx_bytes)?;
 
-    let audio = movie.decode_audio()?;
     write_wav(&d.join("audio.wav"), &audio)?;
 
     let fps = if header.usec_per_frame != 0 {
