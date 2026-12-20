@@ -50,7 +50,9 @@ def get_index(req: Request):
         return req.json({"meta": {}, "archive": None, "archive_size": 0, "entries": [],
                          "error": req.ctx.store_error or "no game selected"})
     doc = json.loads(st.index_path.read_text(encoding="utf-8")) if st.index_path.exists() else {}
-    req.json({"meta": doc.get("meta", {}), "archive": str(st.archive.path), "archive_size": st.archive.size,
+    arc_name = str(st.archive.path) if st.archive else str(st.game.files_dir)
+    arc_size = st.archive.size if st.archive else doc.get("meta", {}).get("archive_size", 0)
+    req.json({"meta": doc.get("meta", {}), "archive": arc_name, "archive_size": arc_size,
               "extract_dir": str(EXTRACT_DIR), "entries": [entry_summary(e, st) for e in st.entries]})
 
 

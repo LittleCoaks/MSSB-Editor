@@ -8,7 +8,7 @@ from .. import HttpError, Request, router
 def game_state(req: Request) -> dict:
     g = current_game()
     st = req.ctx.store
-    edit_ready = bool(g.files_dir and (g.files_dir / "ZZZZ.dat").exists() and (g.files_dir / "aaaa.dat").exists()
+    edit_ready = g.project and g.ok or bool(g.files_dir and (g.files_dir / "ZZZZ.dat").exists() and (g.files_dir / "aaaa.dat").exists()
                       and g.dol_path())
     return {**g.describe(), "entries": len(st.entries) if st else 0, "edit_ready": edit_ready,
             "error": req.ctx.store_error or None,

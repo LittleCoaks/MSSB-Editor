@@ -84,7 +84,7 @@
     try {
       const fd = new FormData(); fd.append('file', f)
       const r = await api.replace(d.id, fd)
-      editMsg = `Replaced: ${kb(r.size)} (${kb(r.disc_size)} on disc, ${r.in_place ? 'written in place' : 'appended to ZZZZ.dat'}, ${r.descriptors} reference${r.descriptors === 1 ? '' : 's'} updated). The original is backed up.`
+      editMsg = r.path ? `Replaced: ${kb(r.size)}, saved to ${r.path}. Run python build.py in the checkout to put it in the ISO.` : `Replaced: ${kb(r.size)} (${kb(r.disc_size)} on disc, ${r.in_place ? 'written in place' : 'appended to ZZZZ.dat'}, ${r.descriptors} reference${r.descriptors === 1 ? '' : 's'} updated). The original is backed up.`
       await app.refresh(); d = await api.entry(d.id)
     } catch (e: any) { editMsg = e.message } finally { replacing = false }
   }
@@ -99,7 +99,7 @@
       const fd = new FormData(); fd.append('file', f)
       const r = await api.replaceTexture(d.id, n, fd, texResize)
       const t = r.texture
-      texMsg = `Replaced texture #${n} (${t.width}×${t.height} ${t.fmt}${t.levels > 1 ? `, ${t.levels} mip levels` : ''}${t.resized ? `, resized from ${t.source_width}×${t.source_height}` : ''}${!r.in_place ? ', file rebuilt and appended to ZZZZ.dat' : ''}${t.palette ? `, ${t.palette}-colour palette` : ''}${t.truncated ? `; the last ${t.truncated} bytes of the encoding did not fit the room the file reserves and were dropped` : ''}). The original file is backed up.`
+      texMsg = `Replaced texture #${n} (${t.width}×${t.height} ${t.fmt}${t.levels > 1 ? `, ${t.levels} mip levels` : ''}${t.resized ? `, resized from ${t.source_width}×${t.source_height}` : ''}${r.path ? `, saved to ${r.path}` : !r.in_place ? ', file rebuilt and appended to ZZZZ.dat' : ''}${t.palette ? `, ${t.palette}-colour palette` : ''}${t.truncated ? `; the last ${t.truncated} bytes of the encoding did not fit the room the file reserves and were dropped` : ''}). The original file is backed up.`
       await app.refresh(); d = await api.entry(d.id); texGen++
     } catch (e: any) { texMsg = e.message } finally { texBusy = false }
   }
@@ -261,7 +261,7 @@
         {#if !app.game?.edit_ready}
           <p class="dim">To replace files, the game needs to be extracted with ZZZZ.dat and aaaa.dat. Use <a href="#game" onclick={() => app.go('game')}>Prepare for editing</a> on the Game page.</p>
         {:else}
-          <p class="dim">Swap this file's raw contents ({kb(d.size)}, the same format as "Raw file"). It is compressed and the game's references are repointed automatically; if it doesn't fit its old slot it is appended to the archive. Single textures can be swapped from the Textures tab; models still have to be edited in the raw format for now.</p>
+          <p class="dim">{#if app.game?.project}Swap this file's raw contents ({kb(d.size)}, the same format as "Raw file"). It is saved to the checkout's assets/ folder, and mssb-mods' build packs it into the ISO.{:else}Swap this file's raw contents ({kb(d.size)}, the same format as "Raw file"). It is compressed and the game's references are repointed automatically; if it doesn't fit its old slot it is appended to the archive. Single textures can be swapped from the Textures tab; models still have to be edited in the raw format for now.{/if}</p>
           <div class="row">
             <label class="btn">Choose replacement file… <input type="file" hidden onchange={e => replaceWith((e.target as HTMLInputElement).files?.[0] ?? null)} disabled={replacing}></label>
             {#if modified}<button class="danger" onclick={restoreEntry}>Restore original</button>{/if}

@@ -86,13 +86,14 @@
 <div class="page">
   <h1>Your game</h1>
   <p class="dim">MSSB Editor works with your own copy of Mario Superstar Baseball — the American (GYQE01), European (GYQP01)
-    or Japanese (GYQJ01) disc, or either kiosk demo. Give it the <b>disc image</b> (.iso / .gcm) or an <b>extracted game folder</b>.</p>
+    or Japanese (GYQJ01) disc, or either kiosk demo. Give it the <b>disc image</b> (.iso / .gcm), an <b>extracted game folder</b>, or an
+    <b>mssb-mods checkout</b> (the game rebuilt from the decomp's C source).</p>
 
   <div class="card current">
     {#if g?.ok}
       <div><b>{g.version_name ?? 'Mario Superstar Baseball'}</b></div>
       <div class="dim">{g.setting}</div>
-      <div class="dim">{g.layout === 'iso' ? 'Disc image' : 'Extracted folder'} · {g.entries} assets found</div>
+      <div class="dim">{g.project ? 'mssb-mods checkout' : g.layout === 'iso' ? 'Disc image' : 'Extracted folder'} · {g.entries} assets found</div>
       {#if !g.indexed}
         <div class="warn" style="margin-top:8px">
           This version has no asset index yet. Building one reads the whole of ZZZZ.dat once
@@ -115,7 +116,11 @@
       {:else if g.version && g.version !== 'GYQE01'}
         <div class="dim">Index built {g.index_built} · community asset names are only known for the American disc.</div>
       {/if}
-      {#if g.writable}
+      {#if g.project}
+        <div class="ok">Editing enabled. Replaced files are saved in {g.files_dir}; run
+          <code>python build.py</code> in the checkout to put them in the ISO.</div>
+        <div class="dim">Changes to the game's code (character clones, tables) are made in the checkout's C source.</div>
+      {:else if g.writable}
         <div class="ok">Editing enabled — changes go to {g.files_dir}</div>
         {#if !g.edit_ready && g.iso}
           <div class="row" style="margin-top:8px"><span class="dim">Music editing works now. Replacing textures/models/other files also needs ZZZZ.dat and aaaa.dat in the folder (~452 MB):</span>

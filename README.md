@@ -67,7 +67,7 @@ What is still to do is kept in [TODO.md](TODO.md).
 
 The editor needs your copy of the game, chosen once on the **Game** page (or
 with `python -m zzzzdat game <path>`), and saved in `config.json` next to the
-program. Either of these works:
+program. Any of these works:
 
 - a **.iso / .gcm image** - drag it onto the Game page (desktop window), use
   *Browse for ISO...*, pick it in the in-page file explorer, or type the path.
@@ -76,6 +76,8 @@ program. Either of these works:
   `sys/` side by side, or the `files/` folder itself) or a GameCube Rebuilder
   root (`&&systemdata/`). This is the writable form: custom music, file and
   texture replacement and character cloning write into it.
+- an **mssb-mods checkout** - the game rebuilt from the decomp's C source.
+  See below.
 
 Viewing works from both; editing needs the folder. When an ISO is selected the
 Game page offers to extract it (all 1.4 GB, or just `sys/` + `snd/` for music)
@@ -189,6 +191,29 @@ produced from the user's own copy after a game is selected:
 - full-size textures, WAVs and models are decoded on demand into `cache/`.
 
 `cache/` can be deleted at any time.
+
+### An mssb-mods checkout
+
+[mssb-mods](https://github.com/ProjectRio/mssb-mods) builds the game from the
+decomp's C source. `python build.py --disc <image>` in it extracts the game's
+data into `assets/`: the files of ZZZZ.dat decompressed, under mssb-dtk's
+names, and the disc's music. Its build packs every file that differs from the
+disc back into ZZZZ.dat and rewrites the records that point at it.
+
+Pick the checkout's root folder and the editor reads the files from
+`assets/`. A replaced file or texture is written to `assets/<path>`, and that
+is the whole edit: run `python build.py` in the checkout to put it in the ISO.
+A file is *replaced* when its contents differ from what the disc held
+(`orig/GYQE01/assets.sha1`); before the first change the editor keeps the
+original in `orig/GYQE01/editor_backup/` for *Restore*. A file in the ARAM
+chunk can't grow, since the game loads the chunk whole, and the editor refuses
+a replacement that would not fit, as the build would.
+
+Changes to the game's code (character clones, table edits) belong in the
+checkout's C source, so the editor doesn't make them there. The files no
+record points at stay inside ZZZZ.dat: the editor lists them only when it can
+read the disc image the checkout was extracted from (`orig/GYQE01/disc_path.txt`,
+an .iso or .gcm), and can't change them.
 
 ## Editing: replacing files
 

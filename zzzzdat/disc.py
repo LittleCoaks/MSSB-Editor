@@ -33,6 +33,12 @@ VIEWER_ROOT = DATA_DIR  # kept for older imports: the per-user data folder
 ARCHIVE_NAME = "ZZZZ.dat"
 ISO_SUFFIXES = (".iso", ".gcm")
 GAME_ID = "GYQE01"  # the US build, still the default when nothing is configured
+
+
+def is_mssb_mods(p: Path) -> bool:
+    """An mssb-mods checkout: the decomp's C source rebuilt into an ISO, with
+    the game's data extracted into assets/ (see `Game.project`)."""
+    return (p / "build.py").is_file() and (p / "config" / GAME_ID / "assets.txt").is_file()
 HEADER_LEN = 0x460  # boot.bin (0x440) plus the start of bi2.bin, enough to name the build
 
 
@@ -73,6 +79,12 @@ REPO_ROOT = _find_decomp_root()  # only used for symbol names when re-indexing
 
 @dataclass
 class Game:
+    """What the user pointed at: a disc image, an extracted folder, or an
+    mssb-mods checkout (layout "mssb-mods", a *project*). A project's assets
+    are the loose files in its assets/ folder (the files of ZZZZ.dat
+    decompressed, under mssb-dtk's names, and the disc's other files);
+    its code files are in orig/GYQE01, and edits are written to assets/ for
+    mssb-mods' build to pack."""
     setting: Path | None
     layout: str = "none"
     iso: Path | None = None
@@ -102,6 +114,8 @@ class Game:
             g.identify()
             return g
         # folders
+        if is_mssb_mods(p):
+            return Game.open_project(p)
         if (p / "files").is_dir() or (p / "sys").is_dir():
             g.layout, g.files_dir, g.sys_dir = "dolphin", p / "files", p / "sys"
         elif p.name == "files" and (p.parent / "sys").is_dir():
@@ -128,6 +142,36 @@ class Game:
         if not g.archive_path():
             g.problem = f"no {ARCHIVE_NAME} in the folder and no ISO beside it"
         return g
+
+    @staticmethod
+    def open_project(p: Path) -> "Game":
+        g = Game(p, layout="mssb-mods", files_dir=p / "assets", sys_dir=p / "orig" / GAME_ID / "sys")
+        if not g.files_dir.is_dir() or not (p / "orig" / GAME_ID / "assets.sha1").is_file():
+            g.problem = ("this mssb-mods checkout has no extracted assets yet: "
+                         "run `python build.py --disc <your disc image>` in it first")
+            return g
+        if not (g.sys_dir / "boot.bin").is_file():
+            g.problem = f"{g.sys_dir} is missing; run `python build.py --disc <your disc image>` in the checkout"
+            return g
+        # ZZZZ.dat itself is only needed for the files no record points at;
+        # use the disc image mssb-mods was given when the editor can read it.
+        saved = p / "orig" / GAME_ID / "disc_path.txt"
+        if saved.is_file():
+            image = Path(saved.read_text(encoding="utf-8").strip())
+            if not image.is_absolute():
+                image = saved.parent / image
+            if image.suffix.lower() in ISO_SUFFIXES and image.is_file():
+                g.iso = image
+        g.identify()
+        return g
+
+    @property
+    def project(self) -> bool:
+        return self.layout == "mssb-mods"
+
+    @property
+    def project_root(self) -> Path | None:
+        return self.setting if self.project else None
 
     def disc_header(self) -> bytes:
         """The start of the disc: boot.bin then the start of bi2.bin. Read from
@@ -170,7 +214,7 @@ class Game:
     # what is available -------------------------------------------------
     @property
     def ok(self) -> bool:
-        return not self.problem and self.archive_path() is not None
+        return not self.problem and (self.project or self.archive_path() is not None)
 
     @property
     def writable(self) -> bool:
@@ -194,6 +238,9 @@ class Game:
         """(path, offset, size) for a disc file, from the folder or the ISO."""
         if self.files_dir and (self.files_dir / rel).exists():
             p = self.files_dir / rel
+            return p, 0, p.stat().st_size
+        if self.project and self.setting and (self.setting / "orig" / GAME_ID / "files" / rel).exists():
+            p = self.setting / "orig" / GAME_ID / "files" / rel   # aaaa.dat and the RELs
             return p, 0, p.stat().st_size
         if self.iso:
             with open(self.iso, "rb") as f:
@@ -235,6 +282,7 @@ class Game:
                 "dol": str(self.dol_path()) if self.dol_path() else None,
                 "archive": str(arc[0]) if arc else None, "archive_source": arc[1] if arc else None,
                 "writable": self.writable, "ok": self.ok, "problem": self.problem,
+                "project": self.project,
                 "version": self.version.key if self.version else None,
                 "version_name": self.version.name if self.version else None,
                 "region": self.version.region if self.version else None,
@@ -429,5 +477,5 @@ def list_dir(path: str | None) -> dict:
     except PermissionError:
         pass
     parent = "" if p.parent == p else str(p.parent)
-    hint = Game.detect(p).layout if any(n in ("files", "sys", "&&systemdata", "snd") for n in dirs) else ""
+    hint = Game.detect(p).layout if any(n in ("files", "sys", "&&systemdata", "snd", "assets") for n in dirs) else ""
     return {"path": str(p), "parent": parent, "dirs": dirs, "files": files, "layout": hint}

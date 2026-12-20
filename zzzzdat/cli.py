@@ -255,28 +255,37 @@ def cmd_music(a):
         print(out)
 
 
+def _where(r: dict) -> str:
+    if "path" in r:   # an mssb-mods checkout: the file was written to assets/
+        return f"saved to {r['path']}; run `python build.py` in the checkout to put it in the ISO"
+    return (f"entry written {'in place' if r['in_place'] else 'appended to ZZZZ.dat'}, "
+            f"{r['descriptors']} descriptor(s) updated")
+
+
 def cmd_replace(a):
-    from .edit import Editor
+    from .project import editor_for
     store = Store()
     e = store.get(a.entry)
-    ed = Editor(store.game)
-    r = ed.replace(e, Path(a.file).read_bytes())
+    r = editor_for(store).replace(e, Path(a.file).read_bytes())
+    if "path" in r:
+        print(f"replaced entry {e.id}: {_where(r)}")
+        return
     print(f"replaced entry {e.id}: {r['size']:,} bytes -> {r['disc_size']:,} on disc at {r['offset']:#x} "
           f"({'in place' if r['in_place'] else 'appended to ZZZZ.dat'}), {r['descriptors']} descriptor(s) updated")
 
 
 def cmd_replace_texture(a):
-    from .edit import Editor
+    from .project import editor_for
     from .texedit import replace_texture
     store = Store()
     e = store.get(a.entry)
     new, info = replace_texture(store.data(e), store.info(e), a.texture, Path(a.png).read_bytes())
-    r = Editor(store.game).replace(e, new)
+    r = editor_for(store).replace(e, new)
     store.forget(e)
     print(f"texture {info.n} of entry {e.id}: {info.width}x{info.height} {info.fmt}, {info.levels} level(s)"
           + (f", resized from {info.source_width}x{info.source_height}" if info.resized else "")
           + (f", {info.palette} palette colours" if info.palette else "")
-          + f"; entry written {'in place' if r['in_place'] else 'appended to ZZZZ.dat'}, {r['descriptors']} descriptor(s) updated")
+          + f"; {_where(r)}")
 
 
 def cmd_characters(a):
@@ -312,10 +321,10 @@ def cmd_restore_character(a):
 
 
 def cmd_restore_entry(a):
-    from .edit import Editor
+    from .project import editor_for
     store = Store()
     e = store.get(a.entry)
-    Editor(store.game).restore(e)
+    editor_for(store).restore(e)
     print(f"restored entry {e.id}")
 
 
@@ -332,6 +341,8 @@ def cmd_modified(a):
 def cmd_layout(a):
     store = Store()
     ents = sorted(store.zzzz_entries(), key=lambda e: e.offset)
+    if store.archive is None:
+        raise SystemExit("the layout needs ZZZZ.dat, which isn't readable here")
     cov = coverage(ents, store.archive.size)
     cur = 0
     for e in ents:

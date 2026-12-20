@@ -73,6 +73,9 @@ def load_overrides(game: Game) -> dict:
 class Editor:
     def __init__(self, game: Game):
         self.game = game
+        if game.project:
+            raise EditError("this change patches the game's code files, which an mssb-mods checkout builds from "
+                            "its C source: make it there (asset files themselves can be replaced here)")
         if not game.writable:
             raise EditError("the game is view-only; extract it to a folder first")
         self.archive = game.files_dir / "ZZZZ.dat"
