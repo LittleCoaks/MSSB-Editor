@@ -72,6 +72,42 @@ game's data extracted into an `assets/` folder).
   - *Versions.* mssb-mods builds only the US disc (GYQE01); the editor reads
     all five. Project mode is US-only until mssb-dtk covers the others.
 
+## Layout: Library and Source
+
+The editor serves two kinds of user: modders working on the game's source,
+and people who only want to view or rip a model, texture or song. Today the
+five top tabs sit side by side: Browse assets is the modder's table (offsets,
+symbols, folder tree, with the catalog groups as a dropdown on the same
+table), and Characters, Stadiums and Audio are curated pages that link into
+it but are not linked back from it. The plan is one set of files with two
+views, linked both ways, and the editor opens on the view that fits what was
+opened. After the Rust migration (PR #9), in its own PR.
+
+- [ ] **Two groups in the top bar.** *Library*: Characters, Stadiums, Music
+      & Sounds, and the new Textures and Movies pages, which lead with viewing
+      and export and show no offsets or hex. *Source*: the folder tree as a
+      code editor's file explorer, with the files opened in tabs and each
+      tab showing the current detail panel (hex, symbols, references,
+      replace). Game moves to a settings icon.
+- [ ] **Open on the matching view.** An mssb-mods checkout opens on Source;
+      an ISO or extracted disc opens on Library. The other view is one click
+      away, with no separate "simple mode".
+- [ ] **Links both ways.** Every Library item shows its source path
+      (`aram/char/mario/model.dat`) as a small chip that opens it in Source.
+      Every Source file shows what it belongs to ("Mario · model, 4 colour
+      variants") with a link back to its Library page. The catalog dropdown
+      leaves the Source view, since the Library covers that grouping.
+- [ ] **One search** (also Ctrl+K) over characters, songs, stadiums, paths
+      and symbols, with each result labelled by type and opening in the
+      right view.
+- [ ] **Pages a ripper needs first.** Textures and movies are only reachable
+      through Browse assets today. Add a texture gallery (thumbnails, filters
+      by character or stadium, multi-select export), a movies page, and
+      "export all music" as WAV or MP3.
+- [ ] **Editing in the Library only when the game is writable.** On a
+      read-only disc, Replace stays behind "Open in Source". In a checkout,
+      Replace shows inline on the Library pages.
+
 ## Editing
 
 - [ ] **Model import.** Bring an edited glTF or OBJ back into a C3 GeoPalette
