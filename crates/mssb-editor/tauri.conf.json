@@ -7,15 +7,30 @@
     "devUrl": "http://localhost:5173"
   },
   "app": {
-    "windows": [
-      { "label": "main", "title": "MSSB Editor", "width": 1400, "height": 900, "dragDropEnabled": false }
-    ],
-    "security": { "csp": null }
+    "windows": [],
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "dmg", "appimage", "deb"],
-    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
-    "resources": { "../../index/GYQE01.json": "index/GYQE01.json", "../../index/known_names.json": "index/known_names.json", "../../index/editor_names.json": "index/editor_names.json", "../../index/assets_GYQE01.txt": "index/assets_GYQE01.txt", "../../index/symbol_names.json": "index/symbol_names.json" }
+    "targets": [
+      "nsis",
+      "dmg",
+      "appimage",
+      "deb"
+    ],
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.icns"
+    ],
+    "resources": {
+      "../../index/GYQE01.json": "index/GYQE01.json",
+      "../../index/known_names.json": "index/known_names.json",
+      "../../index/editor_names.json": "index/editor_names.json",
+      "../../index/assets_GYQE01.txt": "index/assets_GYQE01.txt",
+      "../../index/symbol_names.json": "index/symbol_names.json"
+    }
   }
 }
