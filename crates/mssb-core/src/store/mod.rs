@@ -118,6 +118,9 @@ impl<K: PartialEq, V: Clone> Lru<K, V> {
     }
 }
 
+/// Bytes cached under (entry id, number, extra key), as media.rs and models.rs keep them.
+pub(crate) type BlobCache = Mutex<Lru<(u64, i64, String), Arc<Vec<u8>>>>;
+
 /// Locks a mutex, carrying on with the data if another thread panicked.
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())

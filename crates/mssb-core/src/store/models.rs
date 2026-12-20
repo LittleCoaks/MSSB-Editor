@@ -1,7 +1,7 @@
 //! Store methods for models, rigs, banks, parts, glTF/COLLADA export and
 //! scenes (the matching parts of zzzzdat/store.py).
 
-use super::{lock, Lru, Store};
+use super::{lock, BlobCache, Lru, Store};
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -11,7 +11,7 @@ use crate::index::Entry;
 /// Caches owned by this file.
 pub(crate) struct Cache {
     /// (entry id, section, extra key) -> GLB bytes (Python `_glb`, 8 items).
-    pub(crate) glb: Mutex<Lru<(u64, i64, String), Arc<Vec<u8>>>>,
+    pub(crate) glb: BlobCache,
 }
 
 impl Default for Cache {
