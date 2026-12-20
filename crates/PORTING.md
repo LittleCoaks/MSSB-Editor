@@ -1,5 +1,12 @@
 # Porting the Python backend to Rust
 
+The port is finished, and the Python was removed. `zzzzdat/`, `run.py`,
+`build.py`, `pyproject.toml`, `installer/`, `native/`, `tools/` and the pytest
+suite are gone. The vector tests under `crates/*/tests/vec_*.rs` still work
+against the vectors recorded from the Python before it was removed. They read
+the folder named by `MSSB_VECTORS` and skip when it is unset. The text below
+keeps how the port was done.
+
 The Python package `zzzzdat/` is being replaced module by module by
 `crates/mssb-core`. Each Python module has a stub `.rs` file already declared
 in `crates/mssb-core/src/lib.rs`; its first line names the Python source.

@@ -9,37 +9,31 @@ Planned for the next major version, together with mssb-mods
 (LittleCoaks/mssb-mods: the decomp's C source rebuilt into an ISO, with the
 game's data extracted into an `assets/` folder).
 
-- [ ] **Rewrite the backend in Rust.** Disc reading, LZSS, the archive
-      index, the format decoders and the editing layer move from Python to
-      Rust, for fast start-up and low memory; the Svelte UI stays. The shared
-      crate lives in this repo: mssb-mods' `mssbtool` (disc reading through
-      `nod`, so .ciso and .rvz too; LZSS; ZZZZ.dat extraction and packing;
-      record rewriting; ISO writing) moves here, and mssb-mods depends on it.
-  - [x] Reference hashes: `tools/reference.py` records what the Python
-        backend produces for every entry of the retail US disc
-        (`tests/reference/GYQE01.json`). A module is ported when its output
-        hashes the same.
-  - [x] Cargo workspace (`crates/`): `mssb-core` (mssbtool's library) and
-        the `mssbtool` command line, moved from mssb-mods unchanged apart
-        from clippy fixes. Rust runs in CI on Windows, Linux and macOS.
+- [x] **Rewrite the backend in Rust.** The Python backend is gone. Disc
+      reading, LZSS, the archive index, the format decoders and the editing
+      layer are in `crates/mssb-core`, and the editor is a Tauri app in
+      `crates/mssb-editor`. The shared crate lives in this repo, and mssb-mods
+      depends on it.
+  - [x] Reference check: `tests/reference/GYQE01.json` holds the hashes for
+        every entry of the retail US disc. Run it with
+        `MSSB_GAME=<iso> cargo test --release -p mssb-core --test reference`.
+  - [x] Cargo workspace (`crates/`): `mssb-core` (mssbtool's library), the
+        `mssbtool` command line and the `mssb-editor` app. Rust runs in CI on
+        Windows, Linux and macOS.
   - [ ] mssb-mods builds mssbtool from this repo and drops its own copy
         (once this branch is on main).
-  - [ ] Archive and index layer (`disc.py`, `descriptors.py`, `layout.py`,
-        the reading half of `store.py`), files read lazily from a memory map.
-  - [ ] A Tauri app serving the same `/api/...` routes, so `api.ts` is the
-        only frontend change. Measure start-up and memory against the
-        Python build before porting the decoders.
-  - [ ] Decoders, in order: GX textures, C3 models and animation (with the
-        glTF/DAE export), audio (MusyX, DSP, DTK ADPCM), text, then editing
-        and project mode. The index builders (`twins.py`, the scans) go last,
-        since their output ships with the app.
+  - [x] Archive and index layer.
+  - [x] Tauri app serving the `/api/...` routes through the `mssb` scheme.
+  - [x] Decoders: GX textures, C3 models and animation (with the glTF and
+        COLLADA export), audio (MusyX, DSP, DTK ADPCM), text, then editing and
+        project mode. The index builders and the scans are ported too.
 - [x] **Browse by the original source layout.** Names come from mssb-dtk's
-      `config/GYQE01/assets.txt` (`zzzzdat/assetlist.py`, a shipped copy
-      refreshed by `tools/update_asset_list.py`), the same tree as mssb-mods'
+      `config/GYQE01/assets.txt` (`crates/mssb-core/src/assetlist.rs`, a shipped copy
+      refreshed by `mssbtool editor update-asset-list`), the same tree as mssb-mods'
       `assets/`, and Browse assets has a folder tree beside the table. The
       catalog groups stay as filters.
 - [x] **Open an mssb-mods checkout as well as a disc.** The checkout's root
-      opens like a disc (`zzzzdat/project.py`): files are read from `assets/`,
+      opens like a disc (`crates/mssb-core/src/project.rs`): files are read from `assets/`,
       replacements are written there with the original kept for Restore, and
       mssb-mods' build packs them. The music page writes into
       `assets/snd/my_snd_h/` the same way (not tried yet with a real
@@ -49,12 +43,11 @@ game's data extracted into an `assets/` folder).
       as a job and shows the log; Play starts Dolphin or Rio on the game: a
       checkout's built ISO, a disc image, or an extracted folder through
       `sys/main.dol`, so a disc can be tested without a build
-      (`zzzzdat/playtest.py`). The emulator's path is set on the Game page;
+      (`crates/mssb-core/src/playtest.rs`). The emulator's path is set on the Game page;
       Rio and Dolphin are found in their usual places until then.
 - [ ] **Make ISO for a disc.** Build for an extracted folder: pack it into an
-      image for sharing or a console. To decide: ship mssbtool (its
-      `build-disc` is tested, and the editor's Rust backend starts there) or
-      write a small Python ISO writer until the Rust rewrite.
+      image for sharing or a console. Use mssbtool's `build-disc`, which is
+      tested.
 - [ ] **Start a project from a disc.** Clone mssb-mods and run
       `build.py --disc` for someone who has only a disc. Needs the build's
       toolchain installed, so it comes after the rest.
@@ -66,8 +59,8 @@ game's data extracted into an `assets/` folder).
     rewriting) should exist once, in the shared Rust crate, used by both the
     editor's disc mode and mssbtool.
   - *Names.* mssb-dtk owns the file names now (`config/GYQE01/assets.txt`,
-    `include/main/file/assets.h`). The editor should read names from that list
-    rather than `names.py`, and keep its own index only for what the list
+    `include/main/file/assets.h`). The editor reads names from that list
+    (`index/assets_GYQE01.txt`), and keeps its own index only for what the list
     doesn't cover: unreferenced data and the other versions of the game.
   - *File formats in `assets/`.* Keep the game's own formats there, or
     store PNG / glTF / WAV and convert at build time (as the Zelda decomps
@@ -84,7 +77,7 @@ game's data extracted into an `assets/` folder).
 - [ ] **Model import.** Bring an edited glTF or OBJ back into a C3 GeoPalette
       section: quantised positions, normals, UVs and vertex colours, display
       lists, the texture table, and hand-pose vertex sets for hands. The
-      section re-basing writer (`zzzzdat/rebase.py`) already slides the rest
+      section re-basing writer (`crates/mssb-core/src/rebase.rs`) already slides the rest
       of the container to fit.
 - [ ] **ARAM chunk rebuilder.** Files whose descriptors sit in the master
       table's ARAM chunk (character body models and texture sets) are refused
@@ -102,7 +95,7 @@ game's data extracted into an `assets/` folder).
 - [x] Collision surface tags: game.rel's `BALL_COLLISION_TYPE` (grass, wall,
       structure, foul line, dirt, pit, water, Chain Chomp hazard...; 0x80 =
       foul territory); the overlay is coloured by type with a legend.
-- [x] **Stadium prop placement** (`zzzzdat/placement.py`): every park's
+- [x] **Stadium prop placement** (`crates/mssb-core/src/placement.rs`): every park's
       static tables in game.rel are read - palms, Thwomps, star panels, Chain
       Chomps, bench plants, sand stars, Piranha Plants, Peach's blocks, DK's
       cannons and Klaptraps, Toy Field's floor panels - and the scene animates
@@ -135,7 +128,7 @@ game's data extracted into an `assets/` folder).
 
 - [ ] **Names still open.** 17 table symbols are left as placeholders in
       `index/symbol_names.json` ("pending"): the three 54-entry menus.rel
-      character tables (`clone.py` already knows they are per-slot captain-select
+      character tables (`clone.rs` already knows they are per-slot captain-select
       packs, which may be the evidence the review wanted), the five unplaced
       `MenuCommonTexFiles` copies, and `lbl_1_data_FB98` (a data pool base).
       Eight unreferenced animation banks, each followed by a small data file
@@ -146,8 +139,8 @@ game's data extracted into an `assets/` folder).
 
 - [x] Load the European (GYQP01), Japanese (GYQJ01) and kiosk-demo discs as
       well as the American one. The build is named from the disc header
-      (`zzzzdat/versions.py`) and its descriptor tables are found in its own
-      main.dol (`zzzzdat/layout.py`), so nothing is written down per version;
+      (`crates/mssb-core/src/versions.rs`) and its descriptor tables are found in its own
+      main.dol (`crates/mssb-core/src/layout.rs`), so nothing is written down per version;
       each build gets its own index, built on first use.
 - [ ] **Community names for the other builds.** `index/known_names.json` is a
       list of offsets in the American ZZZZ.dat. The same files could be
@@ -255,7 +248,7 @@ preselected - not an automatic association.
 ## Shipping
 
 - [x] **First tagged release**: v0.1 and v0.2 are tagged and released.
-- [ ] A macOS job in CI so Mac builds are tested on every push, not only at
+- [x] A macOS job in CI, so Mac builds are tested on every push, not only at
       release.
 - [ ] Code signing / notarisation (deferred; needs an Apple developer account
       and a Windows certificate).
