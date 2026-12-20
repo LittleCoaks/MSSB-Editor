@@ -28,7 +28,7 @@
 //!   textureSet the 21 recolour sets (master entries 33..53, 0xFF = none). This
 //!   is what makes a colour variant: the same model with another texture set.
 //! * **Hand table** at 0x800F5D98: 320 descriptors, six per slot, indexed
-//!   through the u16 table at 0x800EEAAC (`GLOVE_VA`, value = slot * 6):
+//!   through the u16 table at 0x800EEAAC (`glove_va()`, value = slot * 6):
 //!   left hand, right hand, left glove, right glove, then the same two hands
 //!   again. The two hand copies differ only in their last section, the
 //!   hand-pose event track (21 entries = batting for the first pair, 28 =
@@ -75,14 +75,27 @@
 //! lists the slots in a different order and assumes one body model per slot.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::LazyLock;
 
 use anyhow::{anyhow, Result};
 use serde::Serialize;
 
-pub const SUBFILES_VA: u64 = 0x800F1D78;
-pub const MASTER_VA: u64 = 0x800EFD38;
-pub const GLOVE_VA: u64 = 0x800EEAAC;
+static SUBFILES_VA: AtomicU64 = AtomicU64::new(0x800F1D78);
+/// The address of the table in this build (the US value until `layout::use_layout`).
+pub fn subfiles_va() -> u64 {
+    SUBFILES_VA.load(Relaxed)
+}
+static MASTER_VA: AtomicU64 = AtomicU64::new(0x800EFD38);
+/// The address of the table in this build (the US value until `layout::use_layout`).
+pub fn master_va() -> u64 {
+    MASTER_VA.load(Relaxed)
+}
+static GLOVE_VA: AtomicU64 = AtomicU64::new(0x800EEAAC);
+/// The address of the table in this build (the US value until `layout::use_layout`).
+pub fn glove_va() -> u64 {
+    GLOVE_VA.load(Relaxed)
+}
 pub const CHARACTER_ID_VA: u64 = 0x80108DB8;
 /// character id -> base slot (the DOL table findCharacterID walks)
 pub const ID_BASE_SLOT: [u8; 32] = [
@@ -145,10 +158,18 @@ pub static VOICE_SLOTS: LazyLock<BTreeMap<u8, Vec<usize>>> = LazyLock::new(|| {
     out
 });
 
-pub const ARAM_CHUNK: u64 = 0x1A15E800;
+static ARAM_CHUNK: AtomicU64 = AtomicU64::new(0x1A15E800);
+/// The address of the table in this build (the US value until `layout::use_layout`).
+pub fn aram_chunk() -> u64 {
+    ARAM_CHUNK.load(Relaxed)
+}
 pub const SLOTS: usize = 54;
 pub const TRACKS: usize = 19;
-pub const MASTER_ENTRIES: usize = 516;
+static MASTER_ENTRIES: AtomicUsize = AtomicUsize::new(516);
+/// The address of the table in this build (the US value until `layout::use_layout`).
+pub fn master_entries() -> usize {
+    MASTER_ENTRIES.load(Relaxed)
+}
 pub const MODELS: usize = 33;
 pub const ITEMS_BASE: usize = 54;
 pub const RIGS_BASE: usize = 432;
@@ -211,7 +232,11 @@ pub const SLOT_NAMES: [&str; SLOTS] = [
     "Boomerang Bro",
 ];
 
-pub const SLOT_TABLE_VA: u64 = 0x800F73B8;
+static SLOT_TABLE_VA: AtomicU64 = AtomicU64::new(0x800F73B8);
+/// The address of the table in this build (the US value until `layout::use_layout`).
+pub fn slot_table_va() -> u64 {
+    SLOT_TABLE_VA.load(Relaxed)
+}
 /// the slot table as shipped: model << 8 | texture set (0xFF = the model's own textures)
 pub const SLOT_TABLE: [u16; SLOTS] = [
     0x00FF, 0x01FF, 0x02FF, 0x03FF, 0x04FF, 0x05FF, 0x06FF, 0x07FF, 0x08FF, 0x09FF, 0x0AFF, 0x0BFF,
@@ -304,7 +329,11 @@ pub const SUB_ITEM_NAMES: [&str; 7] = [
     "pitching hand-pose track",
     "catching hand-pose track",
 ];
-pub const HAND_TABLE_VA: u64 = 0x800F5D98;
+static HAND_TABLE_VA: AtomicU64 = AtomicU64::new(0x800F5D98);
+/// The address of the table in this build (the US value until `layout::use_layout`).
+pub fn hand_table_va() -> u64 {
+    HAND_TABLE_VA.load(Relaxed)
+}
 pub const HAND_TABLE_ROLES: [&str; 6] = [
     "left hand (batting)",
     "right hand (batting)",
@@ -313,7 +342,11 @@ pub const HAND_TABLE_ROLES: [&str; 6] = [
     "left hand (pitching)",
     "right hand (pitching)",
 ];
-pub const EVENT_SET_VA: u64 = 0x800EEB18;
+static EVENT_SET_VA: AtomicU64 = AtomicU64::new(0x800EEB18);
+/// The address of the table in this build (the US value until `layout::use_layout`).
+pub fn event_set_va() -> u64 {
+    EVENT_SET_VA.load(Relaxed)
+}
 /// the event-track set each slot uses, as shipped (-1 = none); the same in every build
 pub const EVENT_SETS: [i8; SLOTS] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, -1, 14, -1, 15, 16, 17, 18, 19, 19, 19, 20, 20,
@@ -321,7 +354,11 @@ pub const EVENT_SETS: [i8; SLOTS] = [
     28, 28, 21, 21,
 ];
 /// the copy of the shared hand-pose event sets that lives outside the ARAM chunk
-pub const EVENT_COPY_VA: u64 = 0x800F71D8;
+static EVENT_COPY_VA: AtomicU64 = AtomicU64::new(0x800F71D8);
+/// The address of the table in this build (the US value until `layout::use_layout`).
+pub fn event_copy_va() -> u64 {
+    EVENT_COPY_VA.load(Relaxed)
+}
 
 /// 'Toad (red)' -> 'Toad'.
 pub fn base_name(slot_name: &str) -> &str {
@@ -359,11 +396,11 @@ fn plain(table: &'static str, slot: usize, role: String, index: usize) -> Classi
 ///
 /// Returns None where Python would raise a KeyError (a body model no slot uses).
 pub fn classify(va: u64) -> Option<Classification> {
-    if va >= SUBFILES_VA
-        && va < SUBFILES_VA + (SLOTS * TRACKS * 16) as u64
-        && (va - SUBFILES_VA).is_multiple_of(16)
+    if va >= subfiles_va()
+        && va < subfiles_va() + (SLOTS * TRACKS * 16) as u64
+        && (va - subfiles_va()).is_multiple_of(16)
     {
-        let i = ((va - SUBFILES_VA) / 16) as usize;
+        let i = ((va - subfiles_va()) / 16) as usize;
         let (slot, track) = (i / TRACKS, i % TRACKS);
         return Some(Classification {
             table: "subfiles",
@@ -375,11 +412,11 @@ pub fn classify(va: u64) -> Option<Classification> {
             slots: None,
         });
     }
-    if va >= MASTER_VA
-        && va < MASTER_VA + (MASTER_ENTRIES * 16) as u64
-        && (va - MASTER_VA).is_multiple_of(16)
+    if va >= master_va()
+        && va < master_va() + (master_entries() * 16) as u64
+        && (va - master_va()).is_multiple_of(16)
     {
-        let i = ((va - MASTER_VA) / 16) as usize;
+        let i = ((va - master_va()) / 16) as usize;
         if i < MODELS {
             let slots = MODEL_SLOTS.get(&(i as u8))?;
             let slot = *slots.first()?;
@@ -421,11 +458,11 @@ pub fn classify(va: u64) -> Option<Classification> {
             slots: None,
         });
     }
-    if va >= HAND_TABLE_VA
-        && va < HAND_TABLE_VA + (SLOTS * 6 * 16) as u64
-        && (va - HAND_TABLE_VA).is_multiple_of(16)
+    if va >= hand_table_va()
+        && va < hand_table_va() + (SLOTS * 6 * 16) as u64
+        && (va - hand_table_va()).is_multiple_of(16)
     {
-        let i = ((va - HAND_TABLE_VA) / 16) as usize;
+        let i = ((va - hand_table_va()) / 16) as usize;
         let (slot, k) = (i / 6, i % 6);
         if slot < SLOTS {
             return Some(plain("hands", slot, HAND_TABLE_ROLES[k].to_string(), i));
@@ -545,35 +582,62 @@ pub fn slot_from_community(name: &str) -> Option<usize> {
         .map(|(_, s)| *s)
 }
 
+/// Points the tables at one build's addresses. Only `layout::use_layout` calls this.
+#[allow(clippy::too_many_arguments)]
+pub fn set_addresses(
+    aram_chunk: u64,
+    subfiles_va: u64,
+    hand_table_va: u64,
+    event_copy_va: u64,
+    slot_table_va: u64,
+    glove_va: u64,
+    event_set_va: u64,
+    master_va: u64,
+    master_entries: usize,
+) {
+    ARAM_CHUNK.store(aram_chunk, Relaxed);
+    SUBFILES_VA.store(subfiles_va, Relaxed);
+    HAND_TABLE_VA.store(hand_table_va, Relaxed);
+    EVENT_COPY_VA.store(event_copy_va, Relaxed);
+    SLOT_TABLE_VA.store(slot_table_va, Relaxed);
+    GLOVE_VA.store(glove_va, Relaxed);
+    EVENT_SET_VA.store(event_set_va, Relaxed);
+    MASTER_VA.store(master_va, Relaxed);
+    MASTER_ENTRIES.store(master_entries, Relaxed);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn classify_subfiles_master_and_hands() {
-        let c = classify(SUBFILES_VA + (27 * 19) as u64 * 16).unwrap();
+        let _g = crate::layout::test_lock();
+        let c = classify(subfiles_va() + (27 * 19) as u64 * 16).unwrap();
         assert_eq!((c.table, c.slot, c.track), ("subfiles", Some(27), Some(0)));
-        let c = classify(MASTER_VA + (54 + 9 * 7 + 5) as u64 * 16).unwrap();
+        let c = classify(master_va() + (54 + 9 * 7 + 5) as u64 * 16).unwrap();
         assert_eq!(c.role, "pitching hand-pose track");
         assert_eq!(c.slot, Some(9));
-        let c = classify(MASTER_VA + (432 + 53) as u64 * 16).unwrap();
+        let c = classify(master_va() + (432 + 53) as u64 * 16).unwrap();
         assert_eq!((c.slot, c.role.as_str()), (Some(53), "skeleton rig"));
-        assert!(classify(MASTER_VA - 16).is_none());
+        assert!(classify(master_va() - 16).is_none());
     }
 
     #[test]
     fn classify_body_model_lists_sharers() {
+        let _g = crate::layout::test_lock();
         // master entry 13 is Toad's model, shared by its colour variants
-        let c = classify(MASTER_VA + 13 * 16).unwrap();
+        let c = classify(master_va() + 13 * 16).unwrap();
         assert_eq!(c.slots.as_deref(), Some(&[13, 29, 30, 31, 32][..]));
         assert!(c.role.starts_with("body model (ARAM) (also "));
     }
 
     #[test]
     fn classify_entry_reads_dol_refs() {
+        let _g = crate::layout::test_lock();
         let refs = vec![format!(
             "dol:.data:{:#x} CharacterFiles+0x10",
-            SUBFILES_VA + 16
+            subfiles_va() + 16
         )];
         let c = classify_entry(&refs).unwrap().unwrap();
         assert_eq!((c.slot, c.track), (Some(0), Some(1)));
@@ -585,6 +649,7 @@ mod tests {
 
     #[test]
     fn tables_are_consistent() {
+        let _g = crate::layout::test_lock();
         assert!(SLOT_TABLE
             .iter()
             .all(|v| (v >> 8) < 33 && ((v & 0xFF) == 0xFF || (33..54).contains(&(v & 0xFF)))));
@@ -595,10 +660,20 @@ mod tests {
         assert_eq!(SLOT_TEXTURE_SET[27], Some(47));
         assert_eq!(SLOT_TEXTURE_SET[52], None);
         assert!(variants_of(54).is_none());
+        // model index within the 33 body models; recolour sets are the 21 after them
+        assert!(SLOT_TABLE.iter().all(|&v| (v >> 8) < 33));
+        assert!(SLOT_TABLE
+            .iter()
+            .filter(|&&v| v & 0xFF != 0xFF)
+            .all(|&v| (33..54).contains(&(v & 0xFF))));
+        let sets: std::collections::BTreeSet<u8> =
+            SLOT_TEXTURE_SET.iter().flatten().copied().collect();
+        assert_eq!(sets.len(), 21);
     }
 
     #[test]
     fn names_and_community() {
+        let _g = crate::layout::test_lock();
         assert_eq!(base_name("Toad (red)"), "Toad");
         assert_eq!(base_name("Mario"), "Mario");
         assert_eq!(slot_from_community("First Found Toad(B)"), Some(29));

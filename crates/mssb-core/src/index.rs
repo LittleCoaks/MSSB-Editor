@@ -45,6 +45,7 @@ use serde_json::{Map, Value};
 
 use crate::config::{data_dir, index_dir};
 use crate::game::{Archive, Game, ImageReader, ARCHIVE_NAME, GAME_ID};
+use crate::layout::Layout;
 use crate::lzss;
 use crate::versions::Version;
 
@@ -229,21 +230,6 @@ pub struct Binary {
     pub path: PathBuf,
     pub data: Vec<u8>,
     pub sections: Vec<Section>,
-}
-
-/// The layout facts the scan reads.
-///
-/// TODO(port): needs layout. Replace this with the `layout::Layout` fields once
-/// layout.rs is ported. Until then the caller fills it in.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ScanLayout {
-    /// The REL slots in aaaa.dat: module -> (offset, compressed size, size).
-    pub rels: BTreeMap<String, (u64, u64, u64)>,
-    /// Records in aaaa.dat, by (offset, disc_size), with their names.
-    pub aaaa_entries: BTreeMap<(u64, u64), String>,
-    /// Tables whose offsets are relative to a chunk of the archive:
-    /// (table address, entry count, base offset), in the order they are checked.
-    pub relative_tables: Vec<(u64, u64, u64)>,
 }
 
 /// Big-endian u32 at `off`.
@@ -462,7 +448,7 @@ fn load_dol_from_image(iso: &Path) -> Result<Binary> {
 /// main.dol and the three RELs. The RELs are extracted files when the game
 /// folder has them, otherwise they are decompressed out of aaaa.dat, from the
 /// REL slots `layout` gives for this build.
-pub fn load_binaries(game: &Game, layout: &ScanLayout) -> Result<Vec<Binary>> {
+pub fn load_binaries(game: &Game, layout: &Layout) -> Result<Vec<Binary>> {
     let mut bins = Vec::new();
     if let Some(dol) = game.dol_path() {
         bins.push(load_dol(&dol)?);
@@ -831,7 +817,7 @@ pub fn verify_entries(entries: Vec<Entry>, archive: &Archive, probe: u64) -> Vec
 pub fn build_index(
     archive_size: u64,
     game: &Game,
-    layout: &ScanLayout,
+    layout: &Layout,
     config_dir: Option<&Path>,
 ) -> Result<Vec<Entry>> {
     let use_symbols = game.version.as_ref().is_none_or(|v| v.us());
@@ -859,9 +845,10 @@ pub fn build_index(
 
     let mut seen: HashMap<(u64, u64, u64, u64), usize> = HashMap::new();
     let mut found: Vec<Entry> = Vec::new();
+    let aaaa_names = layout.aaaa_entries();
     for b in load_binaries(game, layout)? {
         for ((p, fs, off, cs), r) in
-            scan_binary(&b, archive_size, &symtabs, &layout.relative_tables)
+            scan_binary(&b, archive_size, &symtabs, &layout.relative_tables())
         {
             let key = (off, cs, fs, p);
             let idx = match seen.get(&key) {
@@ -876,7 +863,7 @@ pub fn build_index(
                         (p & 0xFF) as u32,
                         ((p >> 8) & 0xFF) as u32,
                     );
-                    if let Some(name) = layout.aaaa_entries.get(&(off, cs)) {
+                    if let Some(name) = aaaa_names.get(&(off, cs)) {
                         e.archive = "aaaa.dat".to_string();
                         e.name = name.clone();
                     }
