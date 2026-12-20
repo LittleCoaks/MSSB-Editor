@@ -7,6 +7,8 @@
 //!   yuv.bin            decoded planes (Y, U, V, 4:2:0) per frame, slot = display index
 //!   rgb.bin            the RGB the helper encodes, per frame, slot = display index
 //!   helper/audio.wav   the helper's audio.wav
+//!   patched/<name>/    yuv.bin and rgb.bin from the helper with its sat_mean8 bug fixed,
+//!                      used instead of the movie's own when present
 //!
 //! The test skips when `MSSB_VECTORS` is unset.
 
@@ -51,6 +53,20 @@ fn wav_samples(path: &Path) -> Vec<i16> {
 }
 
 /// Decodes one movie and compares it with its reference folder.
+/// Where a movie's expected frames are: `patched/<name>/` when that exists,
+/// else the movie's own folder. The old helper had a bug (its sat_mean8 summed
+/// into a byte and wrapped) that the game does not have; `patched/` holds the
+/// output of the helper with that fixed, which is what the port must match.
+fn expected_dir(dir: &Path) -> PathBuf {
+    let patched = dir
+        .parent()
+        .map(|r| r.join("patched").join(dir.file_name().unwrap_or_default()));
+    match patched {
+        Some(p) if p.join("yuv.bin").is_file() => p,
+        _ => dir.to_path_buf(),
+    }
+}
+
 fn check_movie(dir: &Path) -> (Stats, Stats, usize, usize) {
     let data = fs::read(dir.join("movie.h4m")).expect("read movie.h4m");
     let movie = Hvqm4::open(&data).expect("open movie");
@@ -59,8 +75,9 @@ fn check_movie(dir: &Path) -> (Stats, Stats, usize, usize) {
     let (cw, ch) = (w >> 1, h >> 1);
     let yuv_size = w * h + 2 * cw * ch;
     let rgb_size = w * h * 3;
-    let mut yuv_ref = File::open(dir.join("yuv.bin")).expect("open yuv.bin");
-    let mut rgb_ref = File::open(dir.join("rgb.bin")).expect("open rgb.bin");
+    let want = expected_dir(dir);
+    let mut yuv_ref = File::open(want.join("yuv.bin")).expect("open yuv.bin");
+    let mut rgb_ref = File::open(want.join("rgb.bin")).expect("open rgb.bin");
 
     let mut yuv_stats = Stats::default();
     let mut rgb_stats = Stats::default();
