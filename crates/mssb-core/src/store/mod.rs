@@ -161,8 +161,8 @@ impl Store {
     ) -> Result<Store> {
         let game = game.unwrap_or_else(current_game);
         let version = game.version.clone();
-        // an mssb-mods checkout reads its assets from assets/; ZZZZ.dat is only
-        // needed for the files mssb-mods leaves in it
+        // a decomp folder reads its assets from assets/; ZZZZ.dat is only
+        // needed for the files the build leaves in it
         let archive = match archive {
             Some(a) => Some(a),
             None if !game.project() || game.archive_path().is_some() => {

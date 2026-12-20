@@ -4,7 +4,7 @@
 //! Set `MSSB_VECTORS` to its `vectors/` folder. Without it every test returns
 //! early, so CI skips them.
 //!
-//! The tests use the retail ISO, the mssb-mods checkout, a compressed copy of
+//! The tests use the retail ISO, a decomp folder, a compressed copy of
 //! the ISO, and the shipped index. None of that data is in the repo.
 
 use std::collections::BTreeMap;

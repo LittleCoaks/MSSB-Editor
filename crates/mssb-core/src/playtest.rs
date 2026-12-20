@@ -2,7 +2,7 @@
 //!
 //! What *Build* means depends on the game that is open (see [`Game`]):
 //!
-//! - an mssb-mods checkout (a project) is built by mssb-mods itself:
+//! - a decomp folder (a project) is built by its own build:
 //!   `python build.py` in its root packs `assets/`, compiles the C source and
 //!   writes `build/mssb-mod.iso`. The editor runs it and shows its output.
 //! - a disc (an image or an extracted folder) has no build yet.
@@ -32,7 +32,7 @@ use serde_json::{Map, Value};
 use crate::config;
 use crate::game::Game;
 
-/// The built ISO of an mssb-mods checkout, relative to its root.
+/// The built ISO of a decomp folder, relative to its root.
 pub const PROJECT_ISO: &str = "build/mssb-mod.iso";
 /// What a build job keeps of its output (used by the UI's log).
 pub const LOG_LINES: usize = 400;
@@ -301,7 +301,7 @@ pub struct PythonCommand {
     pub args: Vec<&'static str>,
 }
 
-/// A Python to run mssb-mods' build.py with: the one on PATH, as a person in a
+/// A Python to run a decomp folder's build.py with: the one on PATH, as a person in a
 /// terminal would use. The Windows Store stub (under WindowsApps) only opens
 /// the Store, so it is skipped; `py -3` is the fallback.
 pub fn python_command() -> Result<PythonCommand> {
@@ -325,7 +325,7 @@ fn python_command_with(which: impl Fn(&str) -> Option<PathBuf>) -> Result<Python
             args: vec!["-3"],
         });
     }
-    bail!("building an mssb-mods checkout needs Python (python.org), on PATH")
+    bail!("building a decomp folder needs Python (python.org), on PATH")
 }
 
 /// The result of a successful build.
@@ -356,7 +356,7 @@ fn exit_code(status: &ExitStatus) -> i32 {
 /// (stdout and stderr together, without the line break), as it arrives.
 pub fn build_project(game: &Game, log: impl FnMut(&str)) -> Result<Built> {
     if !game.project() {
-        bail!("only an mssb-mods checkout can be built for now");
+        bail!("only a decomp folder can be built for now");
     }
     let Some(root) = game.project_root() else {
         bail!("this checkout has no folder");
@@ -437,7 +437,7 @@ mod tests {
     fn project_game(root: &Path) -> Game {
         Game {
             setting: Some(root.to_path_buf()),
-            layout: Layout::MssbMods,
+            layout: Layout::Decomp,
             iso: None,
             files_dir: Some(root.join("assets")),
             sys_dir: None,
@@ -448,7 +448,7 @@ mod tests {
 
     /// A checkout folder with assets/ and a build.py with `build_py` as its text.
     fn checkout(base: &Path, build_py: &str) -> Game {
-        let root = base.join("mssb-mods");
+        let root = base.join("decomp");
         fs::create_dir_all(root.join("assets")).unwrap();
         fs::write(root.join("build.py"), build_py).unwrap();
         project_game(&root)
@@ -480,7 +480,7 @@ mod tests {
     #[test]
     fn play_boots_what_each_kind_of_game_has() {
         let base = temp_dir("boots");
-        let g = project_game(&base.join("mssb-mods"));
+        let g = project_game(&base.join("decomp"));
         let err = play_target(&g).unwrap_err().to_string();
         assert!(err.contains("Build first"), "{err}");
 
@@ -648,7 +648,7 @@ mod tests {
         let err = build_project(&disc_game(&disc), |_| {})
             .unwrap_err()
             .to_string();
-        assert!(err.contains("only an mssb-mods checkout"), "{err}");
+        assert!(err.contains("only a decomp folder"), "{err}");
         let _ = fs::remove_dir_all(&base);
     }
 

@@ -10,7 +10,7 @@
 //! * `files_dir`: the extracted `files/` root (writable; holds snd/, aaaa.dat, ...)
 //! * `sys_dir`: the folder with main.dol
 //! * `layout`: `iso`, `dolphin` (files/ + sys/), `gcr` (root with &&systemdata),
-//!   or `mssb-mods` (an mssb-mods checkout)
+//!   or `decomp` (a decomp folder)
 //!
 //! An ISO can be paired with an extracted folder (`files` in config.json, set by
 //! the dump) so viewing reads the image while editing writes the folder.
@@ -46,7 +46,7 @@ use crate::versions::{self, Version, HEADER_LEN};
 pub const GAME_ID: &str = versions::US_KEY;
 /// The archive holding the game's assets.
 pub const ARCHIVE_NAME: &str = "ZZZZ.dat";
-/// Image file extensions the program looks for beside a folder and in mssb-mods' config.
+/// Image file extensions the program looks for beside a folder and in a decomp folder's config.
 pub const IMAGE_SUFFIXES: [&str; 7] = ["iso", "gcm", "ciso", "gcz", "wbfs", "rvz", "wia"];
 /// Largest file system table accepted from a plain image (Python's 64 MiB cap).
 const FST_MAX: u64 = 64 << 20;
@@ -66,19 +66,19 @@ pub enum Layout {
     Dolphin,
     /// A bare root holding the game's files (`&&systemdata` or `ZZZZ.dat`).
     Gcr,
-    /// An mssb-mods checkout.
-    MssbMods,
+    /// A decomp folder.
+    Decomp,
 }
 
 impl Layout {
-    /// The name Python writes into describe() and the UI: "iso", "dolphin", "gcr", "mssb-mods" or "none".
+    /// The name Python writes into describe() and the UI: "iso", "dolphin", "gcr", "decomp" or "none".
     pub fn as_str(self) -> &'static str {
         match self {
             Layout::Unset => "none",
             Layout::Iso => "iso",
             Layout::Dolphin => "dolphin",
             Layout::Gcr => "gcr",
-            Layout::MssbMods => "mssb-mods",
+            Layout::Decomp => "decomp",
         }
     }
 }
@@ -105,7 +105,7 @@ impl ArchiveSource {
 /// What the user pointed at. See the module docs for the fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Game {
-    /// The path the user picked (the image, folder or mssb-mods checkout).
+    /// The path the user picked (the image, extracted folder or decomp folder).
     pub setting: Option<PathBuf>,
     pub layout: Layout,
     /// The disc image: the read-only source of every file.
@@ -152,7 +152,7 @@ impl Game {
 
     /// Works out the layout of what the user pointed at.
     ///
-    /// `path` is the image, folder or mssb-mods checkout (`None` gives "no game
+    /// `path` is the image, extracted folder or decomp folder (`None` gives "no game
     /// selected"). `files` is the extracted folder paired with an image. A
     /// folder that is not a game gives a `problem`, not an error.
     pub fn detect(path: Option<&Path>, files: Option<&Path>) -> Game {
@@ -189,7 +189,7 @@ impl Game {
             g.identify();
             return g;
         }
-        if is_mssb_mods(&p) {
+        if is_decomp_folder(&p) {
             return Game::open_project(&p);
         }
         if p.join("files").is_dir() || p.join("sys").is_dir() {
@@ -241,18 +241,18 @@ impl Game {
         g
     }
 
-    /// Opens an mssb-mods checkout: its assets folder, its `orig/GYQE01/sys`,
+    /// Opens a decomp folder: its assets folder, its `orig/GYQE01/sys`,
     /// and the disc image it was built from (`orig/GYQE01/disc_path.txt`) when
     /// the editor can read it.
     pub fn open_project(p: &Path) -> Game {
         let mut g = Game::new(Some(p.to_path_buf()), "");
-        g.layout = Layout::MssbMods;
+        g.layout = Layout::Decomp;
         g.files_dir = Some(p.join("assets"));
         g.sys_dir = Some(p.join("orig").join(GAME_ID).join("sys"));
         let files_dir = g.files_dir.clone().unwrap_or_default();
         let sys_dir = g.sys_dir.clone().unwrap_or_default();
         if !files_dir.is_dir() || !p.join("orig").join(GAME_ID).join("assets.sha1").is_file() {
-            g.problem = "this mssb-mods checkout has no extracted assets yet: \
+            g.problem = "this decomp folder has no extracted assets yet: \
                          run `python build.py --disc <your disc image>` in it first"
                 .to_string();
             return g;
@@ -265,7 +265,7 @@ impl Game {
             return g;
         }
         // ZZZZ.dat itself is only needed for the files no record points at;
-        // use the disc image mssb-mods was given when the editor can read it.
+        // use the disc image the folder was built from when the editor can read it.
         let saved = p.join("orig").join(GAME_ID).join("disc_path.txt");
         if saved.is_file() {
             if let Ok(text) = fs::read_to_string(&saved) {
@@ -284,12 +284,12 @@ impl Game {
         g
     }
 
-    /// True for an mssb-mods checkout.
+    /// True for a decomp folder.
     pub fn project(&self) -> bool {
-        self.layout == Layout::MssbMods
+        self.layout == Layout::Decomp
     }
 
-    /// The checkout folder for an mssb-mods project, else `None`.
+    /// The root of a decomp folder, else `None`.
     pub fn project_root(&self) -> Option<&Path> {
         if self.project() {
             self.setting.as_deref()
@@ -515,7 +515,7 @@ impl Game {
         Value::Object(m)
     }
 
-    /// Finds a disc file: the folder first, then the mssb-mods copy, then the image.
+    /// Finds a disc file: the folder first, then the decomp folder's copy, then the image.
     fn locate(&self, rel: &str) -> Result<Option<Located>> {
         if let Some(fd) = &self.files_dir {
             let p = fd.join(rel);
@@ -570,8 +570,8 @@ fn path_value(p: Option<&Path>) -> Value {
     }
 }
 
-/// True for an mssb-mods checkout: a `build.py` and `config/GYQE01/assets.txt`.
-pub fn is_mssb_mods(p: &Path) -> bool {
+/// True for a decomp folder: a `build.py` and `config/GYQE01/assets.txt`.
+pub fn is_decomp_folder(p: &Path) -> bool {
     p.join("build.py").is_file() && p.join("config").join(GAME_ID).join("assets.txt").is_file()
 }
 

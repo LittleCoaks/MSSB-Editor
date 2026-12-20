@@ -5,22 +5,22 @@ Details of what already works are in the README.
 
 ## Overhaul (planned)
 
-Planned for the next major version, together with mssb-mods
-(LittleCoaks/mssb-mods: the decomp's C source rebuilt into an ISO, with the
+Planned for the next major version, together with decomp folders (the
+decomp's C source rebuilt into an ISO, with the
 game's data extracted into an `assets/` folder).
 
 - [x] **Rewrite the backend in Rust.** The Python backend is gone. Disc
       reading, LZSS, the archive index, the format decoders and the editing
       layer are in `crates/mssb-core`, and the editor is a Tauri app in
-      `crates/mssb-editor`. The shared crate lives in this repo, and mssb-mods
-      depends on it.
+      `crates/mssb-editor`. The shared crate lives in this repo, and a decomp
+      folder's build depends on it.
   - [x] Reference check: `tests/reference/GYQE01.json` holds the hashes for
         every entry of the retail US disc. Run it with
         `MSSB_GAME=<iso> cargo test --release -p mssb-core --test reference`.
   - [x] Cargo workspace (`crates/`): `mssb-core` (mssbtool's library), the
         `mssbtool` command line and the `mssb-editor` app. Rust runs in CI on
         Windows, Linux and macOS.
-  - [ ] mssb-mods builds mssbtool from this repo and drops its own copy
+  - [ ] Decomp folders build mssbtool from this repo and drop their own copy
         (once this branch is on main).
   - [x] Archive and index layer.
   - [x] Tauri app serving the `/api/...` routes through the `mssb` scheme.
@@ -29,13 +29,13 @@ game's data extracted into an `assets/` folder).
         project mode. The index builders and the scans are ported too.
 - [x] **Browse by the original source layout.** Names come from mssb-dtk's
       `config/GYQE01/assets.txt` (`crates/mssb-core/src/assetlist.rs`, a shipped copy
-      refreshed by `mssbtool editor update-asset-list`), the same tree as mssb-mods'
+      refreshed by `mssbtool editor update-asset-list`), the same tree as a decomp folder's
       `assets/`, and Browse assets has a folder tree beside the table. The
       catalog groups stay as filters.
-- [x] **Open an mssb-mods checkout as well as a disc.** The checkout's root
+- [x] **Open a decomp folder as well as a disc.** The folder's root
       opens like a disc (`crates/mssb-core/src/project.rs`): files are read from `assets/`,
       replacements are written there with the original kept for Restore, and
-      mssb-mods' build packs them. The music page writes into
+      the folder's build packs them. The music page writes into
       `assets/snd/my_snd_h/` the same way (not tried yet with a real
       install). Still to do: listing the files no record points
       at when the disc image is a .ciso/.rvz.
@@ -48,13 +48,13 @@ game's data extracted into an `assets/` folder).
 - [ ] **Make ISO for a disc.** Build for an extracted folder: pack it into an
       image for sharing or a console. Use mssbtool's `build-disc`, which is
       tested.
-- [ ] **Start a project from a disc.** Clone mssb-mods and run
+- [ ] **Start a project from a disc.** Set up a decomp folder and run
       `build.py --disc` for someone who has only a disc. Needs the build's
       toolchain installed, so it comes after the rest.
 - [ ] **Decide how building works between the two.** Open questions:
-  - *Who packs.* Settled: in a checkout mssb-mods' build packs `assets/`
+  - *Who packs.* Settled: in a decomp folder its build packs `assets/`
     and the editor runs it (Build) rather than patching binaries the next
-    build would overwrite; mssb-mods builds the same without the editor.
+    build would overwrite; the folder builds the same without the editor.
   - *One implementation.* The packing (placement, ARAM-chunk limits, record
     rewriting) should exist once, in the shared Rust crate, used by both the
     editor's disc mode and mssbtool.
@@ -69,44 +69,43 @@ game's data extracted into an `assets/` folder).
   - *Growing ARAM-chunk files.* The ARAM chunk rebuilder below moves many
     records at once. In a checkout that is the build's job, so it belongs in
     the shared packer.
-  - *Versions.* mssb-mods builds only the US disc (GYQE01); the editor reads
+  - *Versions.* A decomp folder builds only the US disc (GYQE01); the editor reads
     all five. Project mode is US-only until mssb-dtk covers the others.
 
-## Layout: Library and Source
+## Layout: one view (v0.6)
 
-The editor serves two kinds of user: modders working on the game's source,
-and people who only want to view or rip a model, texture or song. Today the
-five top tabs sit side by side: Browse assets is the modder's table (offsets,
-symbols, folder tree, with the catalog groups as a dropdown on the same
-table), and Characters, Stadiums and Audio are curated pages that link into
-it but are not linked back from it. The plan is one set of files with two
-views, linked both ways, and the editor opens on the view that fits what was
-opened. After the Rust migration (PR #9), in its own PR.
+The goal: anyone can find every asset and view, download, replace or restore
+it, whether they mod the game or only want a model, texture or song. Today
+five top tabs sit side by side: Browse assets is a table of every file
+(offsets, symbols, a folder tree, and the catalog groups as a dropdown), and
+Characters, Stadiums and Audio are separate pages that link into it but are
+not linked back. The plan replaces them with one layout: the file tree and a
+panel for what is selected. This is the focus of v0.6; v0.5 ships the Rust
+rebuild with the current UI.
 
-- [ ] **Two groups in the top bar.** *Library*: Characters, Stadiums, Music
-      & Sounds, and the new Textures and Movies pages, which lead with viewing
-      and export and show no offsets or hex. *Source*: the folder tree as a
-      code editor's file explorer, with the files opened in tabs and each
-      tab showing the current detail panel (hex, symbols, references,
-      replace). Game moves to a settings icon.
-- [ ] **Open on the matching view.** An mssb-mods checkout opens on Source;
-      an ISO or extracted disc opens on Library. The other view is one click
-      away, with no separate "simple mode".
-- [ ] **Links both ways.** Every Library item shows its source path
-      (`aram/char/mario/model.dat`) as a small chip that opens it in Source.
-      Every Source file shows what it belongs to ("Mario · model, 4 colour
-      variants") with a link back to its Library page. The catalog dropdown
-      leaves the Source view, since the Library covers that grouping.
-- [ ] **One search** (also Ctrl+K) over characters, songs, stadiums, paths
-      and symbols, with each result labelled by type and opening in the
-      right view.
-- [ ] **Pages a ripper needs first.** Textures and movies are only reachable
-      through Browse assets today. Add a texture gallery (thumbnails, filters
-      by character or stadium, multi-select export), a movies page, and
-      "export all music" as WAV or MP3.
-- [ ] **Editing in the Library only when the game is writable.** On a
-      read-only disc, Replace stays behind "Open in Source". In a checkout,
-      Replace shows inline on the Library pages.
+- [ ] **One tree, readable names.** The tree uses the decomp's paths, with the
+      editor's name beside each one where the path doesn't say it
+      (`char/nin01 · Mario`). Search filters the tree by either name.
+- [ ] **A folder that is one thing shows an overview.** A character, stadium,
+      `audio/` or `movie/` folder shows what its page shows today: the model
+      with animations, colour variants, voices, songs, and "Download all".
+      The Characters, Stadiums and Audio tabs go away.
+- [ ] **A file shows the file.** The viewer, Download in a usual format (PNG,
+      glTF, WAV), Download raw, Replace and Restore. The offset, size,
+      symbol, hex and references sit in a Details section, closed by default.
+- [ ] **A small top bar.** What's open, search (also Ctrl+K), Play, Build (a
+      decomp folder only), a count of changed files that lists them, and
+      settings (the current Game page). The archive map and archive order move
+      into Details or a Tools menu.
+- [ ] **The same layout for a disc and a decomp folder.** Only where changes
+      go differs. On a disc image or extracted folder, Replace patches it and
+      keeps a backup for Restore; a .ciso or .rvz is read only, so Replace is
+      hidden. In a decomp folder, Replace writes the file into `assets/`,
+      Restore puts the extracted original back, and Build runs the folder's
+      build.
+- [ ] **Textures across files.** A texture gallery (thumbnails, filters by
+      character or stadium, multi-select export) and "export all music" as
+      WAV or MP3, for someone who wants many files at once.
 
 ## Editing
 

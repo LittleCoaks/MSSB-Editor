@@ -38,9 +38,7 @@ pub fn post_build(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
     }
     let game = current_game();
     if !game.project() {
-        return Err(ApiError::bad(
-            "only an mssb-mods checkout can be built for now",
-        ));
+        return Err(ApiError::bad("only a decomp folder can be built for now"));
     }
     let mut fields = Map::new();
     fields.insert("log".into(), json!([]));

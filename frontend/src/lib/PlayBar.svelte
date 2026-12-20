@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Build (an mssb-mods checkout: runs its build.py) and Play (Dolphin/Rio on the game).
+  // Build (a decomp folder: runs its build.py) and Play (Dolphin/Rio on the game).
   import { api, pollJob, type Job } from './api'
   import { app } from './state.svelte'
 

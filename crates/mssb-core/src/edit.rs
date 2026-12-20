@@ -290,12 +290,12 @@ pub struct Editor {
 impl Editor {
     /// Opens the editor for an extracted game folder.
     ///
-    /// Refuses an mssb-mods checkout (its code is built from C source), a view-only
+    /// Refuses a decomp folder (its code is built from C source), a view-only
     /// game, and a folder missing ZZZZ.dat, aaaa.dat or main.dol.
     pub fn new(game: &Game) -> Result<Editor> {
         if game.project() {
             return edit_error(
-                "this change patches the game's code files, which an mssb-mods checkout builds from \
+                "this change patches the game's code files, which a decomp folder builds from \
                  its C source: make it there (asset files themselves can be replaced here)",
             );
         }

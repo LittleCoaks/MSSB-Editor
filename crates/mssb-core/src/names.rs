@@ -15,7 +15,7 @@
 //! for the files nothing identifies.
 //!
 //! Those are the editor's own names. Where mssb-dtk's asset list names a file
-//! (`assetlist`: the decomp decides the names, and mssb-mods' `assets/` folder
+//! (`assetlist`: the decomp decides the names, and a decomp folder's `assets/`
 //! uses them), its path wins: [`asset_paths`] maps each editor name to the list's
 //! through the shipped American index, so a replaced file keeps its name and the
 //! other builds borrow the American names. The disc's own files keep their disc

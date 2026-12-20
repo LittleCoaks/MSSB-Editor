@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   // The assets as a folder tree, laid out the way mssb-dtk names them (and
-  // mssb-mods extracts them): aram/char/mario/model.dat, stadium/..., snd/...
+  // a decomp folder extracts them): aram/char/mario/model.dat, stadium/..., snd/...
   // Picking a folder narrows the file table to what is under it.
   type Node = { name: string; path: string; count: number; children: Map<string, Node> }
 
