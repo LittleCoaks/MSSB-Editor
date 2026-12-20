@@ -2,7 +2,7 @@
 //! the index (the matching parts of zzzzdat/store.py).
 
 use super::{lock, BlobCache, Lru};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 /// Caches owned by this file.
 pub(crate) struct Cache {

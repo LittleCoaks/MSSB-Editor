@@ -4,7 +4,7 @@
 use super::{lock, BlobCache, Lru, Store};
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use crate::index::Entry;
 
