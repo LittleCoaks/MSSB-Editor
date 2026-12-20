@@ -87,3 +87,6 @@ Found while porting; whoever ports the named module must handle them.
   game's decoder, so one movie's frames differ from the old helper's.
 - **anim/c3**: Python 3.12+ `sum()` over floats is compensated; use
   `anim::py_sum` wherever the Python sums floats.
+- **app router** (`/api/music`): the UI still reads `can_install_decoder`;
+  return `false` (symphonia is always there) until the Music page's
+  install-a-decoder prompt is removed.

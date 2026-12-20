@@ -220,7 +220,7 @@ fn index_path_is_the_shipped_index() {
 fn describe_keys_are_python_keys() {
     // not a reference check: the key set must not drift from Python's describe()
     let g = Game::detect(None, None);
-    let keys: Vec<String> = g.describe().as_object().unwrap().keys().cloned().collect();
+    let mut keys: Vec<String> = g.describe().as_object().unwrap().keys().cloned().collect();
     let mut want = vec![
         "setting",
         "layout",
@@ -240,5 +240,6 @@ fn describe_keys_are_python_keys() {
         "demo",
     ];
     want.sort();
+    keys.sort();
     assert_eq!(keys, want.iter().map(|s| s.to_string()).collect::<Vec<_>>());
 }
