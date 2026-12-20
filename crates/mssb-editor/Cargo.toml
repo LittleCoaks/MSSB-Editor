@@ -1,6 +1,6 @@
 [package]
 name = "mssb-editor"
-version = "0.1.0"
+version.workspace = true
 description = "MSSB Editor: view, extract and edit the files of Mario Superstar Baseball"
 edition.workspace = true
 license.workspace = true

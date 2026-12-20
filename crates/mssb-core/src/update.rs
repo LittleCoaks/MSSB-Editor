@@ -374,10 +374,17 @@ fn download_to(
     mut progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf> {
     fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    // Python: dest.with_suffix(dest.suffix + ".part") is "<name>.part".
-    // The asset name is used as given, as Python did; see the port report.
-    let dest = dir.join(&asset.name);
-    let tmp = dir.join(format!("{}.part", asset.name));
+    // Only the file-name part of the asset's name is used, so a release
+    // asset named with path parts cannot write outside the updates folder.
+    let name = Path::new(&asset.name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        .ok_or_else(|| {
+            anyhow::anyhow!("release asset has no usable file name: {:?}", asset.name)
+        })?;
+    let dest = dir.join(name);
+    let tmp = dir.join(format!("{name}.part"));
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .timeout_per_read(Some(DOWNLOAD_READ_TIMEOUT))
