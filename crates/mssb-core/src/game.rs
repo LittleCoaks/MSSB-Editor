@@ -123,7 +123,7 @@ pub struct Game {
 
 /// Where a disc file's bytes are: a folder, a plain image, or a compressed image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Source {
+pub(crate) enum Source {
     Folder,
     PlainImage,
     CompressedImage,
@@ -131,10 +131,10 @@ enum Source {
 
 /// A disc file's location: the file holding it, the byte offset and size.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Located {
+pub(crate) struct Located {
     path: PathBuf,
     offset: u64,
-    size: u64,
+    pub(crate) size: u64,
     source: Source,
 }
 
@@ -534,7 +534,7 @@ impl Game {
     }
 
     /// Finds a disc file: the folder first, then the decomp folder's copy, then the image.
-    fn locate(&self, rel: &str) -> Result<Option<Located>> {
+    pub(crate) fn locate(&self, rel: &str) -> Result<Option<Located>> {
         if let Some(fd) = &self.files_dir {
             let p = fd.join(rel);
             if p.exists() {

@@ -22,7 +22,9 @@ use crate::game::{current_game, find_archive, Archive, Game};
 use crate::index::{self, index_path_for, load_index, load_meta, Entry};
 use crate::layout::{self, Layout};
 use crate::versions::{Version, US_KEY};
-use crate::{aram, catalog, chars, edit, formats, lzss, names, presets, project::Project, thumbs};
+use crate::{
+    aram, catalog, chars, edit, formats, lzss, names, places, presets, project::Project, thumbs,
+};
 
 pub mod media;
 pub mod models;
@@ -201,6 +203,8 @@ impl Store {
         } else {
             Vec::new()
         };
+        thumbs::forget_old_image(&st.game)?;
+        st.find_places()?;
         st.apply_overrides()?;
         let disc = st.disc_entries();
         st.entries.extend(disc);
@@ -225,6 +229,29 @@ impl Store {
         }
         st.refine_kinds();
         Ok(st)
+    }
+
+    /// Finds the files a build put somewhere else than the original game has them.
+    fn find_places(&mut self) -> Result<()> {
+        let Some(size) = self.archive.as_ref().map(|a| a.size) else {
+            return Ok(());
+        };
+        // a decomp folder's files are in assets/, and its disc is the original
+        if self.game.project() || !self.layout.resolved {
+            return Ok(());
+        }
+        let journal = edit::load_journal(&self.game)?;
+        places::follow(&self.game, &mut self.entries, &self.layout, size, &journal)?;
+        if !self.game.writable() {
+            // an image's code is read from where the image has it
+            for (module, file) in index::REL_MODULES {
+                let e = self.entries.iter().find(|e| e.name == file);
+                if let (Some(e), Some(rel)) = (e, self.layout.rels.get_mut(module)) {
+                    *rel = (e.offset, e.disc_size, e.size);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Rebuilds `by_id` after `entries` changed.
@@ -635,7 +662,8 @@ impl Store {
                 .game
                 .file(&e.archive)
                 .ok_or_else(|| anyhow!("{} is not in the game", e.archive))?;
-            return read_range(&p, off + e.offset, e.disc_size);
+            let size = places::code_size(&self.game, e).filter(|_| self.game.writable());
+            return read_range(&p, off + e.offset, size.unwrap_or(e.disc_size));
         }
         if let Some(p) = &self.project {
             if p.path_of(e).is_some() {

@@ -416,7 +416,7 @@ pub fn load_rel(module: &str, path: &Path) -> Result<Binary> {
 }
 
 /// main.dol read straight from a disc image (the image is the only source).
-fn load_dol_from_image(iso: &Path) -> Result<Binary> {
+pub(crate) fn load_dol_from_image(iso: &Path) -> Result<Binary> {
     let mut reader = ImageReader::open(iso)?;
     let hdr = reader.read_at(0x420, 4)?;
     let dol_off = hdr
