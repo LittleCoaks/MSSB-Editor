@@ -18,7 +18,7 @@ editing it as what it is.
 | Character slots | clone one onto another | |
 | Game values | edit tables of plain numbers | tables of names or structs, other versions |
 | Text | edit, any length | the Japanese version and the demos |
-| Sound effects and voices | listen, export | replacing |
+| Sound effects and voices | replace with any audio file | |
 | Stadiums, props, collision | view, export | importing |
 | Character models | view, export | importing |
 | Animations | play, export | importing |
@@ -30,8 +30,12 @@ In this order:
 - [x] **1. Text.** `text::with_strings` writes a table from edited strings, with
       the control words as tags. The Text tab edits them with a preview in the
       game's font.
-- [ ] **2. Sound effects and voices.** A DSP-ADPCM encoder in `dsp.rs`, then
-      writing a sample back into its MusyX group with its loop and rate.
+- [x] **2. Sound effects and voices.** `dspenc.rs` encodes DSP-ADPCM and
+      `soundedit.rs` writes samples into their MusyX groups. The Sounds page
+      replaces them, in every group that has the sample, and refuses one the
+      game's audio memory has no room for.
+  - [ ] Hear a replaced sound, a looping one and a voice line in the running
+        game, in a full match.
 - [ ] **3. Bigger character files.** The ARAM chunk rebuilder below, so skins can
       be any size. Character models need it too.
 - [ ] **4. Stadiums and objects.** glTF into the game's model format, with its

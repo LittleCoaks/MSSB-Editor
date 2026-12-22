@@ -150,6 +150,9 @@ export const api = {
   updateSettings: (checkUpdates: boolean) => j<{ check_updates: boolean; repo: string }>(`/api/update/settings?check_updates=${checkUpdates ? 1 : 0}`, { method: 'POST' }),
   installUpdate: () => j<{ job: string }>('/api/update/install', { method: 'POST' }),
   sounds: () => j<{ groups: SoundGroup[] }>('/api/sounds'),
+  changedSounds: (id: number) => j<{ changed: number[] }>(`/api/entry/${id}/sounds/changed`),
+  replaceSound: (id: number, n: number, fd: FormData) => j<{ ok: boolean; files: number }>(`/api/entry/${id}/audio/${n}/replace`, { method: 'POST', body: fd }),
+  restoreSound: (id: number, n: number, stereo: boolean) => j<{ ok: boolean; files: number }>(`/api/entry/${id}/audio/${n}/restore${stereo ? '?stereo=1' : ''}`, { method: 'POST' }),
   stadiums: () => j<{ stadiums: StadiumEntry[] }>('/api/stadiums'),
   stadium: (id: number) => j<StadiumDetail>('/api/stadiums/' + id),
 }

@@ -38,6 +38,10 @@ use crate::lzss;
 pub const BACKUP_DIRNAME: &str = "_mssb_editor_backup";
 /// The disc's sector size: appended data starts on a sector boundary.
 pub const SECTOR: u64 = 0x800;
+/// Files of this size and more get [`SPARE`] bytes after them when they move to the end
+/// of the archive.
+const SPARE_FROM: u64 = 1 << 20;
+const SPARE: u64 = 512 * 1024;
 /// The spacing of the files inside the ARAM chunk.
 const ARAM_ALIGN: u64 = 32;
 /// The order the RELs' descriptors sit in the DOL table.
@@ -710,6 +714,44 @@ impl Editor {
 
     // -------------------------------------------------------------- edits --
 
+    /// Where an earlier edit put the file at the end of the archive, when the new
+    /// one fits there too, so that editing it again doesn't add another copy.
+    fn place_after_edit(&self, key: &str, orig_off: u64, len: u64, end: u64) -> Option<u64> {
+        // a clone can share the place
+        let clones = self.journal.get("_clones").and_then(Value::as_object);
+        if clones.is_some_and(|c| !c.is_empty()) {
+            return None;
+        }
+        let now = self.journal.get(key)?.get("current")?;
+        let offset = now.get("offset")?.as_u64()?;
+        let room = now
+            .get("room")
+            .or_else(|| now.get("disc_size"))?
+            .as_u64()?
+            .div_ceil(SECTOR)
+            * SECTOR;
+        let fits = len <= room || offset + room >= end;
+        (offset != orig_off && fits).then_some(offset)
+    }
+
+    /// The entry's file before the first edit, decompressed, or `None` when there is none.
+    pub fn original(&self, e: &Entry) -> Result<Option<Vec<u8>>> {
+        let Some(orig) = self
+            .journal
+            .get(&e.id.to_string())
+            .and_then(|j| j.get("original"))
+        else {
+            return Ok(None);
+        };
+        let word = |k: &str| orig.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
+        let mut data = fs::read(self.backup_dir.join(format!("{}.bin", e.id)))?;
+        data.truncate(word("disc_size"));
+        if e.compressed() {
+            data = lzss::decompress(&data, e.lookback_bits, e.repeat_bits, word("size"))?;
+        }
+        Ok(Some(data))
+    }
+
     /// Replaces an entry's data and repoints its descriptors. See the module docs.
     pub fn replace(&mut self, e: &mut Entry, new_data: &[u8]) -> Result<ReplaceResult> {
         if e.archive != ARCHIVE_NAME {
@@ -781,9 +823,19 @@ impl Editor {
             (orig_off, p)
         } else {
             let end = fs::metadata(&self.archive)?.len();
-            let offset = end.div_ceil(SECTOR) * SECTOR;
+            let offset = self
+                .place_after_edit(&key, orig_off, blob_len, end)
+                .unwrap_or(end.div_ceil(SECTOR) * SECTOR);
+            // room to grow a little, so the next edit of a big file can go in the same place
+            let spare = if blob_len >= SPARE_FROM { SPARE } else { 0 };
             let mut p = blob.clone();
-            p.resize((blob_len.div_ceil(SECTOR) * SECTOR) as usize, 0);
+            p.resize(((blob_len + spare).div_ceil(SECTOR) * SECTOR) as usize, 0);
+            if offset < end {
+                // the place an earlier edit made, which ends where another file may start
+                let room = self.journal[&key]["current"]["room"].as_u64().unwrap_or(0);
+                let fits = blob_len.max(room).div_ceil(SECTOR) * SECTOR;
+                p.truncate(fits as usize);
+            }
             (offset, p)
         };
         // what this write covers, to put back if it can't be finished
@@ -795,7 +847,10 @@ impl Editor {
             writes.push((r.clone(), rec.to_vec()));
             records_before.push((r.clone(), self.read_descriptor(r)?));
         }
-        let current = json!({"offset": offset, "disc_size": blob_len, "size": new_data.len()});
+        let mut current = json!({"offset": offset, "disc_size": blob_len, "size": new_data.len()});
+        if offset != orig_off {
+            current["room"] = json!(payload.len());
+        }
         if let Some(Value::Object(entry)) = self.journal.get_mut(&key) {
             entry.insert("current".to_string(), current);
         }

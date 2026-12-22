@@ -808,6 +808,22 @@ Pitch follows what the renderer plays - the sample's base note is the root key,
 `SET_KEY` pins the pitch gets `scaleTuning` 0 - and the macro's curve table
 becomes the volume envelope.
 
+**Replacing a sound:** *Replace…* beside a sound on the **Sounds** page (or a
+file's Audio tab) takes a WAV, MP3, FLAC or other audio file. It is resampled to
+the original's rate, or one you pick, and encoded to DSP-ADPCM
+(`crates/mssb-core/src/dspenc.rs`). A looping sound uses the loop points saved in
+the WAV, or else repeats from its start. 176 of the samples are in more than one
+group, and the game plays whichever copy it loaded first, so the editor changes all
+of them. *Restore* puts one sound back.
+
+MusyX has 8 MB of audio memory for every group loaded at once. A match loads the
+voices of all 18 players and comes within 416 KB of filling it in the unmodified
+game. Past the end the engine plays the wrong data without an error, so the editor
+adds up the largest combination of groups for a match, a minigame, practice and the
+menus, and refuses a sound that wouldn't fit (`crates/mssb-core/src/soundedit.rs`). A
+group can also grow by no more than 512 KB, since how much main memory is free while
+it loads isn't known.
+
 ### Sampled music in the sound groups
 
 Three MusyX groups carry music as plain samples rather than sequences, stored
@@ -1029,6 +1045,8 @@ crates/mssb-core/src/
   hvqm4.rs        HVQM4 decoder; movie.rs the movie cache; mp4.rs the built-in MP4 muxer
   musyx.rs        MusyX sound groups: sfx -> macro -> sample, sample decoding
   sf2.rs          MusyX groups -> SoundFont 2 banks
+  soundedit.rs    replacing samples in MusyX groups, and the audio memory check
+  dspenc.rs       DSP-ADPCM encoder
   song.rs         MusyX sequenced songs -> MIDI
   text.rs         text string tables -> strings (glyph codes and control words)
   presets.rs      the character stat table and preset line-ups
