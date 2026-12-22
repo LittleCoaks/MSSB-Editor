@@ -6,8 +6,9 @@ Details of what already works are in the README.
 ## v1.0: everything can be edited
 
 v1.0 is the release where music, characters, stadiums, sounds and the rest can
-all be changed from the editor. Any file can already be replaced with raw data,
-so this list is about editing it as what it is.
+all be changed from the editor. It is the next release: nothing ships in
+between. Any file can already be replaced with raw data, so this list is about
+editing it as what it is.
 
 | What | Today | Missing |
 |---|---|---|
@@ -16,7 +17,7 @@ so this list is about editing it as what it is.
 | Character stats | edit | |
 | Character slots | clone one onto another | |
 | Game values | edit tables of plain numbers | tables of names or structs, other versions |
-| Text | view, search | editing |
+| Text | edit, any length | the Japanese version and the demos |
 | Sound effects and voices | listen, export | replacing |
 | Stadiums, props, collision | view, export | importing |
 | Character models | view, export | importing |
@@ -26,17 +27,20 @@ so this list is about editing it as what it is.
 
 In this order:
 
-- [ ] **1. Text.** Write a text table from edited strings: the inverse of the
-      decoder in `text.rs`, with the control words as tags.
+- [x] **1. Text.** `text::with_strings` writes a table from edited strings, with
+      the control words as tags. The Text tab edits them with a preview in the
+      game's font.
 - [ ] **2. Sound effects and voices.** A DSP-ADPCM encoder in `dsp.rs`, then
       writing a sample back into its MusyX group with its loop and rate.
-- [ ] **3. Stadiums and objects.** glTF into the game's model format, with its
+- [ ] **3. Bigger character files.** The ARAM chunk rebuilder below, so skins can
+      be any size. Character models need it too.
+- [ ] **4. Stadiums and objects.** glTF into the game's model format, with its
       collision and props. A custom stadium importer is being prototyped
       outside this repo; once it works in the game it is ported here as one job
       with Model import below.
-- [ ] **4. Character models.** The same importer plus the skeleton and skin
-      weights. Needs the ARAM chunk rebuilder below, or models must stay small.
-- [ ] **5. Animations and sequenced songs.** Tracks from glTF, songs from MIDI.
+- [ ] **5. Character models.** The same importer plus the skeleton and skin
+      weights.
+- [ ] **6. Animations and sequenced songs.** Tracks from glTF, songs from MIDI.
 - [ ] **Game values that aren't plain numbers**, and the other versions' values.
 
 ## Rust and decomp folders
@@ -93,33 +97,31 @@ People make a mod by forking [mssb-dtk](https://github.com/ProjectRio/mssb-dtk).
 The editor opens the fork and runs its build.
 
 - The decomp's `main` always matches the original game. Mods live in forks.
-- The fork's own `python build.py` compiles and packs, with or without the
-  editor. The editor's Build runs it, and compiles nothing itself.
-- mssbtool packs the assets. It comes from this repo as a ready-built download
-  the build fetches, so the packing code exists once.
+- The decomp builds only the code: main.dol and the RELs, with `configure.py`
+  and ninja. It needs nothing from the editor.
+- The editor does the rest: it extracts the disc and the assets into the fork's
+  folder, runs that build, packs the ISO and plays it.
 - The decomp owns every file and symbol name. The editor keeps names only for
   what the decomp's list doesn't cover: unreferenced data and other versions.
 - An extracted disc folder stays the way in for people who don't write code:
   no compiler, and the change is patched into the game.
 
-What it takes, in order. The work is in the decomp unless it says otherwise:
+What it takes:
 
-- [ ] Move the library lists out of `configure.py` into a file of their own.
-- [ ] A mod's new `.c` files join the build by themselves, so a fork rarely
-      edits a file the decomp also changes.
-- [x] Agree `build.py`'s commands: `--disc <image>` the first time, then
-      `python build.py`. It never asks a question, fails when it made no ISO,
-      and writes `build/<version>/mssb.iso`.
+- [x] In the decomp: the library lists have their own file (`objects.py`), and a
+      mod's new `.c` files join the build by themselves.
+- [ ] **Open an mssb-dtk folder.** Today a decomp folder needs a `build.py`.
+      Accept one with `configure.py` and `objects.py`, and extract the disc into
+      its `orig/` and `assets/` from the editor.
+- [ ] **Build it.** Run `configure.py --non-matching` with a ninja file of its
+      own (`--build-file`), then ninja, then pack the assets, the RELs and the
+      ISO here. The packing is already in mssb-core.
 - [ ] Test that the game still runs when its code grows: add a function and a
       table to main.dol and to each REL, then play it. Code that reads past the
       end of a table on purpose could break here. The game never loads
       debug.rel, so that one can only be built.
-- [ ] Add `build.py`, for the American version first, then the Japanese one. It
-      extracts the disc's files into an ignored `assets/` folder; another version
-      gets a folder of its own. The Japanese list of files still needs the
-      `slot` and `rel` columns.
-- [x] mssbtool as a download with each release of this repo (from the next
-      release). `mssbtool pack` already packs grown RELs into aaaa.dat.
+- [ ] The Japanese version, once its list of files has the `slot` and `rel`
+      columns.
 - [ ] *Start a code mod* in the editor: fork or download the decomp, extract the
       disc into it, open it.
 - [ ] Decide what `assets/` holds: the game's own formats, as now, or PNG, glTF
@@ -184,8 +186,7 @@ they mod the game or only want a model, texture or song.
       bat pose at the contact frame in the viewer.
 - [ ] What separates two daytime files of the same stadium (their skies match).
 - [x] Text control words, confirmed against the decomp's DrawText; strings
-      render with the game's font pages and metrics. Editing text needs the
-      table rewritten (a glyph encoder is the inverse of the decoder).
+      render with the game's font pages and metrics.
 - [x] **Stat editing**, on each character's page.
 - [ ] **Line-up records.** Which menu reads the 48 filled 18-byte records
       after the stat rows, and what the nine 0x0A bytes per record are.

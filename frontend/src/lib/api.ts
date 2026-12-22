@@ -11,6 +11,9 @@ export interface Section { index: number; offset: number; size: number; kind: st
 export interface AudioStream { pos: number; kind: string; rate: number; channels: number; seconds: number; samples: number; loop: boolean; label?: string; note?: number }
 export interface SfxInfo { id: number; macro: number; priority: number; streams: number[] }
 export interface SongInfo { n: number; offset: number; bpm: number; tracks: number; notes: number; seconds: number; tempo: number; channels: number[] }
+export interface TextSize { width: number; lines: number }
+/** `edit` is each string as text to edit, `locked` the strings that aren't text, `why_not` why none can be edited. */
+export interface TextDoc { count: number; strings: TextString[]; font: boolean; colours: string[]; edit: string[]; locked: number[]; why_not: string | null }
 export interface TextString { n: number; text: string; tokens: [string, string][]; codes: number }
 export interface StatRow { char_id: number; name: string; fielding_flags: number; fielding_abilities: string[]; class_name: string; chemistry: number[]; spare: string; [field: string]: any }
 export interface Lineup { n: number; members: number[]; tail: string }
@@ -106,7 +109,10 @@ export const api = {
   play: () => j<{ pid: number; emulator: string; target: string }>('/api/play', { method: 'POST' }),
   catalog: () => j<Catalog>('/api/catalog'),
   entry: (id: number) => j<EntryDetail>('/api/entry/' + id),
-  text: (id: number) => j<{ count: number; strings: TextString[]; font: boolean; colours: string[] }>(`/api/entry/${id}/text`),
+  text: (id: number) => j<TextDoc>(`/api/entry/${id}/text`),
+  textPreview: (id: number, n: number, text: string, style: number) =>
+    j<{ size: TextSize | null; was: TextSize | null }>(`/api/entry/${id}/text/${n}/preview?style=${style}&text=${encodeURIComponent(text)}`),
+  saveText: (id: number, changes: Record<number, string>) => j<{ ok: boolean }>(`/api/entry/${id}/text`, send({ changes })),
   textSearch: (q: string) => j<{ q: string; matches: { entry: number; n: number; text: string }[] }>(`/api/text/search?q=${encodeURIComponent(q)}`),
   rosterData: (id: number) => j<RosterData>(`/api/entry/${id}/roster`),
   struct: (id: number, stride?: number) => j<StructInfo>(`/api/entry/${id}/struct${stride ? '?stride=' + stride : ''}`),
@@ -172,6 +178,8 @@ export const urls = {
   data: (id: number) => `/api/entry/${id}/data`,
   textTxt: (id: number) => `/api/entry/${id}/text.txt?download=1`,
   textPng: (id: number, n: number, style = 0) => `/api/entry/${id}/text/${n}.png?style=${style}`,
+  textPreview: (id: number, n: number, text: string, style: number) =>
+    `/api/entry/${id}/text/${n}/preview.png?style=${style}&text=${encodeURIComponent(text)}`,
   texturesZip: (id: number, dolphin = true) => `/api/entry/${id}/textures.zip${dolphin ? '' : '?plain=1'}`,
   raw: (id: number) => `/api/entry/${id}/raw`,
 }

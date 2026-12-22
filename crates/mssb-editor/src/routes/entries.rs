@@ -324,8 +324,12 @@ pub fn get_text(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         return Err(ApiError::bad("not a text string table"));
     }
     let font = st.font()?;
+    let codes = text::codes_of(&data)?;
     Resp::json(&json!({
-        "count": text::codes_of(&data)?.len(),
+        "edit": codes.iter().map(|c| text::editable(c)).collect::<Vec<_>>(),
+        "locked": text::engine_strings(&codes),
+        "why_not": st.text_locked()?,
+        "count": codes.len(),
         "strings": text::strings(&data)?,
         "font": font.is_some(),
         "colours": font.as_ref().map_or(Vec::new(), |f| f.metrics.colour_css()),
@@ -350,7 +354,36 @@ pub fn get_text_png(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
             ApiError::from(e)
         }
     })?;
-    Ok(Resp::bytes(png, "image/png", None, false).cache("max-age=3600"))
+    Ok(Resp::bytes(png, "image/png", None, false))
+}
+
+/// The style a text picture is asked for in: one of the game's four fonts.
+fn style_arg(req: &Req) -> Result<usize, ApiError> {
+    let style = int_arg(req, "style", "0", 10)?;
+    Ok(usize::try_from(style).ok().filter(|s| *s <= 3).unwrap_or(0))
+}
+
+/// How an edited string would be drawn, beside the string it replaces.
+pub fn get_text_preview(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let r = ctx.read();
+    let st = open(ctx, &r)?;
+    let e = entry(st, p.str("id"))?;
+    let n = super::digits_param(p, "n")?;
+    let style = style_arg(req)?;
+    let new = st.text_preview(arg(req, "text").unwrap_or(""), style)?;
+    Resp::json(&json!({
+        "size": new.map(|(_, x)| x),
+        "was": st.text_extent(e, n, style)?,
+    }))
+}
+
+pub fn get_text_preview_png(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
+    let r = ctx.read();
+    let st = open(ctx, &r)?;
+    match st.text_preview(arg(req, "text").unwrap_or(""), style_arg(req)?)? {
+        Some((png, _)) => Ok(Resp::bytes(png, "image/png", None, false)),
+        None => Err(ApiError::not_found("this version's font was not found")),
+    }
 }
 
 pub fn get_text_search(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {

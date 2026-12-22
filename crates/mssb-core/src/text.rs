@@ -30,8 +30,8 @@
 //!
 //! * any other word is a glyph. With the grid font on (which nearly every
 //!   string switches on first) the word indexes an 11-px grid of ASCII order,
-//!   so `code = ASCII - 0x21`: '!' is 0, digits start at 0x0F, 'A' at 0x20 and
-//!   'a' at 0x3E ('_' and '`' have no glyph). With the proportional font on, a
+//!   '!' is 0, digits start at 0x0F, 'A' at 0x20 and 'a' at 0x3E; `glyph` has
+//!   the whole order ('_', '`' and '~' have no glyph in both fonts). With the proportional font on, a
 //!   word below 0x8000 goes through the remap table (bank 0's string 7) and a
 //!   word at 0x8000 and above is a cell number on the 22-px page directly:
 //!   `row = cell // 46, col = cell % 46`.
@@ -39,10 +39,13 @@
 //! `textrender.py` draws strings with the real font pages and metrics; this
 //! module only decodes them to readable text.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use anyhow::{anyhow, Result};
 use serde::Serialize;
+
+use crate::edit::edit_error;
 
 /// The second header word on the US disc; other builds differ (see `is_table`).
 pub const VERSIONS: [u16; 2] = [0x131, 0x132];
@@ -55,6 +58,13 @@ pub const ICONS: [&str; 9] = ["stick", "A", "B", "X", "Y", "R", "L", "Z", "note"
 /// A token: ("t" text, "c" control word, "g" font cell, "?" unknown code)
 /// and its text.
 pub type Token = (&'static str, String);
+
+/// How wide a string is drawn, and in how many lines.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Extent {
+    pub width: i64,
+    pub lines: usize,
+}
 
 /// One string of a table, as `strings()` reports it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -102,18 +112,26 @@ pub fn control_name(word: u16) -> Option<String> {
     Some(control_text(word))
 }
 
-/// The character a grid-font code stands for, or None for control words
-/// and codes outside the ASCII range.
+/// The character a glyph code stands for, or None for control words and codes whose glyph
+/// isn't an ASCII character. The order is the font pages': ASCII without the backslash up
+/// to '^', a blank, the small letters, then the signs left over.
 pub fn glyph(code: u16) -> Option<char> {
-    if code & 0x4000 != 0 {
-        None
-    } else if code <= 0x3D {
-        Some(char::from(0x21 + code as u8))
-    } else if (0x3E..=0x57).contains(&code) {
-        Some(char::from(0x61 + (code - 0x3E) as u8))
-    } else {
-        None
-    }
+    Some(match code {
+        0x00..=0x3A => char::from(0x21 + code as u8),
+        0x3B => ']',
+        0x3C => '^',
+        0x3E..=0x57 => char::from(0x61 + (code - 0x3E) as u8),
+        0x58 => '{',
+        0x59 => '|',
+        0x5A => '}',
+        0x5C => '\\',
+        _ => return None,
+    })
+}
+
+/// The glyph code of a character, the inverse of `glyph`.
+fn code_of(ch: char) -> Option<u16> {
+    (0..=0x5C).find(|&c| glyph(c) == Some(ch))
 }
 
 /// `n` big-endian u32s at `pos` as a Vec, or None when they run past the data.
@@ -284,6 +302,149 @@ pub fn strings(data: &[u8]) -> Result<Vec<TextString>> {
         .collect())
 }
 
+/// The tag of a control word or glyph that plain text can't show, without its brackets.
+fn tag_of(word: u16) -> String {
+    let name = match word {
+        0x4003 => Some("wide space".to_string()),
+        0x8000..=0xBFFF => Some(format!("cell {:#x}", word & 0x7FFF)),
+        // bit 15 is not part of a control code, so a word with both keeps its number
+        0x4005..=0x7FFF => control_label(word & 0x3FFF),
+        _ => None,
+    };
+    name.unwrap_or_else(|| format!("{word:04x}"))
+}
+
+/// The word a tag stands for.
+fn word_of(tag: &str) -> Option<u16> {
+    if tag == "lt" {
+        return Some(0x1B); // '<' starts a tag, so the glyph needs one
+    }
+    if let Some(cell) = tag.strip_prefix("cell 0x") {
+        let cell = u16::from_str_radix(cell, 16).ok()?;
+        return (cell < 0x4000).then_some(0x8000 | cell);
+    }
+    if tag.len() == 4 && tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return u16::from_str_radix(tag, 16).ok();
+    }
+    (0x4003..=0x4072).find(|&w| tag_of(w) == tag)
+}
+
+/// A string as text to edit: like `plain`, but every word can be told apart, so `encode`
+/// gives the same words back.
+pub fn editable(codes: &[u16]) -> String {
+    let mut s = String::new();
+    for &c in codes {
+        match c {
+            0x4001 => s.push('\n'),
+            0x4002 => s.push(' '),
+            _ => match glyph(c).filter(|&ch| ch != '<') {
+                Some(ch) => s.push(ch),
+                None => {
+                    let tag = if c == 0x1B { "lt".into() } else { tag_of(c) };
+                    let _ = write!(s, "<{tag}>");
+                }
+            },
+        }
+    }
+    s
+}
+
+/// The words of an edited string, without the end word. The inverse of `editable`.
+/// An error says what the game can't show, in words for the person who typed it.
+pub fn encode(s: &str) -> Result<Vec<u16>> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    while let Some(ch) = rest.chars().next() {
+        if ch == '<' {
+            let Some(end) = rest.find('>') else {
+                return edit_error(
+                    "a < starts a tag that no > ends. Write <lt> for the sign itself",
+                );
+            };
+            let tag = &rest[1..end];
+            match word_of(tag) {
+                // the game stops at an end word, so what follows would be lost
+                Some(w) if w & 0x4000 != 0 && w & 0x3FFF == 0 => {
+                    return edit_error(format!(
+                        "<{tag}> ends the text, so it can't be put inside it"
+                    ))
+                }
+                Some(w) => out.push(w),
+                None => return edit_error(format!("the game has no tag <{tag}>")),
+            }
+            rest = &rest[end + 1..];
+            continue;
+        }
+        rest = &rest[ch.len_utf8()..];
+        // the quotes phones and word processors type
+        let ch = match ch {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201C}' | '\u{201D}' => '"',
+            c => c,
+        };
+        match ch {
+            '\n' => out.push(0x4001),
+            '\r' => {}
+            ' ' => out.push(0x4002),
+            '\t' => return edit_error("the game's font has no tab"),
+            c => match code_of(c) {
+                Some(w) => out.push(w),
+                None => return edit_error(format!("the game's font has no {c}")),
+            },
+        }
+    }
+    Ok(out)
+}
+
+/// The strings the text engine reads its own numbers from, which are not text.
+pub fn engine_strings(strings: &[Vec<u16>]) -> &'static [usize] {
+    if is_bank0(strings) {
+        &[1, 2, 5, 6, 7]
+    } else {
+        &[]
+    }
+}
+
+/// The table with some strings rewritten. The other strings keep their bytes.
+pub fn with_strings(data: &[u8], changes: &BTreeMap<usize, String>) -> Result<Vec<u8>> {
+    if !is_table(data) {
+        return edit_error("this file is not a text table");
+    }
+    let old = codes_of(data)?;
+    let n = old.len();
+    if let Some(i) = changes.keys().find(|&&i| i >= n) {
+        return edit_error(format!("this file has no string {i}"));
+    }
+    let locked = engine_strings(&old);
+    if let Some(i) = changes.keys().find(|i| locked.contains(i)) {
+        return edit_error(format!(
+            "string {i} is a table of the text engine, not text"
+        ));
+    }
+    let offs = be_u32_vec(data, 4, n).ok_or_else(|| anyhow!("text table is cut short"))?;
+    let mut head = data[..4].to_vec();
+    let mut body: Vec<u8> = Vec::new();
+    for (i, codes) in old.iter().enumerate() {
+        head.extend(u32::try_from(4 + 4 * n + body.len())?.to_be_bytes());
+        let start = offs[i] as usize;
+        let end = offs.get(i + 1).map_or(data.len(), |&e| e as usize);
+        match changes.get(&i) {
+            Some(s) => {
+                let new = encode(s).or_else(|e| edit_error(format!("string {i}: {e}")))?;
+                for w in new.iter().chain(&[0x4000]) {
+                    body.extend(w.to_be_bytes());
+                }
+                // what follows the old string's end word stays
+                let after = start + 2 * (codes.len() + 1);
+                body.extend(data.get(after..end).unwrap_or_default());
+            }
+            None => body.extend(&data[start..end]),
+        }
+    }
+    head.extend(body);
+    Ok(head)
+}
+
 /// The table as numbered lines for a .txt export (line breaks shown as |).
 pub fn as_text(data: &[u8]) -> Result<String> {
     let mut out = String::new();
@@ -356,13 +517,52 @@ mod tests {
     }
 
     #[test]
+    fn every_word_can_be_edited_and_comes_back() {
+        let words: Vec<u16> = (0..=0xFFFF)
+            .filter(|w| w & 0x4000 == 0 || w & 0x3FFF != 0)
+            .collect();
+        assert_eq!(encode(&editable(&words)).unwrap(), words);
+        assert_eq!(
+            encode("<red>Hi</colour>\n<A>\u{2019}s <lt>3").unwrap(),
+            [0x4008, 0x27, 0x46, 0x4005, 0x4001, 0x402E, 6, 0x50, 0x4002, 0x1B, 0x12]
+        );
+        for bad in [
+            "a_b", "é", "\t", "<nope>", "<red", "<4000>", "<end>", "<c000>",
+        ] {
+            assert!(encode(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn rewrites_only_the_strings_asked_for() {
+        let mut data = table(&[enc("One"), enc("Two"), enc("Three")]);
+        data.extend([0, 0]); // padding after the last string
+        let same = BTreeMap::from([(0, "One".to_string()), (2, "Three".to_string())]);
+        assert_eq!(with_strings(&data, &same).unwrap(), data);
+        assert_eq!(with_strings(&data, &BTreeMap::new()).unwrap(), data);
+
+        let new = with_strings(&data, &BTreeMap::from([(1, "Longer <A>".into())])).unwrap();
+        assert!(is_table(&new));
+        let texts: Vec<String> = strings(&new).unwrap().into_iter().map(|s| s.text).collect();
+        assert_eq!(texts, ["One", "Longer <A>", "Three"]);
+        assert_eq!(&new[..4], &data[..4]);
+        let empty = with_strings(&new, &BTreeMap::from([(1, String::new())])).unwrap();
+        assert_eq!(codes_of(&empty).unwrap()[1], Vec::<u16>::new());
+
+        assert!(with_strings(&data, &BTreeMap::from([(3, "x".into())])).is_err());
+        let err = with_strings(&data, &BTreeMap::from([(1, "é".into())])).unwrap_err();
+        assert_eq!(err.to_string(), "string 1: the game's font has no é");
+    }
+
+    #[test]
     fn glyph_range() {
         assert_eq!(glyph(0x0F), Some('0'));
         assert_eq!(glyph(0x20), Some('A'));
         assert_eq!(glyph(0x3E), Some('a'));
         assert_eq!(glyph(0x57), Some('z'));
         assert_eq!(glyph(0x1E), Some('?'));
-        assert_eq!(glyph(0x58), None);
+        assert_eq!(glyph(0x3B), Some(']'));
+        assert_eq!(glyph(0x3D), None);
         assert_eq!(glyph(0x4002), None);
     }
 
