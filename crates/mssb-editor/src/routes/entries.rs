@@ -2,8 +2,10 @@
 
 use std::collections::BTreeSet;
 
+use mssb_core::clone::slot_table;
 use mssb_core::config::extract_dir;
 use mssb_core::copies::copies_of;
+use mssb_core::edit::Editor;
 use mssb_core::index::Entry;
 use mssb_core::presets;
 use mssb_core::store::media::ExtractOpts;
@@ -186,7 +188,17 @@ pub fn get_modified(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
     let r = ctx.read();
     let st = open(ctx, &r)?;
     let tables = Values::open(&st.game, &st.layout)?.modified();
-    Resp::json(&json!({ "ids": st.modified_ids()?, "tables": tables }))
+    let ed = Editor::new(&st.game).ok();
+    let clones: Vec<_> = slot_table(ed.as_ref())
+        .into_iter()
+        .filter(|s| s.clone_of.is_some())
+        .collect();
+    Resp::json(&json!({
+        "ids": st.modified_ids()?,
+        "edited": st.edited_ids()?,
+        "tables": tables,
+        "clones": clones,
+    }))
 }
 
 pub fn get_entry(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {

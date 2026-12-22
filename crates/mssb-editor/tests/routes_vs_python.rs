@@ -549,8 +549,8 @@ fn routes_match_python() {
     const KNOWN: &[(&str, &str)] = &[
         // the index file lives beside the exe in the port (mssb-core index_path_for)
         ("/api/game", "index_path"),
-        // the crate version is 1.0.0; the Python package is 0.4
-        ("/api/update", "\"0.4\" vs \"1.0.0\""),
+        // the crate version is 0.6.0; the Python package is 0.4
+        ("/api/update", "\"0.4\" vs \"0.6.0\""),
         // the decoder names: symphonia here, miniaudio in Python
         ("/api/music", "miniaudio"),
         // the HVQM4 decoder is built in, so there is no helper binary to report missing

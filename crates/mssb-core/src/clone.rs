@@ -46,6 +46,10 @@ use crate::edit::{
     SECTOR,
 };
 
+/// Where the index numbers a clone's copied files from, and how many numbers each slot has.
+pub const CLONE_ID_BASE: u64 = crate::store::CLONE_ID_BASE;
+const COPY_IDS: u64 = 64;
+
 /// Keeps the low 28 bits of a record's size word (the flags sit above them).
 const SIZE_MASK: u64 = 0x0FFF_FFFF;
 
@@ -146,6 +150,34 @@ fn u16_at(d: &[u8], o: usize) -> Result<u16> {
     }
 }
 
+/// The records `clone_slot` points somewhere else: sub-files, items, rig and menu packs,
+/// and the body model when the clone takes that over too.
+/// The same position in two slots' lists is the same file.
+fn slot_refs(v: &SlotVas, body: bool) -> Vec<Ref> {
+    let slot = (v.glove - chars::glove_va()) / 2;
+    let dol = v.subfiles.iter().chain(&v.items);
+    let mut out: Vec<Ref> = dol
+        .chain([&v.rig])
+        .chain(body.then_some(&v.body))
+        .map(|&addr| Ref {
+            module: "dol".to_string(),
+            section: ".data".to_string(),
+            addr,
+        })
+        .collect();
+    out.extend(MENU_TABLES.iter().map(|(_, _, base)| menu_ref(*base, slot)));
+    out
+}
+
+/// Whether a journal entry repoints any of `refs`.
+fn names_any(v: &Value, refs: &[Ref]) -> bool {
+    let has = |r: &Ref| {
+        v.get("descriptors")
+            .is_some_and(|d| d.get(r.key()).is_some())
+    };
+    refs.iter().any(has)
+}
+
 /// What `Cloner::clone_slot` did. Field order is the order Python's dict has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CloneResult {
@@ -211,6 +243,18 @@ impl<'a> Cloner<'a> {
         })
     }
 
+    /// Whether another master entry uses the bytes of the one at `va`. Some slots share a rig.
+    fn aram_shared(&self, va: u64) -> Result<bool> {
+        let off = self.rec(va)?[2];
+        for i in 0..chars::master_entries() as u64 {
+            let other = chars::master_va() + i * 16;
+            if other != va && self.rec(other)?[2] == off {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Appends `blob` to ZZZZ.dat on a sector boundary and returns its offset.
     fn append(&mut self, blob: &[u8]) -> Result<u64> {
         let end = fs::metadata(&self.ed.archive)?.len();
@@ -257,12 +301,25 @@ impl<'a> Cloner<'a> {
         let (Some(s), Some(t)) = (slot_vas(source), slot_vas(target)) else {
             return edit_error("slots are 0..53");
         };
+        if !copy && self.clones().contains_key(&source.to_string()) {
+            return edit_error(format!(
+                "slot {source} ({}) is itself a clone: copy its files, or clone the character it plays as",
+                chars::SLOT_NAMES[source]
+            ));
+        }
         // The slot table (model << 8 | texture set) is what selects the ARAM body
         // model and recolour, so the target simply takes the source's entry. In
         // copy mode the source body is additionally written over the target's own
         // model when nothing else uses that model and the source has no recolour,
         // so the copy keeps its own bytes; otherwise the model is shared.
         let own_copy = copy && t.body_shared.is_empty() && s.texture_set.is_none();
+        let own = slot_refs(&t, own_copy);
+        if self.edits().iter().any(|(_, v)| names_any(v, &own)) {
+            return edit_error(format!(
+                "files of slot {target} ({}) are changed: restore them first",
+                chars::SLOT_NAMES[target]
+            ));
+        }
         let glove_before = self.u16(t.glove)?;
         let slot_entry_before = self.u16(t.slot_entry)?;
         let mut notes: Vec<String> = Vec::new();
@@ -309,19 +366,20 @@ impl<'a> Cloner<'a> {
                 self.put(*tva, &pack([p, fs_word, new_off, cs])?)?;
                 copied.push(json!({
                     "va": format!("{tva:#x}"),
-                    "src": off,
+                    "src": self.stock_offset(off),
                     "offset": new_off,
                     "disc_size": cs,
                     "size": fs_word & SIZE_MASK,
                 }));
             } else {
                 self.put(*tva, &pack([p, fs_word, off, cs])?)?;
-                shared.push(json!({"va": format!("{tva:#x}"), "src": off}));
+                shared.push(json!({"va": format!("{tva:#x}"), "src": self.stock_offset(off)}));
             }
         }
 
         // body model and rig in the ARAM chunk
         let aram = chars::aram_chunk();
+        let mut aram_writes: Vec<(u64, Vec<u8>)> = Vec::new();
         for key in &aram_keys {
             let (sva, tva) = if *key == "body" {
                 (s.body, t.body)
@@ -330,7 +388,7 @@ impl<'a> Cloner<'a> {
             };
             let [p, fs_word, off, cs] = self.rec(sva)?;
             let [_, _, toff, _] = self.rec(tva)?;
-            if copy && cs <= self.aram_span(tva)? {
+            if copy && cs <= self.aram_span(tva)? && !self.aram_shared(tva)? {
                 let old = self.read(aram + toff, self.aram_span(tva)?)?;
                 let bak_name = format!("clone_{target}_{key}.bin");
                 fs::write(self.ed.backup_dir.join(&bak_name), &old)?;
@@ -341,7 +399,7 @@ impl<'a> Cloner<'a> {
                     .ok_or_else(|| anyhow!("negative count"))?;
                 let mut out = blob;
                 out.resize(out.len() + pad, 0);
-                write_at(&self.ed.archive, aram + toff, &out)?;
+                aram_writes.push((aram + toff, out));
                 self.put(tva, &pack([p, fs_word, toff, cs])?)?;
                 inplace.push(json!({
                     "va": format!("{tva:#x}"),
@@ -378,7 +436,7 @@ impl<'a> Cloner<'a> {
             entry.insert("section".into(), json!(section));
             entry.insert("addr".into(), json!(tref.addr));
             entry.insert("backup".into(), json!(hex(&trec)));
-            entry.insert("src".into(), json!(off));
+            entry.insert("src".into(), json!(self.stock_offset(off)));
             if copy {
                 let new_off = match copied_by_src.get(&off) {
                     Some(o) => *o,
@@ -412,11 +470,6 @@ impl<'a> Cloner<'a> {
         }
         let o = dol_offset_in(&self.dol, t.slot_entry)? as usize;
         put_at(&mut self.dol, o, &sv.to_be_bytes())?;
-        fs::write(&self.ed.dol, &self.dol)?;
-        self.ed.write_descriptors(&menu_writes)?;
-        // the REL repack updates the DOL's aaaa.dat descriptor
-        self.dol = fs::read(&self.ed.dol)?;
-
         let appended_bytes: u64 = copied
             .iter()
             .map(|c| {
@@ -462,8 +515,125 @@ impl<'a> Cloner<'a> {
             .as_object_mut()
             .ok_or_else(|| anyhow!("journal _clones is not an object"))?
             .insert(target.to_string(), Value::Object(rec));
+        self.share_edits(&slot_refs(&s, own_copy), &slot_refs(&t, own_copy), copy)?;
+        self.drop_copy_edits(target)?;
+        // the journal goes first, so the clone can be undone if a write fails or is cut short
         self.ed.save()?;
+        if let Err(err) = self.write_clone(&aram_writes, &menu_writes) {
+            self.restore(target)?;
+            return Err(err);
+        }
         Ok(result)
+    }
+
+    fn write_clone(
+        &mut self,
+        aram_writes: &[(u64, Vec<u8>)],
+        menu_writes: &[(Ref, Vec<u8>)],
+    ) -> Result<()> {
+        for (off, data) in aram_writes {
+            write_at(&self.ed.archive, *off, data)?;
+        }
+        fs::write(&self.ed.dol, &self.dol)?;
+        self.ed.write_descriptors(menu_writes)?;
+        // the REL repack updates the DOL's aaaa.dat descriptor
+        self.dol = fs::read(&self.ed.dol)?;
+        // and its backup is on record
+        self.ed.save()
+    }
+
+    /// The journal's changed files: everything but its own `_` records.
+    fn edits(&self) -> Vec<(String, Value)> {
+        let j = self.ed.journal.iter();
+        j.filter(|(k, _)| !k.starts_with('_'))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    /// A changed file the target now shares belongs to both slots: restoring it has to point
+    /// the target at the original too. `self.dol` already holds the target's new records.
+    fn share_edits(&mut self, s: &[Ref], t: &[Ref], copy: bool) -> Result<()> {
+        let pairs = s.iter().zip(t);
+        for (sref, tref) in pairs {
+            // a copied file has a record of its own that no longer names the source's bytes
+            let shared = if sref.module == "dol" {
+                self.rec(sref.addr)?[2] == self.rec(tref.addr)?[2]
+            } else {
+                !copy
+            };
+            if !shared {
+                continue;
+            }
+            for (_, v) in self.ed.journal.iter_mut() {
+                let known = v
+                    .get("descriptors")
+                    .and_then(|d| d.get(sref.key()))
+                    .cloned();
+                let Some(original) = known else { continue };
+                v["descriptors"][tref.key()] = original;
+                if let Some(refs) = v["refs"].as_array_mut() {
+                    refs.push(tref.to_json());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Where a file was before it was changed: what the index knows it by.
+    fn stock_offset(&self, off: u64) -> u64 {
+        let at = |v: &Value, k: &str| v.get(k)?.get("offset")?.as_u64();
+        let edits = self.edits();
+        let edit = edits.iter().find(|(_, v)| at(v, "current") == Some(off));
+        edit.and_then(|(_, v)| at(v, "original")).unwrap_or(off)
+    }
+
+    /// Forgets changes made to the copies of an earlier clone in this slot.
+    fn drop_copy_edits(&mut self, target: usize) -> Result<()> {
+        let first = CLONE_ID_BASE + target as u64 * COPY_IDS;
+        for (k, _) in self.edits() {
+            if k.parse()
+                .is_ok_and(|id: u64| (first..first + COPY_IDS).contains(&id))
+            {
+                self.drop_edit(&k)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_edit(&mut self, key: &str) -> Result<()> {
+        self.ed.journal.shift_remove(key);
+        match fs::remove_file(self.ed.backup_dir.join(format!("{key}.bin"))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The slot's records are its own again, so no changed file may hold on to them.
+    fn unshare_edits(&mut self, target: usize, rec: &Value) -> Result<()> {
+        let Some(t) = slot_vas(target) else {
+            return Ok(());
+        };
+        // the body's record is this slot's own only when the clone took it over
+        let body = rec["backup"].get(format!("{:#x}", t.body)).is_some();
+        let own = slot_refs(&t, body);
+        for (k, _) in self.edits() {
+            let Some(v) = self.ed.journal.get_mut(&k) else {
+                continue;
+            };
+            let Some(refs) = v["refs"].as_array_mut() else {
+                continue;
+            };
+            let before = refs.len();
+            refs.retain(|r| !own.iter().any(|o| o.to_json() == *r));
+            let (after, dropped) = (refs.len(), before != refs.len());
+            if let Some(d) = v["descriptors"].as_object_mut().filter(|_| dropped) {
+                d.retain(|k, _| !own.iter().any(|o| o.key() == *k));
+            }
+            if dropped && after == 0 {
+                self.drop_edit(&k)?;
+            }
+        }
+        self.drop_copy_edits(target)
     }
 
     /// Undoes `clone_slot` for `target`.
@@ -471,6 +641,23 @@ impl<'a> Cloner<'a> {
         let Some(rec) = self.clones().get(&target.to_string()).cloned() else {
             return edit_error(format!("slot {target} is not a clone"));
         };
+        // bytes copied into this slot's place go away, so no other clone may be using them
+        let offsets = |v: &Value, list: &str, field: &str| -> Vec<u64> {
+            let xs = v.get(list).and_then(Value::as_array).into_iter().flatten();
+            xs.filter_map(|x| x.get(field).and_then(Value::as_u64))
+                .collect()
+        };
+        let places = offsets(&rec, "inplace", "offset");
+        for (other, c) in &self.clones() {
+            if offsets(c, "shared", "src")
+                .iter()
+                .any(|o| places.contains(o))
+            {
+                return edit_error(format!(
+                    "slot {other} uses files of this clone: restore that slot first"
+                ));
+            }
+        }
         if let Some(backup) = rec.get("backup").and_then(Value::as_object) {
             for (va, hx) in backup {
                 let va = parse_hex(va)?;
@@ -509,6 +696,7 @@ impl<'a> Cloner<'a> {
             let o = dol_offset_in(&self.dol, chars::slot_table_va() + target as u64 * 2)? as usize;
             put_at(&mut self.dol, o, &v.to_be_bytes())?;
         }
+        let mut used = Vec::new();
         if let Some(inplace) = rec.get("inplace").and_then(Value::as_array) {
             for x in inplace {
                 let name = x.get("backup").and_then(Value::as_str).unwrap_or("");
@@ -516,16 +704,13 @@ impl<'a> Cloner<'a> {
                 let bak = self.ed.backup_dir.join(name);
                 let data = fs::read(&bak)?;
                 write_at(&self.ed.archive, off, &data)?;
-                match fs::remove_file(&bak) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e.into()),
-                }
+                used.push(bak);
             }
         }
         fs::write(&self.ed.dol, &self.dol)?;
         self.ed.write_descriptors(&menu_writes)?;
         self.dol = fs::read(&self.ed.dol)?;
+        self.unshare_edits(target, &rec)?;
         if let Some(clones) = self
             .ed
             .journal
@@ -545,7 +730,12 @@ impl<'a> Cloner<'a> {
         if !menus_left {
             self.ed.maybe_unbackup_rel("menus")?;
         }
-        self.ed.save()
+        self.ed.save()?;
+        // only now, so an undo cut short can be run again
+        for bak in used {
+            let _ = fs::remove_file(bak);
+        }
+        Ok(())
     }
 }
 

@@ -416,6 +416,10 @@ fn download_to(
         progress(done, total);
     }
     drop(file);
+    if (total > 0 && done != total) || (asset.size > 0 && done != asset.size) {
+        let _ = fs::remove_file(&tmp);
+        bail!("the download stopped early ({done} bytes); try again");
+    }
     fs::rename(&tmp, &dest).with_context(|| format!("moving {} into place", tmp.display()))?;
     Ok(dest)
 }

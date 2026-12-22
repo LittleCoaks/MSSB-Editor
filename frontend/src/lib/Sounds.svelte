@@ -26,7 +26,7 @@
     const id = current
     if (id === null) return
     let alive = true
-    d = null
+    d = null; err = ''
     api.entry(id).then(x => { if (alive) d = x }).catch((e: any) => { if (alive) err = e.message })
     return () => { alive = false }
   })

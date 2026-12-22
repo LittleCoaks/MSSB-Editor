@@ -453,7 +453,9 @@ pub fn load(path: &Path) -> Result<Stereo, AudioError> {
     if !path.is_file() {
         return Err(AudioError(format!("File not found: {}", path.display())));
     }
-    if is_wav(path) {
+    // more than two channels need mixing, which the decoder below does
+    let surround = dtkadpcm::wav_info(path).is_ok_and(|i| i.channels > 2);
+    if is_wav(path) && !surround {
         if let Ok(audio) = dtkadpcm::read_wav(path) {
             return Ok(audio);
         }
@@ -763,6 +765,35 @@ mod tests {
         let k = std::f64::consts::FRAC_1_SQRT_2;
         assert_eq!(l, vec![(100.0 + k * 1000.0 + k * 1000.0).round() as i32]);
         assert_eq!(r, vec![(200.0 + k * 1000.0).round() as i32]);
+    }
+
+    #[test]
+    fn a_surround_wav_keeps_its_centre() {
+        let (n, rate) = (4800u32, 48000u32);
+        let mut raw = b"RIFF".to_vec();
+        raw.extend((60 + n * 12).to_le_bytes());
+        raw.extend(b"WAVEfmt ");
+        raw.extend(40u32.to_le_bytes());
+        raw.extend([0xFE, 0xFF, 6, 0]);
+        raw.extend(rate.to_le_bytes());
+        raw.extend((rate * 12).to_le_bytes());
+        raw.extend([12, 0, 16, 0, 22, 0, 16, 0, 0x3F, 0, 0, 0]);
+        raw.extend([
+            1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71,
+        ]);
+        raw.extend(b"data");
+        raw.extend((n * 12).to_le_bytes());
+        for _ in 0..n {
+            for s in [0i16, 0, 10000, 0, 0, 0] {
+                raw.extend(s.to_le_bytes());
+            }
+        }
+        let p = std::env::temp_dir().join(format!("mssb-surround-{}.wav", std::process::id()));
+        fs::write(&p, raw).unwrap();
+        let got = load(&p);
+        let _ = fs::remove_file(&p);
+        let (l, r, _) = got.unwrap();
+        assert_eq!((l[100], r[100]), (7071, 7071));
     }
 
     #[test]

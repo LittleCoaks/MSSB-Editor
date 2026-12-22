@@ -35,7 +35,7 @@
   async function load(id: number, fresh: boolean) {
     const my = ++seq
     err = ''; loadingDetail = true
-    if (fresh) { d = null; bank = ''; pose = undefined; modelRole = '' }
+    if (fresh) { d = null; variant = undefined; bank = ''; pose = undefined; modelRole = '' }
     try {
       const x = await api.character(id)
       if (my !== seq) return
@@ -111,17 +111,21 @@
   let ok = $state(false)
   async function loadSlots() { try { const r = await api.characters(); slots = r.slots; editable = r.editable } catch (e: any) { msg = e.message } }
   $effect(() => { if (showClone) loadSlots() })
+  async function reread() {
+    await app.cloned(); await loadSlots()
+    if (openId !== null) await load(openId, true)
+  }
   async function clone() {
     busy = true; msg = 'cloning… (copying the character files takes a few seconds)'; ok = false
     try {
       const r = await api.cloneCharacter(source, target, copy)
       msg = `${r.target_name} now plays as ${r.source_name}: ${r.copied} files copied, ${r.shared} descriptors shared.`
-      ok = true; await app.edited(); await loadSlots()
+      ok = true; await reread()
     } catch (e: any) { msg = e.message } finally { busy = false }
   }
   async function restore(slot: number) {
     busy = true; msg = 'restoring…'; ok = false
-    try { await api.restoreCharacter(slot); msg = `Slot ${slot} restored.`; ok = true; await app.edited(); await loadSlots() } catch (e: any) { msg = e.message } finally { busy = false }
+    try { await api.restoreCharacter(slot); msg = `Slot ${slot} restored.`; ok = true; await reread() } catch (e: any) { msg = e.message } finally { busy = false }
   }
   const cloned = $derived(slots.filter(s => s.clone_of !== null))
   const secs = (s: number) => s >= 1 ? s.toFixed(2) + ' s' : Math.round(s * 1000) + ' ms'
@@ -234,7 +238,7 @@
         <table>
           <thead><tr><th>what</th><th>for</th><th>type</th><th>size</th><th></th></tr></thead>
           <tbody>
-            {#each fileRows as r (r.first.entry)}
+            {#each fileRows as r (`${r.first.role}|${r.first.size}|${r.first.slot}`)}
               <tr>
                 <td><a href={to('file', r.first.entry)}>{r.first.role}</a>{#if changed(r.entries)} <span class="dot" title="changed"></span>{/if}</td>
                 <td class="dim">{r.first.slot === null ? '' : d.variants.find(v => v.slot === r.first.slot)?.name ?? `slot ${r.first.slot}`}</td>

@@ -8,7 +8,7 @@
   let err = $state('')
   let confirming = $state(false)
 
-  const files = $derived(app.modified.map(id => {
+  const files = $derived(app.editedFiles.map(id => {
     const e = app.entries.get(id) ?? null
     return {
       id,
@@ -21,7 +21,8 @@
     const t = app.tables.find(x => x.key === k) ?? null
     return { key: k, name: t ? (t.title ?? t.name) : k, group: t?.group ?? '' }
   }))
-  const any = $derived(files.length + tables.length > 0)
+  const clones = $derived(app.clones)
+  const any = $derived(app.changes > 0)
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
   // Runs one restore, then reads the changes again.
@@ -33,21 +34,33 @@
     } catch (e: any) { err = e.message } finally { busy = false }
   }
 
-  // Restores every file and table. One that fails is counted, and the rest still run.
+  const undoClone = (slot: number) => async () => { await api.restoreCharacter(slot); await app.cloned() }
+
+  // Restores everything. One that fails is left in the list, and the rest still run.
   async function restoreAll() {
     busy = true; err = ''
-    let failed = 0
-    const ids = [...app.modified], keys = [...app.modifiedTables]
-    for (const id of ids) {
-      try { await api.restoreEntry(id) } catch { failed++ }
+    const hadClones = app.clones.length > 0
+    let why = ''
+    const attempt = async (fn: () => Promise<unknown>) => { try { await fn() } catch (e: any) { why = e.message } }
+    for (const id of [...app.editedFiles]) {
+      // restoring a file restores its second copy too, so that one can be done already
+      let left = [id]
+      await attempt(async () => { left = (await api.modified()).edited })
+      if (left.includes(id)) await attempt(() => api.restoreEntry(id))
     }
-    for (const k of keys) {
-      try { await api.restoreTable(k) } catch { failed++ }
+    for (const k of [...app.modifiedTables]) await attempt(() => api.restoreTable(k))
+    // a clone that another one uses can only go after it
+    let slots = app.clones.map(c => c.slot)
+    for (let n = -1; slots.length && slots.length !== n;) {
+      n = slots.length
+      const left: number[] = []
+      for (const s of slots) { try { await api.restoreCharacter(s) } catch (e: any) { left.push(s); why = e.message } }
+      slots = left
     }
-    try { await app.edited() } catch (e: any) { err = e.message }
+    await attempt(() => (hadClones ? app.cloned() : app.edited()))
     busy = false
     confirming = false
-    if (failed) err = `${plural(failed, 'change', 'changes')} could not be restored.`
+    if (app.changes) err = `${plural(app.changes, 'change', 'changes')} could not be restored. ${why}`
   }
 </script>
 
@@ -55,7 +68,7 @@
   <div class="pagehead">
     <div>
       <h1>Changes</h1>
-      {#if any}<p class="dim">{plural(files.length, 'file', 'files')} and {plural(tables.length, 'table of values', 'tables of values')} changed.</p>{/if}
+      {#if any}<p class="dim">{plural(files.length, 'file', 'files')} and {plural(tables.length, 'table of values', 'tables of values')} changed{clones.length ? `, ${plural(clones.length, 'character cloned', 'characters cloned')}` : ''}.</p>{/if}
     </div>
     {#if any}
       <div class="row">
@@ -87,6 +100,24 @@
                 <td class="dim">{f.owner}</td>
                 <td class="dim">{f.kind}</td>
                 <td><button class="danger" onclick={() => run(() => api.restoreEntry(f.id))} disabled={busy}>Restore</button></td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </section>
+    {/if}
+
+    {#if clones.length}
+      <section class="block">
+        <h2>Cloned characters</h2>
+        <table>
+          <thead><tr><th>Slot</th><th>Plays as</th><th></th></tr></thead>
+          <tbody>
+            {#each clones as c (c.slot)}
+              <tr>
+                <td>{c.name}</td>
+                <td>{c.clone_of_name}</td>
+                <td><button class="danger" onclick={() => run(undoClone(c.slot))} disabled={busy}>Restore</button></td>
               </tr>
             {/each}
           </tbody>

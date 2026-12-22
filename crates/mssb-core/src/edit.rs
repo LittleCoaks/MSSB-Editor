@@ -120,7 +120,7 @@ impl Ref {
         )
     }
 
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         json!({"module": self.module, "section": self.section, "addr": self.addr})
     }
 
@@ -245,6 +245,16 @@ pub(crate) fn write_at(path: &Path, off: u64, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Writes a file through a temporary one beside it, so a write cut short leaves the old file.
+pub(crate) fn write_whole(path: &Path, data: &[u8]) -> Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let tmp = path.with_file_name(name);
+    fs::write(&tmp, data).with_context(|| format!("writing {}", tmp.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))?;
+    Ok(())
+}
+
 /// Where the editor's overrides file is, or `None` without an extracted folder.
 pub fn overrides_path(game: &Game) -> Option<PathBuf> {
     game.files_dir
@@ -358,8 +368,7 @@ impl Editor {
         }
         if !missing.is_empty() {
             return edit_error(format!(
-                "editing needs {} in the game folder (run `python -m zzzzdat dump --only ZZZZ.dat,aaaa.dat` \
-                 or use Prepare for editing)",
+                "editing needs {} in the game folder (use Prepare for editing on the Game page)",
                 missing.join(", ")
             ));
         }
@@ -412,7 +421,7 @@ impl Editor {
     }
 
     pub(crate) fn save(&self) -> Result<()> {
-        fs::write(&self.journal_path, dump_indent1(&self.journal)?)?;
+        write_whole(&self.journal_path, dump_indent1(&self.journal)?.as_bytes())?;
         let mut ov = Map::new();
         for (k, v) in &self.journal {
             if k.starts_with('_') {
@@ -423,7 +432,7 @@ impl Editor {
             }
         }
         if let Some(p) = overrides_path(&self.game) {
-            fs::write(p, dump_indent1(&ov)?)?;
+            write_whole(&p, dump_indent1(&ov)?.as_bytes())?;
         }
         Ok(())
     }
@@ -487,11 +496,6 @@ impl Editor {
         let (rel, _) = self.rel_bytes(&r.module)?;
         let o = Self::rel_section_offset(&rel, &r.module, &r.section, r.addr, 16)?;
         Ok(slice16(&rel, o))
-    }
-
-    /// Writes one 16-byte descriptor, repacking its REL when it is in one.
-    pub(crate) fn write_descriptor(&mut self, r: &Ref, record: &[u8]) -> Result<()> {
-        self.write_descriptors(&[(r.clone(), record.to_vec())])
     }
 
     /// Writes many descriptors, repacking each REL once.
@@ -728,10 +732,21 @@ impl Editor {
         } else {
             new_data.to_vec()
         };
+        let in_aram = refs.iter().any(|r| {
+            r.module == "dol"
+                && self
+                    .layout
+                    .relative_tables()
+                    .iter()
+                    .any(|(tva, count, _)| *tva <= r.addr && r.addr < tva + count * 16)
+        });
         let key = e.id.to_string();
-        if !self.journal.contains_key(&key) {
-            // first edit: back up descriptors and the original bytes
-            let orig_raw = read_at(&self.archive, e.offset, e.disc_size as usize)?;
+        let journal_before = self.journal.get(&key).cloned();
+        if journal_before.is_none() {
+            // first edit: back up descriptors and the original bytes, with the room after
+            // them, which a longer file in the same place writes over
+            let span = slot_span(e.disc_size, in_aram);
+            let orig_raw = read_at(&self.archive, e.offset, span as usize)?;
             fs::write(self.backup_dir.join(format!("{}.bin", e.id)), &orig_raw)?;
             let mut descs = Map::new();
             for r in &refs {
@@ -753,14 +768,6 @@ impl Editor {
             )
         };
         let blob_len = blob.len() as u64;
-        let in_aram = refs.iter().any(|r| {
-            r.module == "dol"
-                && self
-                    .layout
-                    .relative_tables()
-                    .iter()
-                    .any(|(tva, count, _)| *tva <= r.addr && r.addr < tva + count * 16)
-        });
         let span = slot_span(orig_disc, in_aram);
         if blob_len > span && in_aram {
             return edit_error(format!(
@@ -779,15 +786,40 @@ impl Editor {
             p.resize((blob_len.div_ceil(SECTOR) * SECTOR) as usize, 0);
             (offset, p)
         };
-        write_at(&self.archive, offset, &payload)?;
+        // what this write covers, to put back if it can't be finished
+        let bytes_before = read_at(&self.archive, offset, payload.len())?;
+        let mut writes = Vec::new();
+        let mut records_before = Vec::new();
         for r in &refs {
             let rec = self.record(e, r, offset, blob_len, new_data.len() as u64)?;
-            self.write_descriptor(r, &rec)?;
+            writes.push((r.clone(), rec.to_vec()));
+            records_before.push((r.clone(), self.read_descriptor(r)?));
         }
         let current = json!({"offset": offset, "disc_size": blob_len, "size": new_data.len()});
         if let Some(Value::Object(entry)) = self.journal.get_mut(&key) {
             entry.insert("current".to_string(), current);
         }
+        // the journal goes first, so the original is on record if the write is cut short
+        self.save()?;
+        let wrote = write_at(&self.archive, offset, &payload)
+            .and_then(|()| self.write_descriptors(&writes));
+        if let Err(err) = wrote {
+            let undone = write_at(&self.archive, offset, &bytes_before)
+                .and_then(|()| self.write_descriptors(&records_before));
+            // while anything is half written the journal keeps the entry, so Restore can finish
+            if undone.is_ok() {
+                match journal_before {
+                    Some(v) => self.journal.insert(key, v),
+                    None => self.journal.shift_remove(&key),
+                };
+                for r in refs.iter().filter(|r| r.module != "dol") {
+                    self.maybe_unbackup_rel(&r.module)?;
+                }
+            }
+            self.save()?;
+            return Err(err);
+        }
+        // a REL packed for the first time has its backup on record now
         self.save()?;
         e.offset = offset;
         e.disc_size = blob_len;
@@ -864,6 +896,7 @@ impl Editor {
             .iter()
             .map(Ref::from_json)
             .collect::<Result<Vec<Ref>>>()?;
+        let mut writes = Vec::new();
         for r in &refs {
             let k = r.key();
             let desc = entry
@@ -871,8 +904,9 @@ impl Editor {
                 .and_then(|d| d.get(k.as_str()))
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow!("journal entry {key} has no descriptor for {k}"))?;
-            self.write_descriptor(r, &unhex(desc)?)?;
+            writes.push((r.clone(), unhex(desc)?));
         }
+        self.write_descriptors(&writes)?;
         self.journal.shift_remove(&key);
         for r in &refs {
             if r.module != "dol" {

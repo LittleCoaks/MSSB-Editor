@@ -421,6 +421,23 @@ fn triple(flags_size: u32, offset: u32, disc_size: u32) -> String {
 /// from the original, and `out/disc_files.txt` for the changed disc files.
 /// Each is rewritten only when its contents change.
 pub fn pack(disc: &Path, manifest: &Path, assets: &Path, hashes: &Path, out: &Path) -> Result<()> {
+    let r = write_pack(disc, manifest, assets, hashes, out);
+    if r.is_err() {
+        // a build must not go on with what the last pack wrote
+        for old in ["zzzz.patch", "records.txt"] {
+            let _ = fs::remove_file(out.join(old));
+        }
+    }
+    r
+}
+
+fn write_pack(
+    disc: &Path,
+    manifest: &Path,
+    assets: &Path,
+    hashes: &Path,
+    out: &Path,
+) -> Result<()> {
     let m = load_manifest(manifest)?;
     let vanilla = load_hashes(hashes)?;
     fs::create_dir_all(out)?;
@@ -565,7 +582,7 @@ pub fn read_patch(path: &Path) -> Result<Vec<(u64, Vec<u8>)>> {
         );
     }
     let n = u32::from_be_bytes(d[8..12].try_into().unwrap()) as usize;
-    let mut out = Vec::with_capacity(n);
+    let mut out = Vec::new();
     let mut p = 12;
     for _ in 0..n {
         if p + 16 > d.len() {
@@ -574,7 +591,7 @@ pub fn read_patch(path: &Path) -> Result<Vec<(u64, Vec<u8>)>> {
         let off = u64::from_be_bytes(d[p..p + 8].try_into().unwrap());
         let len = u64::from_be_bytes(d[p + 8..p + 16].try_into().unwrap()) as usize;
         p += 16;
-        if p + len > d.len() {
+        if len > d.len() - p {
             bail!("{}: truncated", path.display());
         }
         out.push((off, d[p..p + len].to_vec()));

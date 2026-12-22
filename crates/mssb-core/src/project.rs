@@ -244,7 +244,8 @@ impl Project {
             ));
         }
         let tmp = tmp_beside(&dst);
-        fs::copy(&b, &tmp)?;
+        // written, not copied: a copy keeps the old date, and a build may go by dates
+        fs::write(&tmp, fs::read(&b)?)?;
         fs::rename(&tmp, &dst)?;
         e.size = fs::metadata(&dst)?.len();
         Ok(())
@@ -256,7 +257,9 @@ impl Project {
         let Some(sha) = self.original.get(path) else {
             return Ok(());
         };
-        if b.exists() || !dst.exists() || sha1_file(dst)? != *sha {
+        // a copy that isn't the original was cut short, so it is made again
+        let kept = b.exists() && sha1_file(&b)? == *sha;
+        if kept || !dst.exists() || sha1_file(dst)? != *sha {
             return Ok(());
         }
         if let Some(parent) = b.parent() {

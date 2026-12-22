@@ -29,7 +29,16 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let req = http::Req::from_http(request);
     let range = req.headers.get("range").cloned();
     if req.path.starts_with("/api/") {
-        let resp = routes::dispatch(app_ctx(), &req).unwrap_or_else(|e| http::Resp::error(&e));
+        // without an answer the page would wait forever
+        let run = std::panic::AssertUnwindSafe(|| routes::dispatch(app_ctx(), &req));
+        let resp = std::panic::catch_unwind(run)
+            .unwrap_or_else(|_| {
+                Err(http::ApiError::new(
+                    500,
+                    "something went wrong in the editor",
+                ))
+            })
+            .unwrap_or_else(|e| http::Resp::error(&e));
         return resp.into_http(range.as_deref());
     }
     // the built UI, with index.html for the page itself

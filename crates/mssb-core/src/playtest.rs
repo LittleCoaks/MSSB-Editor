@@ -118,9 +118,14 @@ fn configured_emulator(cfg: &Map<String, Value>) -> Option<PathBuf> {
     }
 }
 
-/// The configured emulator, else the first candidate that is a file.
+/// The configured emulator, else the first candidate that is a file. A configured one that
+/// has been moved is still named when nothing else is found.
 fn emulator_in(cfg: &Map<String, Value>, candidates: &[PathBuf]) -> Option<PathBuf> {
-    configured_emulator(cfg).or_else(|| candidates.iter().find(|p| p.is_file()).cloned())
+    let set = configured_emulator(cfg);
+    set.clone()
+        .filter(|p| p.is_file())
+        .or_else(|| candidates.iter().find(|p| p.is_file()).cloned())
+        .or(set)
 }
 
 /// The configured Dolphin/Rio, else the first one found where it usually is.

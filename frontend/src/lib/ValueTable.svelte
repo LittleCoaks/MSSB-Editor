@@ -63,10 +63,12 @@
     if (!d || bad || !pending.length) return
     const changes: Record<number, number> = {}
     for (const p of pending) changes[p.i] = p.n as number
+    const k = key_
     busy = true; err = ''
     try {
-      d = await api.saveTable(key_, changes)
-      drafts = {}
+      const r = await api.saveTable(k, changes)
+      // another table can be open by now
+      if (k === key_) { d = r; drafts = {} }
       await app.edited()
     } catch (e: any) { err = e.message } finally { busy = false }
   }
@@ -76,8 +78,9 @@
   async function restore() {
     busy = true; err = ''
     try {
-      d = await api.restoreTable(key_)
-      drafts = {}
+      const k = key_
+      const r = await api.restoreTable(k)
+      if (k === key_) { d = r; drafts = {} }
       await app.edited()
     } catch (e: any) { err = e.message } finally { busy = false }
   }
@@ -110,7 +113,7 @@
   {:else if t.editable && !t.locked.includes(i)}
     <input type="number" class="num" class:edited={m === 'edited'} class:bad={m === 'bad'}
       value={drafts[i] ?? fmt(v)} oninput={(e) => (drafts[i] = e.currentTarget.value)}
-      aria-invalid={m === 'bad'} title={m === 'bad' ? 'Type a number' : undefined} />
+      disabled={busy} aria-invalid={m === 'bad'} title={m === 'bad' ? 'Type a number' : undefined} />
   {:else}
     <span class="num">{fmt(v)}</span>
   {/if}

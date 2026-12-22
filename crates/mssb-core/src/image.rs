@@ -207,8 +207,10 @@ fn decode_rows(data: &[u8], h: usize, stride: usize) -> Result<Vec<u8>> {
     let mut reader = decoder
         .read_info()
         .map_err(|e| anyhow!("PNG image data is unreadable: {e}"))?;
+    // far past any texture: a tiny file can claim gigabytes
     let size = reader
         .output_buffer_size()
+        .filter(|&n| n <= 1 << 30)
         .ok_or_else(|| anyhow!("PNG image is too large"))?;
     let mut buf = vec![0u8; size];
     reader

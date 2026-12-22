@@ -18,7 +18,11 @@
   let saveMsg = $state('')
   let stop: AbortController | null = null
 
-  async function load() { info = await api.music(); if (!track && info.tracks.length) track = info.tracks[0].file }
+  let loadErr = $state('')
+  async function load() {
+    try { info = await api.music(); loadErr = '' } catch (e: any) { loadErr = e.message; return }
+    if (!track && info.tracks.length) track = info.tracks[0].file
+  }
   onMount(load)
 
   function chose(f: File | null, p: string | null) { file = f; filePath = p; step = 2; job = null }
@@ -88,8 +92,9 @@
 
 <div class="page">
   <h1>Music</h1>
+  {#if loadErr}<div class="card warn">{loadErr}</div>{/if}
   {#if !info}
-    <div class="dim">loading…</div>
+    {#if !loadErr}<div class="dim">loading…</div>{/if}
   {:else if !info.root}
     <div class="card warn">Your game is view only (a disc image). <a href={to('settings')}>Extract it to a folder</a> to replace music. You can still listen below.</div>
   {/if}

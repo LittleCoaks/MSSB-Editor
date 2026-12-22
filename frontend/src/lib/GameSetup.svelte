@@ -40,7 +40,7 @@
       const { job } = await api.indexGame()
       indexJob = await pollJob(job, api.job, j => (indexJob = j))
       if (indexJob.state === 'done') await app.refresh()
-    } catch (e: any) { msg = e.message }
+    } catch (e: any) { msg = e.message; indexJob = null }
   }
 
   async function use(p: string) {

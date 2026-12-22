@@ -61,6 +61,16 @@ fn restore_one(st: &mut Store, id: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Draws the changed files' pictures again. A file whose picture can't be drawn is still
+/// changed, so that is no failure of the change.
+fn new_thumbs(st: &Store, ids: &[u64]) {
+    for i in ids {
+        if let Ok(e) = st.get(&i.to_string()) {
+            let _ = st.thumb_png(e, true);
+        }
+    }
+}
+
 /// Replaces an entry together with its identical copies: all of them change, or none.
 pub(super) fn replace_all(
     ctx: &Ctx,
@@ -81,21 +91,25 @@ pub(super) fn replace_all(
             Ok(r) if i == id => result = Some(r),
             Ok(_) => {}
             Err(e) => {
+                // every one is put back, whatever happens to the others
+                let mut back = Ok(());
                 for (k, old) in done {
-                    if modified.contains(&k) {
-                        replace_one(st, k, &old)?;
+                    let r = if modified.contains(&k) {
+                        replace_one(st, k, &old).map(|_| ())
                     } else {
-                        restore_one(st, k)?;
-                    }
+                        restore_one(st, k)
+                    };
+                    back = back.and(r);
                 }
-                return Err(e);
+                return Err(match back {
+                    Ok(()) => e,
+                    Err(b) => e.context(format!("a copy could not be put back: {b:#}")),
+                });
             }
         }
         done.push((i, before));
     }
-    for i in ids {
-        st.thumb_png(st.get(&i.to_string())?, true)?;
-    }
+    new_thumbs(st, &ids);
     ctx.invalidate();
     result.ok_or_else(|| anyhow::anyhow!("entry {id} was not replaced"))
 }
@@ -127,25 +141,17 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     for &i in &ids {
         restore_one(st, i)?;
     }
-    for i in ids {
-        st.thumb_png(st.get(&i.to_string())?, true)?;
-    }
+    new_thumbs(st, &ids);
     ctx.invalidate();
     Resp::json(&json!({ "ok": true }))
 }
 
-/// Python's `form.get("resize", (None, b""))[1] in (b"1", b"true", "1", "true")`.
-/// For a file part that is its bytes; for a text part Python indexes the text
-/// at 1, which raises IndexError on a single character.
-fn resize_field(form: &std::collections::HashMap<String, Field>) -> Result<bool, ApiError> {
+/// Whether the form's `resize` field is on.
+fn resize_field(form: &std::collections::HashMap<String, Field>) -> bool {
     match form.get("resize") {
-        None => Ok(false),
-        Some(Field::File { data, .. }) => Ok(data == b"1" || data == b"true"),
-        Some(Field::Text(s)) => match s.chars().nth(1) {
-            None => Err(ApiError::new(500, "IndexError: string index out of range")),
-            // a single character never equals "1" or "true" except the "1"
-            Some(c) => Ok(c == '1'),
-        },
+        None => false,
+        Some(Field::File { data, .. }) => data == b"1" || data == b"true",
+        Some(Field::Text(s)) => s == "1" || s == "true",
     }
 }
 
@@ -160,7 +166,7 @@ pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let mut w = ctx.write();
     let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
     let id = id_of(st, p.str("id"))?;
-    let resize = req.flag("resize") || resize_field(&form)?;
+    let resize = req.flag("resize") || resize_field(&form);
     let (data, info) = {
         let e = st.get(&id.to_string())?;
         let original = st.data(e)?;
@@ -184,9 +190,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resize_flag_reads_like_the_python() {
+    fn resize_flag() {
         let mut form = HashMap::new();
-        assert_eq!(resize_field(&form).ok(), Some(false));
+        assert!(!resize_field(&form));
         form.insert(
             "resize".to_string(),
             Field::File {
@@ -194,13 +200,10 @@ mod tests {
                 data: b"1".to_vec(),
             },
         );
-        assert_eq!(resize_field(&form).ok(), Some(true));
-        form.insert("resize".to_string(), Field::Text("1".into()));
-        // a one-character text value has no second character: Python raises IndexError
-        assert_eq!(resize_field(&form).map_err(|e| e.status).err(), Some(500));
-        form.insert("resize".to_string(), Field::Text("a1".into()));
-        assert_eq!(resize_field(&form).ok(), Some(true));
-        form.insert("resize".to_string(), Field::Text("true".into()));
-        assert_eq!(resize_field(&form).ok(), Some(false));
+        assert!(resize_field(&form));
+        for (text, on) in [("1", true), ("true", true), ("0", false), ("", false)] {
+            form.insert("resize".to_string(), Field::Text(text.into()));
+            assert_eq!(resize_field(&form), on, "{text:?}");
+        }
     }
 }

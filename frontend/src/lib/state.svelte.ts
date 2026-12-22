@@ -1,4 +1,4 @@
-import { api, friendlyName, setCatalogNames, type Catalog, type EntrySummary, type GameInfo, type RosterEntry, type StadiumEntry, type TableInfo, type UpdateInfo } from './api'
+import { api, friendlyName, setCatalogNames, type SlotInfo, type Catalog, type EntrySummary, type GameInfo, type RosterEntry, type StadiumEntry, type TableInfo, type UpdateInfo } from './api'
 import { to } from './router.svelte'
 
 /** What a file belongs to: a character, a stadium or a kind of thing, with its page. */
@@ -14,7 +14,9 @@ class AppState {
   tables = $state.raw<TableInfo[]>([])
   loading = $state(true)
   error = $state('')
-  modified = $state<number[]>([])          // changed files
+  modified = $state<number[]>([])          // files that differ from the original, by an edit or a clone
+  editedFiles = $state<number[]>([])       // the ones edited, each restored on its own
+  clones = $state<SlotInfo[]>([])          // character slots that play as another character
   modifiedTables = $state<string[]>([])    // changed tables of game values
   version = $state(0)                      // goes up after an edit, so images reload
   update = $state<UpdateInfo | null>(null) // version and the last release check
@@ -39,6 +41,7 @@ class AppState {
         const [idx, cat, ros, sta, tab, mod] = await Promise.all([api.index(), api.catalog(),
           api.roster().catch(() => ({ characters: [] })), api.stadiums().catch(() => ({ stadiums: [] })),
           api.tables().catch(() => ({ tables: [] as TableInfo[] })), api.modified()])
+        if (idx.error) throw new Error(idx.error)
         this.entries = new Map(idx.entries.map(e => [e.id, e]))
         this.archiveSize = idx.archive_size
         this.catalog = cat
@@ -46,12 +49,11 @@ class AppState {
         this.roster = ros.characters
         this.stadiums = sta.stadiums
         this.tables = tab.tables
-        this.modified = mod.ids
-        this.modifiedTables = mod.tables ?? []
+        this.setModified(mod)
         this.findOwners()
       } else {
         this.entries = new Map(); this.catalog = null; this.roster = []; this.stadiums = []; this.tables = []
-        this.modified = []; this.modifiedTables = []
+        this.setModified({ ids: [], edited: [], tables: [], clones: [] })
       }
     } catch (e: any) {
       this.error = String(e.message ?? e)
@@ -64,9 +66,24 @@ class AppState {
   async edited() {
     const [idx, mod] = await Promise.all([api.index(), api.modified()])
     this.entries = new Map(idx.entries.map(e => [e.id, e]))
-    this.modified = mod.ids
-    this.modifiedTables = mod.tables ?? []
+    this.setModified(mod)
     this.version++
+  }
+
+  /** After a clone is made or undone: files changed hands, so the characters are read again too. */
+  async cloned() {
+    const [cat, ros] = await Promise.all([api.catalog(), api.roster()])
+    this.catalog = cat
+    this.roster = ros.characters
+    await this.edited()
+    this.findOwners()
+  }
+
+  private setModified(m: { ids: number[]; edited: number[]; tables: string[]; clones: SlotInfo[] }) {
+    this.modified = m.ids
+    this.editedFiles = m.edited
+    this.modifiedTables = m.tables
+    this.clones = m.clones
   }
 
   private findOwners() {
@@ -93,7 +110,7 @@ class AppState {
   /** The character or stadium a file belongs to, if it has one. */
   ownerOf(e: EntrySummary): Owner | null { return this.owners.get(e.id) ?? null }
   nameOf(e: EntrySummary): string { return friendlyName(e) }
-  get changes() { return this.modified.length + this.modifiedTables.length }
+  get changes() { return this.editedFiles.length + this.modifiedTables.length + this.clones.length }
   /** Whether files can be replaced in the open game as it is now. */
   get canEdit() { return !!this.game?.edit_ready }
 }

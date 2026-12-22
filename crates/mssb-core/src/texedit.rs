@@ -116,7 +116,7 @@ pub fn encode_texture(t: &Texture, rgba: &[u8], w: usize, h: usize) -> Result<En
     let mut tlut = None;
     let mut pal: Option<Vec<Rgba>> = None;
     if matches!(t.fmt, gx::GX_TF_C4 | gx::GX_TF_C8 | gx::GX_TF_C14X2) {
-        if t.tlut_count == 0 {
+        if t.tlut_count == 0 || t.tlut_offset == 0 {
             bail!("this palette texture has no palette to write");
         }
         let p = gx::make_palette(&pix, t.fmt, t.tlut_fmt, t.tlut_count)?;

@@ -623,6 +623,9 @@ fn resample_poly(x: &[i32], src: u32, dst: u32) -> Result<Vec<i32>> {
     if g == 0 {
         bail!("sample rate must be positive");
     }
+    if src > 768_000 {
+        bail!("the file says it has {src} samples a second, which can't be right");
+    }
     let l = (u64::from(dst) / g) as usize;
     let m = (u64::from(src) / g) as usize;
     if m == 0 {

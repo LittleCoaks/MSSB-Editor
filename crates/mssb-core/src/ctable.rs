@@ -70,9 +70,10 @@ fn is_word(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
-/// The names of the data a file defines, each with the place its initializer starts.
+/// The names of the data a file defines, each with the place its initializer starts. A name
+/// defined twice (under `#if` and `#else`) is left out: only the build knows which one counts.
 fn definitions(code: &[u8]) -> HashMap<String, usize> {
-    let mut out = HashMap::new();
+    let mut out: HashMap<String, Option<usize>> = HashMap::new();
     let mut line = 0;
     while line < code.len() {
         let next = (line..code.len())
@@ -83,13 +84,15 @@ fn definitions(code: &[u8]) -> HashMap<String, usize> {
             let stop = (line..code.len()).find(|&k| matches!(code[k], b'=' | b';' | b'{'));
             if let Some(eq) = stop.filter(|&k| code[k] == b'=') {
                 if let Some((name, _)) = declared(code, line, eq) {
-                    out.entry(name).or_insert(eq + 1);
+                    out.entry(name)
+                        .and_modify(|e| *e = None)
+                        .or_insert(Some(eq + 1));
                 }
             }
         }
         line = next;
     }
-    out
+    out.into_iter().filter_map(|(k, v)| Some((k, v?))).collect()
 }
 
 /// The name in `E(u8, CHAR_ID) name[3][2] =`: the last word before the brackets.
@@ -344,7 +347,17 @@ u8 iffy[2] = {
     1,
 #endif
 };
+#if 1
+u8 twice[1] = { 1 };
+#else
+u8 twice[1] = { 2 };
+#endif
 ";
+
+    #[test]
+    fn a_table_defined_twice_is_left_alone() {
+        assert!(Source::new(SRC.into()).read("twice", &[1]).is_err());
+    }
 
     fn values(name: &str, dims: &[usize]) -> Vec<Option<f64>> {
         let get = |c: &Cell| match c {

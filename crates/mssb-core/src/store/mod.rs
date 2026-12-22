@@ -329,6 +329,21 @@ impl Store {
     /// Entries the editor moved, and cloned character slots (see clone.rs).
     pub fn apply_overrides(&mut self) -> Result<()> {
         let ov = edit::load_overrides(&self.game)?;
+        // clones are recorded by where the source's files were before any change
+        let entries = self.entries.iter().enumerate();
+        let stock: HashMap<u64, usize> = entries
+            .filter(|(_, e)| e.archive == "ZZZZ.dat")
+            .map(|(i, e)| (e.offset, i))
+            .collect();
+        self.move_changed(&ov);
+        self.clone_ids.clear();
+        self.apply_clones(&stock)?;
+        // a clone's own files can be changed as well
+        self.move_changed(&ov);
+        Ok(())
+    }
+
+    fn move_changed(&mut self, ov: &Map<String, Value>) {
         for e in self.entries.iter_mut() {
             if let Some(cur) = ov.get(&e.id.to_string()).filter(|v| v.is_object()) {
                 let num = |k: &str| cur.get(k).and_then(Value::as_u64);
@@ -340,8 +355,6 @@ impl Store {
                 }
             }
         }
-        self.clone_ids.clear();
-        self.apply_clones()
     }
 
     /// Kinds an older index did not know: the character stat file.
@@ -367,7 +380,7 @@ impl Store {
     }
 
     /// Reflects cloned slots in the index (see store.py apply_clones).
-    pub fn apply_clones(&mut self) -> Result<()> {
+    fn apply_clones(&mut self, stock: &HashMap<u64, usize>) -> Result<()> {
         let journal = edit::load_journal(&self.game)?;
         let Some(clones) = journal.get("_clones").and_then(Value::as_object) else {
             return Ok(());
@@ -381,6 +394,7 @@ impl Store {
                 by_off.insert(e.offset, i);
             }
         }
+        by_off.extend(stock);
         let mut by_ref: HashMap<String, usize> = HashMap::new();
         for (i, e) in self.entries.iter().enumerate() {
             for r in &e.refs {
@@ -405,7 +419,9 @@ impl Store {
                 let r = ref_of(x)?;
                 let key = r.split(' ').next().unwrap_or("").to_string();
                 if let Some(&i) = by_ref.get(&key) {
-                    self.entries[i].refs.retain(|r| !r.starts_with(&key));
+                    self.entries[i]
+                        .refs
+                        .retain(|r| r.split(' ').next() != Some(key.as_str()));
                 }
             }
             for x in &shared {
@@ -470,11 +486,32 @@ impl Store {
         let mut out: Vec<u64> = edit::load_overrides(&self.game)?
             .keys()
             .filter_map(|k| k.parse().ok())
+            // a journal from an older version can name files of a clone that is gone
+            .filter(|id| self.by_id(*id).is_some())
             .collect();
-        let mut clones: Vec<u64> = self.clone_ids.iter().copied().collect();
+        let new = |id: &&u64| !out.contains(id);
+        let mut clones: Vec<u64> = self.clone_ids.iter().filter(new).copied().collect();
         clones.sort_unstable();
         out.extend(clones);
         Ok(out)
+    }
+
+    /// The files a clone gave to a slot: copies, and stock files it wrote over.
+    pub fn clone_ids(&self) -> Vec<u64> {
+        self.clone_ids.iter().copied().collect()
+    }
+
+    /// The files changed by an edit of their own, not only by a clone.
+    pub fn edited_ids(&self) -> Result<Vec<u64>> {
+        let ids = self.modified_ids()?;
+        if self.project.is_some() {
+            return Ok(ids);
+        }
+        let ov = edit::load_overrides(&self.game)?;
+        Ok(ids
+            .into_iter()
+            .filter(|id| ov.contains_key(&id.to_string()))
+            .collect())
     }
 
     /// Drops cached data, info, thumbnails and media for an entry after it changed on disk.
@@ -496,7 +533,7 @@ impl Store {
             let _ = std::fs::remove_file(dir.join(format!("{id}.png")));
         }
         self.media.forget_where(|k| k == id);
-        self.models.forget_where(|k| k == id);
+        self.models.forget_all();
     }
 
     /// The streamed .adp music files on the disc, as synthetic entries (archive "disc").

@@ -761,6 +761,9 @@ pub fn parse_fst(fst: &[u8]) -> Result<BTreeMap<String, (u64, u64)>> {
         }
         let prefix = dirs.last().map(|d| d.1.clone()).unwrap_or_default();
         let name = name_at(name_off)?;
+        if !crate::fst::usable_name(&name) {
+            bail!("fst entry {i}: unusable name {name:?}");
+        }
         if flag != 0 {
             dirs.push((b as usize, format!("{prefix}{name}/")));
         } else {
@@ -967,7 +970,13 @@ impl Dumper<'_, '_> {
                     .reader
                     .read_into(offset + (size - left), &mut buf[..want])?;
                 if n == 0 {
-                    break; // the image ends early: write what there is
+                    // a short file would pass for a whole one the next time
+                    drop(f);
+                    let _ = fs::remove_file(&tmp);
+                    bail!(
+                        "the disc image ends before {} does: the image is incomplete",
+                        out.file_name().unwrap_or_default().to_string_lossy()
+                    );
                 }
                 f.write_all(&buf[..n])?;
                 left -= n as u64;

@@ -11,7 +11,8 @@
   let offset = $state(0)
   let bytes = $state<Uint8Array | null>(null)
   let busy = $state(false)
-  const CHUNK = 16384
+  // about 16 KB a page, in whole rows so the columns stay lined up
+  const page = $derived(Math.max(1, Math.floor(16384 / stride)) * stride)
 
   $effect(() => {
     const cur = entry
@@ -22,7 +23,7 @@
   async function load() {
     busy = true
     try {
-      const r = await api.hex(entry, offset, CHUNK)
+      const r = await api.hex(entry, offset, page)
       const m = r.hex.match(/../g) ?? []
       bytes = Uint8Array.from(m, x => parseInt(x, 16))
     } finally { busy = false }
@@ -30,6 +31,8 @@
   async function setStride(s: number) {
     if (!(s > 0)) return
     stride = s
+    offset -= offset % s
+    load()
     if (s % 4 === 0) info = await api.struct(entry, s)
   }
 
@@ -79,9 +82,9 @@
     <option value="auto">guess per column</option><option value="u8">bytes (hex)</option><option value="s16">s16</option><option value="u16">u16</option>
     <option value="s32">s32</option><option value="u32">u32</option><option value="f32">float</option></select></label>
   <span style="flex:1"></span>
-  <button disabled={offset === 0} onclick={() => { offset = Math.max(0, offset - CHUNK); load() }}>◀</button>
+  <button disabled={offset === 0} onclick={() => { offset = Math.max(0, offset - page); load() }}>◀</button>
   <input type="text" value={hex(offset)} style="width:110px" onkeydown={e => { if (e.key === 'Enter') { const v = parseInt((e.target as HTMLInputElement).value, 16) || 0; offset = Math.min(Math.max(0, v), size); offset -= offset % stride; load() } }}>
-  <button disabled={offset + CHUNK >= size} onclick={() => { offset += CHUNK; load() }}>▶</button>
+  <button disabled={offset + page >= size} onclick={() => { offset += page; load() }}>▶</button>
   <span class="dim">of {hex(size)}{busy ? ' · loading…' : ''}</span>
 </div>
 <p class="dim" style="margin:0 0 8px">Nothing in the game code has been matched to this file yet. The stride is where its bytes repeat, which is usually the record size of a table; the column guesses read each 4-byte column as floats when every row parses as one. Records that mix sizes will look misaligned.</p>

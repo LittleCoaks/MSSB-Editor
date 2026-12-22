@@ -65,7 +65,15 @@ pub fn rebuild_container(
     pad(&mut out);
     let mut new_offsets: HashMap<usize, usize> = HashMap::new();
     for s in sections {
-        let blob: Vec<u8> = match replaced.get(&s.index) {
+        // a prop pack lists some sections more than once: they stay one section
+        if new_offsets.contains_key(&s.offset) {
+            continue;
+        }
+        let new = sections
+            .iter()
+            .filter(|x| x.offset == s.offset)
+            .find_map(|x| replaced.get(&x.index));
+        let blob: Vec<u8> = match new {
             Some(b) => b.clone(),
             None => span(data, s.offset, s.offset + s.size).to_vec(),
         };
@@ -209,4 +217,35 @@ pub fn rebuild_texture_table(
         out[at..at + RECORD].copy_from_slice(&fields);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_section_listed_twice_stays_one() {
+        // slots: header size, A, B, A again
+        let mut data = vec![0u8; 96];
+        for (k, v) in [16u32, 32, 64, 32].iter().enumerate() {
+            data[k * 4..k * 4 + 4].copy_from_slice(&v.to_be_bytes());
+        }
+        let sec = |index, offset| Section {
+            index,
+            offset,
+            size: 32,
+            kind: "unknown",
+            textures: Vec::new(),
+            magic: 0,
+        };
+        let sections = [sec(0, 32), sec(1, 64), sec(2, 32)];
+        for changed in [0, 2] {
+            let new = HashMap::from([(changed, vec![7u8; 64])]);
+            let out = rebuild_container(&data, &sections, &new).unwrap();
+            let at = |k: usize| be_u32_at(&out, k * 4).unwrap() as usize;
+            assert_eq!(at(1), at(3));
+            assert_eq!(out[at(1)..at(1) + 64], [7u8; 64]);
+            assert_eq!(out.len(), 32 + 64 + 32);
+        }
+    }
 }

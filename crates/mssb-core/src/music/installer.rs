@@ -45,6 +45,14 @@ fn copy2(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `copy2` through a temporary file: a copy cut short must not pass for the original.
+fn copy_whole(src: &Path, dst: &Path) -> Result<()> {
+    let tmp = PathBuf::from(format!("{}.tmp", dst.display()));
+    copy2(src, &tmp)?;
+    fs::rename(&tmp, dst)?;
+    Ok(())
+}
+
 /// Copy the stock file aside once, the first time it is touched.
 ///
 /// Returns the backup path if one exists (or was just made), else None.
@@ -60,7 +68,7 @@ pub fn make_backup(root: &Path, filename: &str) -> Result<Option<PathBuf>> {
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent)?;
     }
-    copy2(&src, &dst)?;
+    copy_whole(&src, &dst)?;
     Ok(Some(dst))
 }
 
@@ -70,7 +78,7 @@ pub fn restore_backup(root: &Path, filename: &str) -> Result<()> {
     if !src.is_file() {
         return refuse(format!("No backup stored for {filename}"));
     }
-    copy2(&src, &tracks::snd_dir(root).join(filename))
+    copy_whole(&src, &tracks::snd_dir(root).join(filename))
 }
 
 /// `filecmp.cmp(a, b, shallow=False)`: same size and same bytes.

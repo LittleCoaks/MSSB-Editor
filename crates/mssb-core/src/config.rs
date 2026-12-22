@@ -231,7 +231,12 @@ pub fn save_config_at(path: &Path, cfg: &Map<String, Value>) -> Result<()> {
     let mut ser = serde_json::Serializer::with_formatter(&mut out, formatter);
     serde::Serialize::serialize(&Value::Object(cfg.clone()), &mut ser)
         .context("encoding config")?;
-    fs::write(path, out).with_context(|| format!("writing {}", path.display()))
+    // a file that can't be read is kept beside the new one, since its settings aren't in `cfg`
+    let old = fs::read_to_string(path).unwrap_or_default();
+    if !old.is_empty() && serde_json::from_str::<Map<String, Value>>(&old).is_err() {
+        let _ = fs::rename(path, path.with_extension("json.bad"));
+    }
+    crate::edit::write_whole(path, &out)
 }
 
 /// Writes the config file in the data folder. See [`save_config_at`].
@@ -316,6 +321,17 @@ mod tests {
         fs::write(&path, "[1, 2]").unwrap();
         assert!(load_config_at(&path).is_empty());
         assert!(load_config_at(&temp_file("missing.json")).is_empty());
+    }
+
+    #[test]
+    fn saving_over_a_bad_config_file_keeps_it() {
+        let path = temp_file("damaged.json");
+        fs::write(&path, "{\"game\": \"a.iso\"").unwrap();
+        save_config_at(&path, &Map::new()).unwrap();
+        assert!(fs::read_to_string(path.with_extension("json.bad"))
+            .unwrap()
+            .contains("a.iso"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
     }
 
     #[test]

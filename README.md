@@ -412,7 +412,8 @@ table, its glove index and its slot-table entry (body model and texture
 set) are rewritten to describe the source, so cloning a colour variant gives
 the recolour too. By default the 19 sub-files are copied to the end of
 ZZZZ.dat so the clone can be retextured on its own, and the rig is copied in
-place inside the ARAM chunk when the source fits the target's span (the
+place inside the ARAM chunk when the source fits the target's span and no
+other slot uses that rig (the
 chunk is packed tightly and loaded whole, so it cannot grow); the body
 model is copied in place as well when the target's own model has no other
 user and the source has no recolour, otherwise the clone shares the

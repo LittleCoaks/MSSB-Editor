@@ -112,7 +112,16 @@
       controls.update(); renderer.render(scene, camera); requestAnimationFrame(tick)
     }
     tick()
-    return () => { alive = false; renderer.dispose() }
+    return () => {
+      alive = false
+      scene.traverse(o => {
+        const m = o as THREE.Mesh
+        m.geometry?.dispose()
+        for (const mat of Object.values(m.userData?.mats ?? {}) as THREE.MeshBasicMaterial[]) { mat.map?.dispose(); mat.dispose() }
+      })
+      renderer.dispose()
+      renderer.forceContextLoss()   // a webview keeps only so many of these open
+    }
   })
 
   const LOOK: Record<string, string> = { arrowleft: 'left', arrowright: 'right', arrowup: 'up', arrowdown: 'down' }
@@ -201,9 +210,12 @@
   let lastParts = ''
   $effect(() => { const key = parts.join(','); if (entry !== lastEntry || key !== lastParts) { if (entry !== lastEntry) { bank = ''; variant = undefined; seq = []; seqOn = false } lastEntry = entry; lastParts = key; left = defaultPart('L'); right = defaultPart('R') } })
 
+  let loads = 0
   function load(e: number, s: number, b: string, p: string, v?: number, k?: number) {
+    const my = ++loads   // a slow answer to an earlier choice is dropped
     msg = 'loading…'
     new GLTFLoader().load(whole ? urls.scene(e) : urls.glb(e, s, b || undefined, p || undefined, v, k), g => {
+      if (my !== loads || !alive) return
       if (root) scene.remove(root)
       root = g.scene; scene.add(root)
       const tris = dress(root)
@@ -221,7 +233,7 @@
       else if (mixer) play(clip)
       reset()
       msg = `${Math.round(tris).toLocaleString()} triangles` + (g.animations.length ? ` · ${g.animations.length} animations` : '') + ' · drag to orbit, wheel to zoom, right-drag to pan · W/A/S/D flies (Q/E down/up), arrow keys turn, shift faster'
-    }, undefined, err => (msg = 'could not load model: ' + err))
+    }, undefined, err => { if (my === loads) msg = 'could not load model: ' + err })
   }
 
   // props drawn with the scene (a stadium's prop pack): each model loaded once, a copy stood at

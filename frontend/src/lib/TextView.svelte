@@ -8,6 +8,7 @@
   let { entry }: { entry: number } = $props()
   let strings = $state<TextString[] | null>(null)
   let hasFont = $state(false)
+  let err = $state('')
   let colours = $state<string[]>([])
   let filter = $state('')
   let showEmpty = $state(false)
@@ -18,14 +19,16 @@
   let searching = $state(false)
   $effect(() => {
     const cur = entry
-    strings = null; hits = null
+    strings = null; hits = null; err = ''
     api.text(cur).then(r => { if (cur === entry) { strings = r.strings; hasFont = r.font; colours = r.colours; if (!r.font) drawn = false } })
+      .catch((e: any) => { if (cur === entry) err = e.message })
   })
   $effect(() => {
     const q = filter.trim()
     if (!everywhere || q.length < 2) { hits = null; return }
     searching = true
-    const t = setTimeout(() => api.textSearch(q).then(r => { if (filter.trim() === q) { hits = r.matches; searching = false } }), 250)
+    const t = setTimeout(() => api.textSearch(q).then(r => { if (filter.trim() === q) { hits = r.matches; searching = false } })
+      .catch((e: any) => { if (filter.trim() === q) { err = e.message; searching = false } }), 250)
     return () => clearTimeout(t)
   })
   const shown = $derived.by(() => {
@@ -44,8 +47,9 @@
   const tagColour = (t: string) => { const i = ['', 'pink', 'gold', 'red', 'green', 'blue', 'dark red', 'teal', 'indigo', 'black'].indexOf(t); return i > 0 && colours[i] ? colours[i] : '' }
 </script>
 
+{#if err}<p class="warn">{err}</p>{/if}
 {#if !strings}
-  <div class="dim">loading…</div>
+  {#if !err}<div class="dim">loading…</div>{/if}
 {:else}
   <div class="row" style="margin-bottom:8px;flex-wrap:wrap">
     <input type="search" placeholder="find text or #" bind:value={filter} style="width:220px">

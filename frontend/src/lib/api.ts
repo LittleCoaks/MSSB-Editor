@@ -118,7 +118,7 @@ export const api = {
   musicRestore: (track: string) => j<{ ok: boolean }>('/api/music/restore?track=' + encodeURIComponent(track), { method: 'POST' }),
   musicRoot: (path: string) => j<{ root: string }>('/api/music/root?path=' + encodeURIComponent(path), { method: 'POST' }),
   musicInstall: (fd: FormData) => j<{ job: string }>('/api/music/install', { method: 'POST', body: fd }),
-  modified: () => j<{ ids: number[]; tables?: string[] }>('/api/modified'),
+  modified: () => j<{ ids: number[]; edited: number[]; tables: string[]; clones: SlotInfo[] }>('/api/modified'),
   uses: (id: number) => j<{ commit: string | null; uses: FileUse[] }>(`/api/entry/${id}/uses`),
   tables: () => j<{ version_ok: boolean; commit: string | null; tables: TableInfo[] }>('/api/tables'),
   table: (key: string) => j<TableData>('/api/table?key=' + encodeURIComponent(key)),

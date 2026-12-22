@@ -106,6 +106,11 @@ pub fn build(entries: &[Entry]) -> Vec<u8> {
     out
 }
 
+/// Whether a name from a disc can be a file's name here and stay inside the folder.
+pub fn usable_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':'])
+}
+
 /// Full path ("dir/sub/file") of every entry; the root is "".
 pub fn paths(entries: &[Entry]) -> Result<Vec<String>> {
     let mut res = vec![String::new(); entries.len()];
@@ -114,12 +119,7 @@ pub fn paths(entries: &[Entry]) -> Result<Vec<String>> {
         while stack.last().is_some_and(|(end, _)| *end <= i) {
             stack.pop();
         }
-        if e.name.is_empty()
-            || e.name == "."
-            || e.name == ".."
-            || e.name.contains('/')
-            || e.name.contains('\\')
-        {
+        if !usable_name(&e.name) {
             bail!("entry {i}: unusable name {:?}", e.name);
         }
         let prefix = stack.last().map(|(_, p)| p.as_str()).unwrap_or("");
