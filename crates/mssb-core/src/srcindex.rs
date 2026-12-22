@@ -30,7 +30,7 @@ pub struct SourceIndex {
 }
 
 /// One data symbol of the game and what the decomp says about it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Symbol {
     /// "dol", "game", "menus" or "debug".
     pub module: String,
@@ -45,7 +45,7 @@ pub struct Symbol {
     pub file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
-    /// f32, f64, s8, u8, s16, u16, s32 or u32. None for structs, pointers, enums and unknown types.
+    /// f32, f64, s8, u8, s16, u16, s32, u32, or char for text. None for structs, pointers, enums and unknown types.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ty: Option<String>,
     /// Array dimensions. Empty for a scalar.
@@ -654,7 +654,9 @@ fn canonical_type(tokens: &[&str], pointer: bool) -> Option<&'static str> {
     Some(match joined.as_str() {
         "f32" | "float" => "f32",
         "f64" | "double" => "f64",
-        "s8" | "char" | "signed char" => "s8",
+        // the decomp writes text as char and small numbers as s8
+        "char" => "char",
+        "s8" | "signed char" => "s8",
         "u8" | "unsigned char" => "u8",
         "s16" | "short" | "signed short" => "s16",
         "u16" | "unsigned short" => "u16",
@@ -668,7 +670,7 @@ fn canonical_type(tokens: &[&str], pointer: bool) -> Option<&'static str> {
 fn type_size(ty: &str) -> u64 {
     match ty {
         "f64" => 8,
-        "s8" | "u8" => 1,
+        "s8" | "u8" | "char" => 1,
         "s16" | "u16" => 2,
         _ => 4,
     }
