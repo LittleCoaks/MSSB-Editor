@@ -99,7 +99,7 @@ pub fn dump(out: Option<PathBuf>, only: Option<String>) -> Result<()> {
 fn where_text(r: &Replaced) -> String {
     match r {
         Replaced::Project(p) => format!(
-            "saved to {}; run `python build.py` in the checkout to put it in the ISO",
+            "saved to {}; run `python build.py` in the decomp folder to put it in the ISO",
             p.path
         ),
         Replaced::Disc(d) => format!(

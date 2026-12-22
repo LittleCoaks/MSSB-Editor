@@ -1,8 +1,8 @@
 # MSSB Editor
 
 Browse, view and extract the assets packed inside `ZZZZ.dat`, the 450 MB
-archive that holds nearly all of Mario Superstar Baseball's data, with editing
-and custom-music support on the roadmap. Every release of the game works: the
+archive that holds nearly all of Mario Superstar Baseball's data, and edit the
+music, textures, files, character stats and game values. Every release of the game works: the
 American (GYQE01), European (GYQP01) and Japanese (GYQJ01) discs and both
 kiosk demos - see [Versions of the game](#versions-of-the-game). The editor
 is a Tauri v2 desktop app written in Rust. Building it needs Rust and Node.js;
@@ -22,28 +22,29 @@ See [Format notes](#format-notes) below.
 ## The interface
 
 The UI is a Svelte + TypeScript app in `frontend/`, built into
-`frontend/dist` (not committed, so build it before the app). It is organised
-for people who are not reverse engineers:
+`frontend/dist` (not committed, so build it before the app). You browse by
+what a thing is, and never need to know which file it is in:
 
-- **Home** - game status in plain words and the three things people come for:
-  browse assets, change the music, movies & sounds.
-- **Browse assets** - every indexed file in one table with its offsets, sizes,
-  kind and the executable references it is loaded from, sortable and
-  filterable. The catalog narrows it: *Characters*, *Stadiums*, *Menus & UI*,
-  *Props*, *Movies*, *Music*, *Sounds*, *Everything else* and *Unused data*,
-  built from the community names, the model names inside the files and the
-  executable tables they are loaded from, then a second list for the group
-  within it (one character, one park). The detail panel has a 3D model tab,
-  texture gallery (with *Replace with PNG* on an extracted game), audio
-  player, details and hex.
-- **Audio** - two sub-tabs. *Music*: a three-step replace flow (pick a song,
-  choose the track, install) with the original always restorable. *Sound
-  effects*: every MusyX group (game sounds, then the 32 characters' voices)
-  down the side, and the picked group as one compact list - a row per sound
-  effect or per sample, a filter, and a single shared player (`/api/sounds`,
-  `SoundList.svelte`; a sound group's *Audio* tab in Browse assets is the
-  same list).
-- **Game** - drop / browse / explore to pick the ISO or folder, extract for editing.
+- **Home** - a tile for each kind of thing, and a shortcut to every character
+  and stadium.
+- **Characters**, **Stadiums**, **Objects** (balls, items and other models),
+  **Pictures** (every texture, filtered by owner, with multi-select download),
+  **Music**, **Sounds**, **Text** (searchable), **Movies** and **Game values**
+  - a gallery or list of each kind. A character's page has its model,
+  animations, colours, voices, stats and files together; a stadium's has the
+  park, its props and how the ball bounces there.
+- **All files** - every indexed file, as a folder tree under the decomp's
+  names, a sortable table with offsets and sizes, or a map of the archive.
+- **A file's page** - what the file holds (model, pictures, sound, text or
+  numbers), Download, Replace, Restore, and *Used by*: the source files and
+  functions that load it, linked to mssb-dtk. Offsets, sections and the hex
+  view are under Details.
+- **Search** (top bar, or Ctrl+K) - finds things by name, and files by path,
+  id (`#91`), offset (`0x9504800`) or symbol.
+- **Changes** (top bar, once something is changed) - everything that differs
+  from the original game, each with Restore, and Restore everything.
+- **Game and settings** - choose the ISO or folder, extract it for editing,
+  the emulator and updates.
 
 To work on the UI:
 
@@ -61,22 +62,41 @@ cargo run --release -p mssb-editor --example dev_server   # plain HTTP on 127.0.
 cd frontend && npm run dev                                 # Vite with hot reload, proxying /api to 8460
 ```
 
-**Browse assets** also carries an archive map: a strip of ZZZZ.dat with every
-file drawn to scale and coloured by kind, gaps dark. Hovering names a block,
-clicking opens it, and the "archive order" tick lists the files in the order
-they sit in the archive with the unindexed gaps as rows, which is how a
-leftover such as the Utada song shows up next to the files it was packed
-with. A file's Details tab links to its neighbours in the archive.
+The archive map in **All files** is a strip of ZZZZ.dat with every file drawn
+to scale and coloured by kind, gaps dark. Hovering names a block, clicking
+opens it, and archive order lists the files as they sit in the archive with
+the unindexed gaps as rows, which is how a leftover such as the Utada song
+shows up next to the files it was packed with.
 
 What is still to do is kept in [TODO.md](TODO.md).
 
+### Game values
+
+**Game values** (`crates/mssb-core/src/values.rs`) lists the constant number
+tables of the game's code: ball bounce per stadium, character sizes, timings
+and about 2,000 more. Where a table is and what its numbers are comes from
+mssb-dtk's source and symbols, kept in `index/source_GYQE01.json`; the numbers
+are read from the open game. `game_values.json` gives the best understood
+tables a title, a sentence of help and row and column names. Any table
+downloads as CSV.
+
+On an extracted game a saved table is written into `main.dol` or its REL, and
+the original bytes are kept for Restore. In a decomp folder the numbers are
+rewritten in the C source, leaving the rest of the file alone; a table whose
+source holds macros, strings or `#if` lines is shown but not editable. A disc
+image is view only. The tables are known for the US release only, and only
+while the executables keep the original layout.
+
+To refresh the index from a decomp checkout, run
+`mssbtool editor update-source-index`.
+
 ## Setup: choosing the game
 
-The editor needs your copy of the game, chosen once on the **Game** page (or
+The editor needs your copy of the game, chosen once on the **Game and settings** page (or
 with `mssbtool editor game <path>`), and saved in `config.json` in the data
 folder (see [Layout](#layout)). Any of these works:
 
-- a **.iso / .gcm image** - drag it onto the Game page, use
+- a **.iso / .gcm image** - drag it onto that page, use
   *Browse for ISO...*, pick it in the in-page file explorer, or type the path.
   Everything can be viewed straight out of the image; nothing is extracted.
 - an **extracted folder** - Dolphin's *Extract Files* layout (`files/` and
@@ -87,7 +107,7 @@ folder (see [Layout](#layout)). Any of these works:
   See below.
 
 Viewing works from both; editing needs the folder. When an ISO is selected the
-Game page offers to extract it (all 1.4 GB, or just `sys/` + `snd/` for music)
+page offers to extract it (all 1.4 GB, or just `sys/` + `snd/` for music)
 to `<iso name> (extracted)` beside the image, and pairs the two so the image
 stays the read source while the folder takes the writes. The decomp repo is
 not required: the index ships with the program, and a rebuild decompresses the
@@ -127,7 +147,7 @@ to see what it found for the game you have selected.
 
 Only the American disc ships with an index, because it is the one the index
 in this repository was built from; point the editor at any other build and the
-Game page offers to build that build's index once (a few minutes; the demos
+page offers to build that build's index once (a few minutes; the demos
 take about two). It is kept in the data folder as `index/<key>.json` and
 reused from then on.
 
@@ -179,7 +199,7 @@ asks for something decoded also writes the entry's own bytes, except for a
 MusyX group: its `.grp` says nothing the WAVs and the SoundFont do not, so it
 is left out (`--raw` and the "Raw file" download still write it).
 
-The app lists every entry with filters and sorting, and shows per entry:
+A file's page in the app shows
 the descriptor, which executables reference it, the container's sections,
 every decoded texture (click for full size), a model tab with a textured 3D
 viewer (three.js, orbit/zoom/pan, W/A/S/D to fly the camera and its pivot
@@ -196,8 +216,8 @@ contain only the index (offsets, sizes, names) and the UI. Everything visual is
 produced from the user's own copy after a game is selected:
 
 - thumbnails are made the first time a page asks for one and kept in
-  `cache/<game>/thumbs/` (only the Characters and Stadiums lists show them, so
-  it is a few dozen images; a replaced entry's thumbnail is rebuilt, and
+  `cache/<game>/thumbs/` (the galleries draw models in 3D and keep those
+  pictures in the app's own storage; a replaced entry's thumbnail is rebuilt, and
   `mssbtool editor thumbs` fills the whole cache up front if you want it warm);
 - full-size textures, WAVs and models are decoded on demand into `cache/`.
 
@@ -224,8 +244,8 @@ a replacement that would not fit, as the build would.
 output. That needs Python on PATH, because the build script is
 Python. **Play** then starts the built ISO.
 
-Changes to the game's code (character clones, table edits) belong in the
-folder's C source, so the editor doesn't make them there. The files no
+Game values are saved into the folder's C source. Character clones change
+tables the editor doesn't write there, so it doesn't offer them. The files no
 record points at stay inside ZZZZ.dat: the editor lists them only when it can
 read the disc image the folder was extracted from (`orig/GYQE01/disc_path.txt`,
 an .iso or .gcm), and can't change them.
@@ -237,13 +257,13 @@ fork; both take `-e <game>`): a decomp folder's built ISO, a disc image
 as it is, or an extracted folder through its `sys/main.dol`, which Dolphin
 boots as the whole extracted game, so edits to a folder can be tried without
 making an ISO. Rio and Dolphin are found where they usually install; another
-path is set on the Game page and kept in `config.json` as `"dolphin"`.
+path is set in Game and settings and kept in `config.json` as `"dolphin"`.
 
 ## Editing: replacing files
 
-With ZZZZ.dat and aaaa.dat in the game folder (*Prepare for editing* on the
-Game page, or `mssbtool editor dump --only ZZZZ.dat,aaaa.dat`) any indexed
-entry can be replaced with new raw contents, from the Details tab of an asset
+With ZZZZ.dat and aaaa.dat in the game folder (*Prepare for editing* in
+Game and settings, or `mssbtool editor dump --only ZZZZ.dat,aaaa.dat`) any indexed
+entry can be replaced with new raw contents, from its page
 or from the command line:
 
 ```bash
@@ -255,7 +275,7 @@ mssbtool editor restore-entry 893               # undo
 `crates/mssb-core/src/edit.rs` compresses the data with the entry's original LZSS settings
 (`crates/mssb-core/src/lzss.rs` now has an encoder; it packs ~3% tighter than the game's
 own files and round-trips exactly), writes it in place when it fits the old
-0x800-aligned slot and otherwise appends it to ZZZZ.dat, then repoints every
+slot (files start every 0x800 bytes, or every 32 in the ARAM chunk) and otherwise appends it to ZZZZ.dat, then repoints every
 descriptor that references the entry: in `main.dol` directly (including the
 ARAM-relative master character table), or inside a REL by decompressing it out
 of `aaaa.dat`, patching, recompressing and updating the REL's own descriptor.
@@ -271,6 +291,9 @@ DrSeil's character-cloning work
 ([mssb-dtk, feat/character-cloning-texture-decoupling](https://github.com/DrSeil/mssb-dtk/tree/feat/character-cloning-texture-decoupling)),
 which also proved in-game that repointed descriptors and appended data work
 with no code patches.
+
+A character's body model is in the archive twice, once in the ARAM chunk.
+When the two copies are identical, replacing or restoring one does both.
 
 ### Character tables
 
@@ -524,7 +547,7 @@ and writes exports to `Documents\MSSB Editor\extracted`, so uninstalling never
 touches your work. On macOS the output is a .dmg.
 
 **Updates.** The program checks the newest GitHub Release when it starts
-(`crates/mssb-core/src/update.rs`; a setting on the Game page turns the check
+(`crates/mssb-core/src/update.rs`; a setting in Game and settings turns the check
 off, and a button runs it by hand). When a newer version exists a bar appears
 at the top; Install downloads the installer for your platform into the data
 folder and starts it: on Windows the setup upgrades in place, on macOS the disk
@@ -536,7 +559,7 @@ The app binary opens the window. The command line is a separate program,
 `mssbtool editor list --kind hvqm4`). The app icon (a black-and-white
 baseball) is in `crates/mssb-editor/icons`, and the UI's favicon is
 `frontend/public/favicon.svg`. Users pick their own ISO or extracted folder on
-the Game page the first time; `config.json` and the cache go to
+Game and settings the first time; `config.json` and the cache go to
 `%APPDATA%\MSSB Editor`, exports to `Documents\MSSB Editor\extracted`.
 
 ## What is indexed
@@ -562,7 +585,7 @@ record a path such as `aram/char/mario/model.dat` or
 made from it, and a decomp folder extracts the files into an `assets/` folder under
 the same paths. The editor ships a copy (`index/assets_GYQE01.txt`; refresh
 it with `mssbtool editor update-asset-list`, or pass a mssb-dtk checkout) and
-*Browse assets* shows those paths as a folder tree. The streamed music keeps
+*All files* shows those paths as a folder tree. The streamed music keeps
 its disc path (`snd/my_snd_h/...`). The other builds of the game borrow the
 American names wherever a file sits in the same table slot. What follows is
 the editor's own naming, still used for what the list leaves out (the
@@ -953,7 +976,7 @@ crates/
   mssb-editor/    the Tauri app: the window, the `mssb` scheme and the /api routes
   mssbtool/       the command line: `mssbtool editor <cmd>` and the build tools a decomp folder runs
 frontend/         the Svelte + TypeScript UI (npm; builds into frontend/dist)
-index/            GYQE01.json (the US build's index), symbol names, the asset list
+index/            GYQE01.json (the US build's index), symbol names, the asset list, the source index
 tests/reference/    GYQE01.json, the reference hashes
 extracted/        output folder (ignored)
 
@@ -984,6 +1007,10 @@ crates/mssb-core/src/
   chars.rs        the DOL character tables (54 slots x 19 sub-files, master descriptors)
   edit.rs         replace / restore entries: LZSS encode, write, repoint descriptors, backups
   clone.rs        character cloning on top of edit.rs
+  copies.rs       the second copy some files have in the ARAM chunk
+  values.rs       tables of numbers in the game's code: read, save, restore
+  ctable.rs       finds and rewrites the numbers of a table in C source
+  srcindex.rs     reads the tables and their callers out of mssb-dtk's source
   music/          the custom music installer
   config.rs       shipped vs per-user locations
 

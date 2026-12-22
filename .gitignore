@@ -13,5 +13,6 @@ config.json
 !/index/known_names.json
 !/index/editor_names.json
 !/index/symbol_names.json
+!/index/source_GYQE01.json
 /target/
 crates/mssb-editor/gen/

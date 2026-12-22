@@ -1,0 +1,203 @@
+<script lang="ts">
+  // One table of the game's numbers: a grid, or one row as a list (`only`).
+  // Edits are kept as text until Save, so a half-typed number is not sent.
+  import { api, sourceUrl, type TableData } from './api'
+  import { app } from './state.svelte'
+  import { to } from './router.svelte'
+
+  let { key_, only, compact = false }: { key_: string; only?: number; compact?: boolean } = $props()
+
+  let d = $state<TableData | null>(null)
+  let err = $state('')
+  let drafts = $state<Record<number, string>>({})   // flat index -> text the user typed
+  let showAll = $state(false)
+  let busy = $state(false)
+
+  $effect(() => {
+    const k = key_
+    d = null; err = ''; drafts = {}; showAll = false
+    api.table(k).then(r => { if (k === key_) d = r }).catch((e: any) => { if (k === key_) err = e.message })
+  })
+
+  const fmt = (v: number | null) => v === null ? '–' : String(v)
+  // the number the text means, or null when it is empty or not a number
+  function parse(s: string): number | null {
+    if (s.trim() === '') return null
+    const n = Number(s)
+    return Number.isFinite(n) ? n : null
+  }
+
+  const cols = $derived(d?.cols ?? [])
+  const rows = $derived(d?.rows ?? [])
+  const limited = $derived(only === undefined && rows.length * cols.length > 400 && !showAll)
+  // which rows are drawn, as row numbers
+  const rowNums = $derived.by(() => {
+    if (only !== undefined) return only < rows.length ? [only] : []
+    const n = limited ? Math.min(60, rows.length) : rows.length
+    return Array.from({ length: n }, (_, i) => i)
+  })
+
+  // A draft counts as an edit only when it differs from the saved value.
+  const pending = $derived.by(() => {
+    const out: { i: number; n: number | null }[] = []
+    if (!d) return out
+    for (const [k, s] of Object.entries(drafts)) {
+      const i = Number(k), n = parse(s)
+      if (n !== null && n === d.values[i]) continue
+      out.push({ i, n })
+    }
+    return out
+  })
+  const bad = $derived(pending.filter(p => p.n === null).length)
+  const anyChanged = $derived(!!d && d.values.some((v, i) => v !== d!.original[i]))
+
+  // '' for a plain cell, 'edited' for a changed draft, 'bad' for a draft that is not a number
+  function mark(i: number): '' | 'edited' | 'bad' {
+    if (!d || !(i in drafts)) return ''
+    const n = parse(drafts[i])
+    if (n === null) return 'bad'
+    return n === d.values[i] ? '' : 'edited'
+  }
+
+  async function save() {
+    if (!d || bad || !pending.length) return
+    const changes: Record<number, number> = {}
+    for (const p of pending) changes[p.i] = p.n as number
+    busy = true; err = ''
+    try {
+      d = await api.saveTable(key_, changes)
+      drafts = {}
+      await app.edited()
+    } catch (e: any) { err = e.message } finally { busy = false }
+  }
+
+  function cancel() { drafts = {}; err = '' }
+
+  async function restore() {
+    busy = true; err = ''
+    try {
+      d = await api.restoreTable(key_)
+      drafts = {}
+      await app.edited()
+    } catch (e: any) { err = e.message } finally { busy = false }
+  }
+
+  const wasText = (t: TableData, i: number) => `was ${t.original[i] === null ? '–' : fmt(t.original[i])}`
+
+  function csvCell(s: string) { return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s }
+  function download() {
+    const t = d
+    if (!t) return
+    const lines = [[''].concat(t.cols).map(csvCell).join(',')]
+    t.rows.forEach((r, ri) => {
+      const vals = t.cols.map((_, c) => { const v = t.values[ri * t.cols.length + c]; return v === null ? '' : String(v) })
+      lines.push([r, ...vals].map(csvCell).join(','))
+    })
+    const url = URL.createObjectURL(new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = (t.table.name || 'table').replace(/[^\w.-]+/g, '_') + '.csv'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+</script>
+
+{#snippet cell(t: TableData, i: number)}
+  {@const v = t.values[i]}
+  {@const m = mark(i)}
+  {#if v === null}
+    <span class="dim" title="No value here">–</span>
+  {:else if t.editable && !t.locked.includes(i)}
+    <input type="number" class="num" class:edited={m === 'edited'} class:bad={m === 'bad'}
+      value={drafts[i] ?? fmt(v)} oninput={(e) => (drafts[i] = e.currentTarget.value)}
+      aria-invalid={m === 'bad'} title={m === 'bad' ? 'Type a number' : undefined} />
+  {:else}
+    <span class="num">{fmt(v)}</span>
+  {/if}
+  {#if v !== t.original[i]}
+    <span class="moved" title={wasText(t, i)}>•</span>
+  {/if}
+{/snippet}
+
+{#if !d}
+  {#if err}<p class="warn small">{err}</p>{:else}<div class="dim">Loading…</div>{/if}
+{:else}
+  {#if !compact}
+    {#if d.help}<p class="dim">{d.help}</p>{/if}
+    {#if d.unit}<p class="dim small">Unit: {d.unit}</p>{/if}
+  {/if}
+
+  {#if !d.editable && d.why_not}
+    <p class="dim small">{d.why_not}{#if !app.canEdit} <a href={to('settings')}>Open settings</a>{/if}</p>
+  {/if}
+
+  {#if !compact || anyChanged}
+    <div class="row toolbar">
+      {#if !compact}<button onclick={download}>Download CSV</button>{/if}
+      {#if anyChanged}<button class="danger" onclick={restore} disabled={busy}>Restore originals</button>{/if}
+    </div>
+  {/if}
+
+  {#if only !== undefined}
+    {#if rowNums.length}
+      <div class="one">
+        <div class="dim small">{d.rows[only]}</div>
+        {#each d.cols as c, k}
+          <div class="line"><span class="lab">{c}:</span> {@render cell(d, only * d.cols.length + k)}</div>
+        {/each}
+      </div>
+    {:else}
+      <p class="dim">No row {only} in this table.</p>
+    {/if}
+  {:else}
+    <div class="wrap">
+      <table class="grid">
+        <thead>
+          <tr><th class="corner"></th>{#each d.cols as c}<th>{c}</th>{/each}</tr>
+        </thead>
+        <tbody>
+          {#each rowNums as r (r)}
+            <tr>
+              <th class="rowh">{d.rows[r]}</th>
+              {#each d.cols as _, c}
+                <td>{@render cell(d, r * d.cols.length + c)}</td>
+              {/each}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    {#if limited}
+      <p class="dim small">Showing the first 60 of {rows.length} rows. <button onclick={() => (showAll = true)}>Show all rows</button></p>
+    {/if}
+  {/if}
+
+  {#if pending.length}
+    <div class="savebar">
+      <span>{pending.length} {pending.length === 1 ? 'edit' : 'edits'} not saved</span>
+      {#if bad}<span class="warn">{bad} {bad === 1 ? 'cell is' : 'cells are'} not a number</span>{/if}
+      <button class="primary" onclick={save} disabled={busy || bad > 0}>Save</button>
+      <button onclick={cancel} disabled={busy}>Cancel</button>
+    </div>
+  {/if}
+  {#if err}<p class="warn small">{err}</p>{/if}
+{/if}
+
+<style>
+  .toolbar { margin-bottom: 10px; }
+  .wrap { overflow: auto; max-width: 100%; }
+  .grid { font-size: 13px; }
+  .grid th, .grid td { padding: 3px 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .grid thead th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
+  .grid .corner { position: sticky; left: 0; z-index: 2; background: var(--bg); }
+  .grid .rowh { position: sticky; left: 0; background: var(--bg); color: var(--fg); font-weight: normal; text-align: left; z-index: 1; }
+  .num { width: 84px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; }
+  input.num { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
+  input.edited { background: var(--sel); border-color: var(--acc); }
+  input.bad { border-color: var(--warn); background: #3a2226; }
+  .moved { color: var(--amber); margin-left: 4px; cursor: help; }
+  .one { display: grid; gap: 4px; max-width: 420px; }
+  .line { display: flex; align-items: center; gap: 8px; }
+  .lab { color: var(--dim); min-width: 160px; }
+  .savebar { position: sticky; bottom: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); }
+</style>

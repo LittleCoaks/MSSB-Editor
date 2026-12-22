@@ -3,6 +3,7 @@
   // and coloured by kind, gaps dark. Hover names a block, click selects it.
   import { onMount } from 'svelte'
   import { app } from './state.svelte'
+  import { router } from './router.svelte'
   import { hex, kb, KIND_LABEL, type EntrySummary } from './api'
 
   let { onpick }: { onpick: (id: number) => void } = $props()
@@ -48,12 +49,14 @@
       g.fillRect(x, b.e ? 4 : 12, x1 - x, b.e ? H - 8 : H - 24)
       if (b.e && app.modified.includes(b.e.id)) { g.fillStyle = '#7ec8a0'; g.fillRect(x, 0, x1 - x, 3) }
     }
-    if (app.selected !== null) {
-      const b = blocks.find(b => b.e?.id === app.selected)
+    // the file open on its page is outlined
+    const open = router.page === 'file' ? +router.id : null
+    if (open !== null) {
+      const b = blocks.find(b => b.e?.id === open)
       if (b) { g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.strokeRect(Math.floor(b.x0) + 1, 1, Math.max(2, Math.ceil(b.x1) - Math.floor(b.x0)) - 2, H - 2) }
     }
   }
-  $effect(() => { blocks; app.selected; app.modified; draw() })
+  $effect(() => { blocks; router.page; router.id; app.modified; draw() })
   onMount(() => {
     const ro = new ResizeObserver(() => { width = wrap.clientWidth || 800 })
     ro.observe(wrap)

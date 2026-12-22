@@ -1,87 +1,106 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { app, type Page } from './lib/state.svelte'
-  import GameSetup from './lib/GameSetup.svelte'
-  import Audio from './lib/Audio.svelte'
-  import Files from './lib/Files.svelte'
+  import { app } from './lib/state.svelte'
+  import { router, to, type PageId } from './lib/router.svelte'
+  import { PLACES } from './lib/places'
+  import Search from './lib/Search.svelte'
+  import PlayBar from './lib/PlayBar.svelte'
+  import Home from './lib/Home.svelte'
   import Characters from './lib/Characters.svelte'
   import Stadiums from './lib/Stadiums.svelte'
-  import PlayBar from './lib/PlayBar.svelte'
+  import Objects from './lib/Objects.svelte'
+  import Pictures from './lib/Pictures.svelte'
+  import Music from './lib/Music.svelte'
+  import Sounds from './lib/Sounds.svelte'
+  import TextPage from './lib/TextPage.svelte'
+  import Movies from './lib/Movies.svelte'
+  import Values from './lib/Values.svelte'
+  import Files from './lib/Files.svelte'
+  import FilePage from './lib/FilePage.svelte'
+  import Changes from './lib/Changes.svelte'
+  import GameSetup from './lib/GameSetup.svelte'
 
-  const pages: { id: Page; label: string }[] = [
-    { id: 'files', label: 'Browse assets' }, { id: 'characters', label: 'Characters' }, { id: 'stadiums', label: 'Stadiums' }, { id: 'music', label: 'Audio' }, { id: 'game', label: 'Game' },
-  ]
+  onMount(() => { app.refresh(); app.checkUpdates() })
 
-  onMount(() => {
-    const h = location.hash.replace('#', '')
-    if (h.startsWith('entry/')) { app.selected = +h.slice(6); app.page = 'files' }
-    else if (h.startsWith('characters/')) app.page = 'characters'
-    else if (h.startsWith('stadiums/')) app.page = 'stadiums'
-    else if (h.startsWith('music/')) app.page = 'music'
-    else if (pages.some(p => p.id === h)) app.page = h as Page
-    app.refresh()
-    app.checkUpdates()
+  const ok = $derived(!!app.game?.ok)
+  // a file belongs under its character or stadium in the sidebar, else under All files
+  const section = $derived.by((): PageId => {
+    if (router.page !== 'file') return router.page
+    const e = app.entries.get(+router.id)
+    const owner = e && app.ownerOf(e)
+    return owner ? (owner.href.split('/')[1] as PageId) : 'files'
   })
+  const source = $derived(!app.game ? '' : app.game.project ? 'Decomp folder' : app.game.layout === 'iso' ? 'Disc image' : 'Extracted disc')
 </script>
 
 <header>
-  <div class="brand">MSSB Editor</div>
-  <nav>
-    {#each pages as p}
-      <button class:on={app.page === p.id} onclick={() => app.go(p.id)}>{p.label}</button>
-    {/each}
-  </nav>
+  <button class="nav" onclick={() => history.back()} title="Back (Alt+Left)" aria-label="Back">←</button>
+  <button class="nav" onclick={() => history.forward()} title="Forward (Alt+Right)" aria-label="Forward">→</button>
+  <Search />
   <div class="status">
-    {#if app.loading}
-      <span class="dim">loading…</span>
-    {:else if app.game?.ok}
-      <span class="pill" class:rw={app.game.writable} title={app.game.setting ?? ''}>
-        {app.game.version ?? '?'} · {app.game.project ? 'Decomp folder' : app.game.layout === 'iso' ? 'ISO' : 'Extracted folder'} · {app.game.writable ? 'editable' : 'view only'}
-      </span>
-      {#if !app.game.indexed}
-        <button class="pill bad" onclick={() => app.go('game')} title="this version has not been indexed yet">not indexed</button>
-      {/if}
-      <PlayBar />
-    {:else}
-      <span class="pill bad">no game selected</span>
-    {/if}
+    {#if app.changes}<a class="pill rw" href={to('changes')}>{app.changes} changed</a>{/if}
+    {#if ok}<PlayBar />{/if}
   </div>
 </header>
 
 {#if app.update?.status?.available && !app.updateDismissed}
-  <div class="update">
-    <span>MSSB Editor {app.update.status.latest} is available (you have {app.update.version}).</span>
-    <button class="primary" onclick={() => app.go('game')}>See what's new</button>
-    <button onclick={() => (app.updateDismissed = true)} title="hide until the next start">Later</button>
+  <div class="banner">
+    <span>Version {app.update.status.latest} is available.</span>
+    <a href={to('settings')}>See the update</a>
+    <button class="link" onclick={() => (app.updateDismissed = true)}>Not now</button>
   </div>
 {/if}
 
-<main>
-  {#if app.error}
-    <div class="card warn" style="margin:16px">Could not reach the editor: {app.error}</div>
-  {:else if app.page === 'game'}
-    <GameSetup />
-  {:else if app.page === 'files'}
-    <Files />
-  {:else if app.page === 'characters'}
-    <Characters />
-  {:else if app.page === 'stadiums'}
-    <Stadiums />
-  {:else if app.page === 'music'}
-    <Audio />
-  {/if}
-</main>
+<div class="body">
+  <nav aria-label="Sections">
+    <a class="brand" href={to('home')} class:on={section === 'home'}>MSSB Editor</a>
+    {#each PLACES as p}<a href={to(p.page)} class:on={section === p.page} class:off={!ok} aria-current={section === p.page ? 'page' : undefined}>{p.label}</a>{/each}
+    <hr>
+    <a href={to('files')} class:on={section === 'files'} class:off={!ok}>All files</a>
+    <span class="grow"></span>
+    <a class="game" href={to('settings')} class:on={section === 'settings'} title={app.game?.setting ?? ''}>
+      <span>Game and settings</span>
+      <span class="dim small">{#if app.loading}Opening…{:else if ok}{source}{app.game?.version ? ' · ' + app.game.version : ''}{app.canEdit ? '' : ' · view only'}{:else}No game open{/if}</span>
+    </a>
+  </nav>
+  <main>
+    {#if app.error}<div class="card warn" style="margin:16px">{app.error}</div>{/if}
+    {#if router.page === 'settings' || (!ok && !app.loading)}
+      <GameSetup />
+    {:else if !ok}
+      <p class="dim" style="padding:24px">Opening the game…</p>
+    {:else if router.page === 'characters'}<Characters />
+    {:else if router.page === 'stadiums'}<Stadiums />
+    {:else if router.page === 'objects'}<Objects />
+    {:else if router.page === 'pictures'}<Pictures />
+    {:else if router.page === 'music'}<Music />
+    {:else if router.page === 'sounds'}<Sounds />
+    {:else if router.page === 'text'}<TextPage />
+    {:else if router.page === 'movies'}<Movies />
+    {:else if router.page === 'values'}<Values />
+    {:else if router.page === 'files'}<Files />
+    {:else if router.page === 'file'}{#key router.id}<FilePage id={+router.id} />{/key}
+    {:else if router.page === 'changes'}<Changes />
+    {:else}<Home />{/if}
+  </main>
+</div>
 
 <style>
-  header { display: flex; align-items: center; gap: 18px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
-  .brand { font-weight: 700; font-size: 16px; white-space: nowrap; }
-  nav { display: flex; gap: 4px; }
-  nav button { background: none; border: 1px solid transparent; color: var(--dim); padding: 6px 12px; }
-  nav button.on { color: var(--fg); background: var(--panel2); border-color: var(--line); }
-  .status { margin-left: auto; display: flex; gap: 12px; align-items: center; white-space: nowrap; }
-  .pill { border: 1px solid var(--line); border-radius: 12px; padding: 2px 10px; font-size: 12px; color: var(--dim); }
-  .pill.rw { color: var(--acc2); border-color: #3a5a48; }
-  .pill.bad { color: var(--warn); border-color: #6a3a3a; }
-  main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .update { display: flex; gap: 10px; align-items: center; padding: 6px 16px; background: #1f2e22; border-bottom: 1px solid #3a5a48; font-size: 13px; }
+  header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .nav { background: none; border-color: transparent; padding: 6px 10px; }
+  .status { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .banner { display: flex; gap: 14px; align-items: center; padding: 7px 16px; background: var(--sel); }
+  .link { background: none; border: none; color: var(--dim); padding: 0; }
+  .body { flex: 1; display: flex; min-height: 0; }
+  nav { width: 188px; flex: none; display: flex; flex-direction: column; gap: 1px; padding: 10px 8px; background: var(--panel); border-right: 1px solid var(--line); overflow: auto; }
+  nav a { color: var(--fg); padding: 6px 10px; border-radius: 6px; }
+  nav a:hover { background: var(--panel2); text-decoration: none; }
+  nav a.on { background: var(--sel); }
+  nav a.off { color: var(--dim); pointer-events: none; }
+  nav .brand { font-weight: 600; margin-bottom: 6px; }
+  nav hr { width: calc(100% - 20px); border: none; border-top: 1px solid var(--line); margin: 8px 10px; }
+  .grow { flex: 1; }
+  .game { display: flex; flex-direction: column; line-height: 1.3; }
+  main { flex: 1; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+  @media (max-width: 860px) { nav { width: 150px; } }
 </style>

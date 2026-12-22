@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { app } from './state.svelte'
+  import { to } from './router.svelte'
   import { api, urls, kb, native, onDropPaths, pollJob, type MusicInfo, type Track, type Job } from './api'
 
   let info = $state<MusicInfo | null>(null)
@@ -12,6 +13,10 @@
   let job = $state<Job | null>(null)
   let msg = $state('')
   let step = $state<1 | 2>(1)
+  // save-all progress: which track is being saved now
+  let saving = $state<{ i: number; n: number; label: string } | null>(null)
+  let saveMsg = $state('')
+  let stop: AbortController | null = null
 
   async function load() { info = await api.music(); if (!track && info.tracks.length) track = info.tracks[0].file }
   onMount(load)
@@ -49,6 +54,36 @@
   }
   const status = (t: Track) => !t.exists ? 'not on disc' : t.modified ? 'replaced' : t.custom ? 'custom' : 'original'
   const sel = $derived(info?.tracks.find(t => t.file === track))
+
+  // Saves each streamed track as a WAV, one after another, so the browser never runs them at once.
+  async function saveAll() {
+    const list = (info?.tracks ?? []).filter(t => t.exists && t.entry !== null)
+    saveMsg = ''
+    if (!list.length) { saveMsg = 'No track can be saved as WAV.'; return }
+    const ac = new AbortController()
+    stop = ac
+    try {
+      for (const [i, t] of list.entries()) {
+        saving = { i: i + 1, n: list.length, label: t.label }
+        const r = await fetch(urls.audioDownload(t.entry!, 0), { signal: ac.signal })
+        if (!r.ok) throw new Error(`${t.label} could not be saved (${r.status}).`)
+        const blob = await r.blob()
+        const href = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = href
+        a.download = t.file.replace(/\.[^.]+$/, '') + '.wav'
+        document.body.appendChild(a); a.click(); a.remove()
+        setTimeout(() => URL.revokeObjectURL(href), 10000)
+      }
+      saveMsg = `Saved ${list.length} ${list.length === 1 ? 'track' : 'tracks'} as WAV.`
+    } catch (e: any) {
+      saveMsg = e.name === 'AbortError' ? 'Stopped. Tracks already saved are in your downloads.' : e.message
+    } finally {
+      saving = null; stop = null
+    }
+  }
+  const noWav = $derived((info?.tracks ?? []).filter(t => !(t.exists && t.entry !== null)).length)
+  const songs = $derived([...app.entries.values()].filter(e => e.kind === 'songs').sort((a, b) => a.id - b.id))
 </script>
 
 <div class="page">
@@ -56,7 +91,7 @@
   {#if !info}
     <div class="dim">loading…</div>
   {:else if !info.root}
-    <div class="card warn">Your game is view only (a disc image). <a href="#game" onclick={() => app.go('game')}>Extract it to a folder</a> to replace music. You can still listen below.</div>
+    <div class="card warn">Your game is view only (a disc image). <a href={to('settings')}>Extract it to a folder</a> to replace music. You can still listen below.</div>
   {/if}
 
   {#if info?.root}
@@ -109,30 +144,59 @@
     </div>
   {/if}
 
-  <h2 style="margin-top:18px">All tracks</h2>
-  <table class="tracks">
-    <thead><tr><th>Track</th><th>Type</th><th>Status</th><th>Length</th><th>Listen</th><th></th></tr></thead>
-    <tbody>
-      {#each info?.tracks ?? [] as t}
-        <tr>
-          <td><b>{t.label}</b><div class="dim" style="font-size:11px">{t.file}</div></td>
-          <td class="dim">{t.category}</td>
-          <td class:warn={t.mismatch} class:ok={t.modified}>{status(t)}{t.mismatch ? ' (length differs from what the game expects)' : ''}</td>
-          <td>{t.exists ? t.seconds + ' s' : ''}</td>
-          <td>{#if t.exists && t.entry !== null}<audio controls preload="none" src={urls.audio(t.entry, 0)} style="height:30px;width:260px"></audio>{/if}</td>
-          <td>{#if t.modified}<button class="danger" onclick={() => restore(t)}>Restore original</button>{/if}</td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
+  <section class="block">
+    <div class="row head">
+      <h2>All tracks</h2>
+      {#if saving}
+        <span class="dim">Saving {saving.i} of {saving.n}: {saving.label}</span>
+        <button onclick={() => stop?.abort()}>Cancel</button>
+      {:else}
+        <button onclick={saveAll} disabled={!info}>Save all as WAV</button>
+      {/if}
+    </div>
+    {#if !saving && saveMsg}<div class="dim small" style="margin-bottom:6px">{saveMsg}</div>{/if}
+    {#if noWav}<div class="dim small" style="margin-bottom:6px">{noWav} {noWav === 1 ? 'track is' : 'tracks are'} not on disc, so {noWav === 1 ? 'it is' : 'they are'} left out of Save all.</div>{/if}
+    <table class="tracks">
+      <thead><tr><th>Track</th><th>Type</th><th>Status</th><th>Length</th><th>Listen</th><th></th></tr></thead>
+      <tbody>
+        {#each info?.tracks ?? [] as t}
+          <tr>
+            <td><b>{t.label}</b><div class="dim" style="font-size:11px">{t.file}</div></td>
+            <td class="dim">{t.category}</td>
+            <td class:warn={t.mismatch} class:ok={t.modified}>{status(t)}{t.mismatch ? ' (length differs from what the game expects)' : ''}</td>
+            <td>{t.exists ? t.seconds + ' s' : ''}</td>
+            <td>{#if t.exists && t.entry !== null}<audio controls preload="none" src={urls.audio(t.entry, 0)} style="height:30px;width:260px"></audio>{/if}</td>
+            <td>{#if t.modified}<button class="danger" onclick={() => restore(t)}>Restore original</button>{/if}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="block">
+    <h2>Sequenced songs</h2>
+    {#if songs.length}
+      <ul class="songs">
+        {#each songs as e (e.id)}
+          <li><a href={to('file', e.id)}>{app.nameOf(e)}</a> <span class="dim small mono">{e.path}</span></li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="dim">No sequenced songs found.</p>
+    {/if}
+  </section>
 </div>
 
 <style>
-  .page { padding: 20px 24px; overflow: auto; }
   .flow { margin-top: 10px; }
   .steps { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 16px; }
   .step > b { display: block; margin-bottom: 8px; }
   .step select { width: 100%; }
+  .head { margin-bottom: 8px; }
+  .head h2 { margin: 0; }
   .tracks { width: 100%; }
+  .songs { list-style: none; margin: 0; padding: 0; }
+  .songs li { padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .mono { font-family: ui-monospace, Consolas, monospace; }
   @media (max-width: 1000px) { .steps { grid-template-columns: 1fr; } }
 </style>

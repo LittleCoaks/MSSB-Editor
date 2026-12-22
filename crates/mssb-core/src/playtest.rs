@@ -217,11 +217,11 @@ pub struct Started {
 pub fn play_target(game: &Game) -> Result<PathBuf> {
     if game.project() {
         let Some(root) = game.project_root() else {
-            bail!("this checkout has no folder");
+            bail!("this decomp folder has no folder");
         };
         let iso = root.join(PROJECT_ISO);
         if !iso.is_file() {
-            bail!("this checkout hasn't been built yet: press Build first");
+            bail!("this decomp folder hasn't been built yet: press Build first");
         }
         return Ok(iso);
     }
@@ -352,14 +352,14 @@ fn exit_code(status: &ExitStatus) -> i32 {
     -1
 }
 
-/// Runs `python build.py` in the checkout. `log` gets each line of output
+/// Runs `python build.py` in the decomp folder. `log` gets each line of output
 /// (stdout and stderr together, without the line break), as it arrives.
 pub fn build_project(game: &Game, log: impl FnMut(&str)) -> Result<Built> {
     if !game.project() {
         bail!("only a decomp folder can be built for now");
     }
     let Some(root) = game.project_root() else {
-        bail!("this checkout has no folder");
+        bail!("this decomp folder has no folder");
     };
     let py = python_command()?;
     let (reader, writer) = std::io::pipe().context("creating the build's output pipe")?;

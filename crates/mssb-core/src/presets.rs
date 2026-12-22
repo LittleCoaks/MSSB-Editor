@@ -20,9 +20,10 @@
 //!   not known from code; the contents are the game's starting teams.
 
 use anyhow::{anyhow, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::chars;
+use crate::edit::edit_error;
 
 pub const ROW: usize = 0xA0;
 pub const ROWS: usize = chars::SLOTS;
@@ -292,6 +293,100 @@ pub fn summary(data: &[u8]) -> Summary {
     }
 }
 
+/// One edit to a stat row. `field` is a name from `FIELDS`, `fielding_flags`
+/// or `chemistry.<n>`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Change {
+    pub row: usize,
+    pub field: String,
+    pub value: i64,
+}
+
+/// Where one change goes: the file offset, the width in bytes, and the
+/// allowed values.
+struct Spot {
+    at: usize,
+    width: usize,
+    min: i64,
+    max: i64,
+}
+
+/// Finds the bytes a change writes, or says why it cannot.
+fn locate(c: &Change) -> Result<Spot> {
+    if c.row >= ROWS {
+        return edit_error(format!("row must be 0 to {}, not {}", ROWS - 1, c.row));
+    }
+    let base = c.row * ROW;
+    let spot = if let Some(n) = c.field.strip_prefix("chemistry.") {
+        // one byte per other character, after the 0x3B stat block
+        let n: usize = match n.parse() {
+            Ok(n) if n < ROWS => n,
+            _ => {
+                return edit_error(format!(
+                    "{} needs a character number from 0 to {}",
+                    c.field,
+                    ROWS - 1
+                ))
+            }
+        };
+        Spot {
+            at: base + 0x3B + n,
+            width: 1,
+            min: 0,
+            max: 255,
+        }
+    } else if c.field == "fielding_flags" {
+        // big-endian u32 at 0x20; one bit per fielding ability
+        Spot {
+            at: base + 0x20,
+            width: 4,
+            min: 0,
+            max: i64::from(u32::MAX),
+        }
+    } else {
+        let Some(&(_, off)) = FIELDS.iter().find(|(name, _)| *name == c.field) else {
+            return edit_error(format!("unknown field: {}", c.field));
+        };
+        let (min, max) = match c.field.as_str() {
+            "character_class" => (0, 3),
+            "captain" | "batting_stance" | "fielding_arm" => (0, 1),
+            _ => (0, 255),
+        };
+        Spot {
+            at: base + off,
+            width: 1,
+            min,
+            max,
+        }
+    };
+    if c.value < spot.min || c.value > spot.max {
+        return edit_error(format!(
+            "{} must be from {} to {}, not {}",
+            c.field, spot.min, spot.max, c.value
+        ));
+    }
+    Ok(spot)
+}
+
+/// Writes the changes into a copy of the stat table. Every change is checked
+/// first, so a bad one leaves nothing applied.
+pub fn apply(data: &[u8], changes: &[Change]) -> Result<Vec<u8>> {
+    if !is_roster(data) {
+        return edit_error("this entry is not the character stat table");
+    }
+    let spots = changes
+        .iter()
+        .map(|c| locate(c).map(|s| (s, c.value)))
+        .collect::<Result<Vec<_>>>()?;
+    let mut out = data.to_vec();
+    for (s, value) in spots {
+        // the low `width` bytes of the big-endian i64 are the value
+        let be = value.to_be_bytes();
+        out[s.at..s.at + s.width].copy_from_slice(&be[8 - s.width..]);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,5 +460,59 @@ mod tests {
     fn short_row_is_an_error_not_a_panic() {
         assert!(player(&[0u8; 0x10]).is_err());
         assert!(parse(&[0u8; 0x30]).is_err());
+    }
+
+    fn change(row: usize, field: &str, value: i64) -> Change {
+        Change {
+            row,
+            field: field.into(),
+            value,
+        }
+    }
+
+    #[test]
+    fn apply_writes_only_the_named_bytes() {
+        let data = file();
+        let changes = vec![
+            change(3, "curve_ball_speed", 77),
+            change(3, "fielding_flags", 0x8001),
+            change(3, "chemistry.5", 9),
+        ];
+        let out = apply(&data, &changes).unwrap();
+        let d = parse(&out).unwrap();
+        let m = &d.stats[3];
+        assert_eq!(m.curve_ball_speed, 77);
+        assert_eq!(m.fielding_flags, 0x8001);
+        assert_eq!(m.chemistry[5], 9);
+        // the flags are a big-endian u32 at 0x20: only the last two bytes change
+        let base = 3 * ROW;
+        let diff: Vec<usize> = (0..data.len()).filter(|&i| data[i] != out[i]).collect();
+        assert_eq!(diff, vec![base, base + 0x22, base + 0x23, base + 0x3B + 5]);
+    }
+
+    #[test]
+    fn bad_changes_apply_nothing() {
+        let data = file();
+        let good = change(0, "captain", 1);
+        let cases = [
+            change(0, "no_such_field", 1),
+            change(54, "speed", 1),
+            change(0, "character_class", 4),
+            change(0, "captain", 2),
+            change(0, "weight", 256),
+            change(0, "weight", -1),
+            change(0, "fielding_flags", 1i64 << 32),
+            change(0, "chemistry.54", 1),
+            change(0, "chemistry.x", 1),
+        ];
+        for bad in cases {
+            let e = apply(&data, &[good.clone(), bad.clone()]).expect_err("should fail");
+            assert!(crate::edit::is_edit_error(&e), "{bad:?}: {e}");
+        }
+        let e = apply(&data, &[change(0, "character_class", 4)]).expect_err("class");
+        assert_eq!(e.to_string(), "character_class must be from 0 to 3, not 4");
+        // a file that is not the stat table is refused
+        let e = apply(&data[..10], &[good]).expect_err("not a roster");
+        assert!(crate::edit::is_edit_error(&e));
     }
 }

@@ -259,7 +259,7 @@ impl Game {
         }
         if !sys_dir.join("boot.bin").is_file() {
             g.problem = format!(
-                "{} is missing; run `python build.py --disc <your disc image>` in the checkout",
+                "{} is missing; run `python build.py --disc <your disc image>` in the decomp folder",
                 sys_dir.display()
             );
             return g;

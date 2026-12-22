@@ -1,22 +1,30 @@
+<script module lang="ts">
+  // Files that have no folder are listed under this name.
+  export const NO_FOLDER = '(no folder)'
+  // The folder a file's path sits in: "aram/char" for "aram/char/mario.dat".
+  export function folderOf(path: string): string {
+    const i = path.lastIndexOf('/')
+    return i <= 0 ? NO_FOLDER : path.slice(0, i)
+  }
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte'
-  // The assets as a folder tree, laid out the way mssb-dtk names them (and
-  // a decomp folder extracts them): aram/char/mario/model.dat, stadium/..., snd/...
-  // Picking a folder narrows the file table to what is under it.
+  // The files as a folder tree, laid out the way the game's source names them: char/mario, stadium/..., snd/...
+  // Picking a folder narrows the file list to what is under it.
   type Node = { name: string; path: string; count: number; children: Map<string, Node> }
 
   let { paths, selected = '', onselect }: { paths: string[]; selected?: string; onselect: (folder: string) => void } = $props()
 
   let open = $state<Set<string>>(new Set())
 
-  // folders only: the files themselves are the table's rows
   const root = $derived.by(() => {
     const r: Node = { name: '', path: '', count: 0, children: new Map() }
     for (const p of paths) {
-      const parts = p.split('/')
+      const parts = folderOf(p).split('/')
       let n = r
       n.count++
-      for (let i = 0; i < parts.length - 1; i++) {
+      for (let i = 0; i < parts.length; i++) {
         let c = n.children.get(parts[i])
         if (!c) {
           c = { name: parts[i], path: parts.slice(0, i + 1).join('/'), count: 0, children: new Map() }
@@ -33,7 +41,8 @@
   const rows = $derived.by(() => {
     const out: Row[] = []
     const walk = (n: Node, depth: number) => {
-      const kids = [...n.children.values()].sort((a, b) => a.name.localeCompare(b.name))
+      // the folder with no name goes last
+      const kids = [...n.children.values()].sort((a, b) => (a.name === NO_FOLDER ? 1 : b.name === NO_FOLDER ? -1 : a.name.localeCompare(b.name)))
       for (const c of kids) {
         out.push({ node: c, depth })
         if (open.has(c.path)) walk(c, depth + 1)
@@ -81,5 +90,5 @@
   .item.on { background: var(--panel2); outline: 1px solid var(--acc); }
   .twisty { width: 12px; flex: 0 0 12px; color: var(--dim); text-align: center; }
   .label { overflow: hidden; text-overflow: ellipsis; }
-  .count { margin-left: auto; color: var(--dim); font-size: 11px; }
+  .count { margin-left: auto; color: var(--dim); font-size: 11px; padding-left: 6px; }
 </style>

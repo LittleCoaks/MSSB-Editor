@@ -3,10 +3,12 @@
 use std::collections::BTreeSet;
 
 use mssb_core::config::extract_dir;
+use mssb_core::copies::copies_of;
 use mssb_core::index::Entry;
 use mssb_core::presets;
 use mssb_core::store::media::ExtractOpts;
 use mssb_core::store::Store;
+use mssb_core::values::Values;
 use mssb_core::{structview, text};
 use serde_json::{json, Map, Value};
 
@@ -183,14 +185,17 @@ pub fn get_catalog(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
 pub fn get_modified(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
     let r = ctx.read();
     let st = open(ctx, &r)?;
-    Resp::json(&json!({ "ids": st.modified_ids()? }))
+    let tables = Values::open(&st.game, &st.layout)?.modified();
+    Resp::json(&json!({ "ids": st.modified_ids()?, "tables": tables }))
 }
 
 pub fn get_entry(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let r = ctx.read();
     let st = open(ctx, &r)?;
     let e = entry(st, p.str("id"))?;
-    Resp::json(&entry_detail(st, e)?)
+    let mut d = entry_detail(st, e)?;
+    d["copies"] = json!(copies_of(st, e)?);
+    Resp::json(&d)
 }
 
 pub fn get_hex(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {

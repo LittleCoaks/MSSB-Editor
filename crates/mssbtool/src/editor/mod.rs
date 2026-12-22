@@ -15,6 +15,7 @@ use mssb_core::gltf::py_repr;
 mod assets;
 mod music;
 mod read;
+mod source;
 mod write;
 
 /// The editor's commands.
@@ -200,6 +201,11 @@ pub enum EditorCmd {
         /// A mssb-dtk checkout (default: download from GitHub)
         src: Option<PathBuf>,
     },
+    /// Rebuild index/source_GYQE01.json (where each data symbol is defined and used) from a mssb-dtk checkout.
+    UpdateSourceIndex {
+        /// A mssb-dtk checkout
+        folder: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -307,6 +313,7 @@ pub fn run(cmd: EditorCmd) -> Result<()> {
         EditorCmd::Modified => read::modified(),
         EditorCmd::Layout => read::layout(),
         EditorCmd::UpdateAssetList { src } => assets::update_asset_list(src),
+        EditorCmd::UpdateSourceIndex { folder } => source::update_source_index(folder),
     }
 }
 

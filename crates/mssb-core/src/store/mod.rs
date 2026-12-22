@@ -572,7 +572,9 @@ impl Store {
             }
         }
         let Some(a) = &self.archive else {
-            bail!("ZZZZ.dat isn't readable here, and this file isn't in the checkout's assets/");
+            bail!(
+                "ZZZZ.dat isn't readable here, and this file isn't in the decomp folder's assets/"
+            );
         };
         a.read(e.offset, e.disc_size)
     }

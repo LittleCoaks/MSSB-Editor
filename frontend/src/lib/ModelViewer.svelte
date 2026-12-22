@@ -11,7 +11,7 @@
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type BankInfo, type ModelInfo } from './api'
 
-  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean } = $props()
+  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable() }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number } = $props()
   // banks that animate the shown model: a prop pack's banks each belong to one of its models
   const shownBanks = $derived(banks.filter(b => b.model === undefined || b.model === null || b.model === section))
   let showLines = $state(false)   // the collision overlay hides the stadium; ask for it
@@ -23,7 +23,6 @@
   // the request: per-side mesh names joined by commas (L_hand,R_bat), '' for the body alone
   const part = $derived([left && `L_${left}`, right && `R_${right}`].filter(Boolean).join(','))
   const choices = (side: 'L' | 'R') => (['hand', 'glove', 'bat'] as const).filter(c => parts.includes(`${side}_${c}`))
-  let variant = $state<number | undefined>(undefined)  // colour variant slot
   // a variant is either a texture set on this model or, like red Dry Bones, a model of its own
   const variantModel = $derived(variants.find(v => v.slot === variant)?.model)
   const shownEntry = $derived(variantModel ?? entry)

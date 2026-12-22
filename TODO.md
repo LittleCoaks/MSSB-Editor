@@ -30,8 +30,8 @@ game's data extracted into an `assets/` folder).
 - [x] **Browse by the original source layout.** Names come from mssb-dtk's
       `config/GYQE01/assets.txt` (`crates/mssb-core/src/assetlist.rs`, a shipped copy
       refreshed by `mssbtool editor update-asset-list`), the same tree as a decomp folder's
-      `assets/`, and Browse assets has a folder tree beside the table. The
-      catalog groups stay as filters.
+      `assets/`, and All files has a folder tree beside the table. The
+      catalog groups became the sidebar.
 - [x] **Open a decomp folder as well as a disc.** The folder's root
       opens like a disc (`crates/mssb-core/src/project.rs`): files are read from `assets/`,
       replacements are written there with the original kept for Restore, and
@@ -39,11 +39,11 @@ game's data extracted into an `assets/` folder).
       `assets/snd/my_snd_h/` the same way (not tried yet with a real
       install). Still to do: listing the files no record points
       at when the disc image is a .ciso/.rvz.
-- [x] **Build and Play.** Build (a checkout only) runs its `python build.py`
+- [x] **Build and Play.** Build (a decomp folder only) runs its `python build.py`
       as a job and shows the log; Play starts Dolphin or Rio on the game: a
-      checkout's built ISO, a disc image, or an extracted folder through
+      decomp folder's built ISO, a disc image, or an extracted folder through
       `sys/main.dol`, so a disc can be tested without a build
-      (`crates/mssb-core/src/playtest.rs`). The emulator's path is set on the Game page;
+      (`crates/mssb-core/src/playtest.rs`). The emulator's path is set in Game and settings;
       Rio and Dolphin are found in their usual places until then.
 - [ ] **Make ISO for a disc.** Build for an extracted folder: pack it into an
       image for sharing or a console. Use mssbtool's `build-disc`, which is
@@ -67,45 +67,30 @@ game's data extracted into an `assets/` folder).
     do)? The second needs encoders for every format (model import above) and
     a converter the build can call.
   - *Growing ARAM-chunk files.* The ARAM chunk rebuilder below moves many
-    records at once. In a checkout that is the build's job, so it belongs in
+    records at once. In a decomp folder that is the build's job, so it belongs in
     the shared packer.
   - *Versions.* A decomp folder builds only the US disc (GYQE01); the editor reads
     all five. Project mode is US-only until mssb-dtk covers the others.
 
-## Layout: one view (v0.6)
+## Layout: browse by what things are (next release)
 
-The goal: anyone can find every asset and view, download, replace or restore
-it, whether they mod the game or only want a model, texture or song. Today
-five top tabs sit side by side: Browse assets is a table of every file
-(offsets, symbols, a folder tree, and the catalog groups as a dropdown), and
-Characters, Stadiums and Audio are separate pages that link into it but are
-not linked back. The plan replaces them with one layout: the file tree and a
-panel for what is selected. This is the focus of v0.6; v0.5 ships the Rust
-rebuild with the current UI.
+Anyone can find every asset and view, download, replace or restore it, whether
+they mod the game or only want a model, texture or song.
 
-- [ ] **One tree, readable names.** The tree uses the decomp's paths, with the
-      editor's name beside each one where the path doesn't say it
-      (`char/nin01 · Mario`). Search filters the tree by either name.
-- [ ] **A folder that is one thing shows an overview.** A character, stadium,
-      `audio/` or `movie/` folder shows what its page shows today: the model
-      with animations, colour variants, voices, songs, and "Download all".
-      The Characters, Stadiums and Audio tabs go away.
-- [ ] **A file shows the file.** The viewer, Download in a usual format (PNG,
-      glTF, WAV), Download raw, Replace and Restore. The offset, size,
-      symbol, hex and references sit in a Details section, closed by default.
-- [ ] **A small top bar.** What's open, search (also Ctrl+K), Play, Build (a
-      decomp folder only), a count of changed files that lists them, and
-      settings (the current Game page). The archive map and archive order move
-      into Details or a Tools menu.
-- [ ] **The same layout for a disc and a decomp folder.** Only where changes
-      go differs. On a disc image or extracted folder, Replace patches it and
-      keeps a backup for Restore; a .ciso or .rvz is read only, so Replace is
-      hidden. In a decomp folder, Replace writes the file into `assets/`,
-      Restore puts the extracted original back, and Build runs the folder's
-      build.
-- [ ] **Textures across files.** A texture gallery (thumbnails, filters by
-      character or stadium, multi-select export) and "export all music" as
-      WAV or MP3, for someone who wants many files at once.
+- [x] A sidebar of kinds (characters, stadiums, objects, pictures, music,
+      sounds, text, movies, game values), with All files for the folder tree,
+      the table and the archive map.
+- [x] A page for every file: what it holds, Download, Replace, Restore, the
+      code that uses it, and a Details section.
+- [x] Search for anything (Ctrl+K), and a Changes page that restores one
+      change or all of them.
+- [x] View and edit the numbers in the game's code, and character stats.
+- [x] Pictures across files with multi-select download, and all music as WAV.
+- [ ] Titles and row names for more of the game value tables
+      (`crates/mssb-core/src/game_values.json`).
+- [ ] Game values for the other versions of the game.
+- [ ] Animations on the Objects page's models play only on a file's own page;
+      show which bank belongs to which object.
 
 ## Editing
 

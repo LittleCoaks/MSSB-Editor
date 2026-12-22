@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { app } from './state.svelte'
+  import { to } from './router.svelte'
   import { api, native, onDropPaths, kb, pollJob, type EmulatorState, type FsListing, type Job } from './api'
 
   // updates
@@ -49,7 +50,6 @@
       await api.setGame(p)
       msg = ''
       await app.refresh()
-      if (app.game?.ok && app.game.indexed) app.go('files')
     } catch (e: any) { msg = e.message } finally { busy = false }
   }
   async function browse(p: string) {
@@ -96,7 +96,7 @@
 </script>
 
 <div class="page">
-  <h1>Your game</h1>
+  <h1>Game and settings</h1>
   <p class="dim">MSSB Editor works with your own copy of Mario Superstar Baseball — the American (GYQE01), European (GYQP01)
     or Japanese (GYQJ01) disc, or either kiosk demo. Give it the <b>disc image</b> (.iso / .gcm), an <b>extracted game folder</b>, or an
     <b>decomp folder</b> (the game rebuilt from the decomp's C source).</p>
@@ -106,6 +106,9 @@
       <div><b>{g.version_name ?? 'Mario Superstar Baseball'}</b></div>
       <div class="dim">{g.setting}</div>
       <div class="dim">{g.project ? 'Decomp folder' : g.layout === 'iso' ? 'Disc image' : 'Extracted folder'} · {g.entries} assets found</div>
+      {#if g.indexed}
+        <div style="margin-top:8px"><a class="btn" href={to('home')}>Browse the game</a></div>
+      {/if}
       {#if !g.indexed}
         <div class="warn" style="margin-top:8px">
           This version has no asset index yet. Building one reads the whole of ZZZZ.dat once
@@ -130,8 +133,8 @@
       {/if}
       {#if g.project}
         <div class="ok">Editing enabled. Replaced files are saved in {g.files_dir}; run
-          <code>python build.py</code> in the checkout to put them in the ISO.</div>
-        <div class="dim">Changes to the game's code (character clones, tables) are made in the checkout's C source.</div>
+          <code>python build.py</code> in the decomp folder to put them in the ISO.</div>
+        <div class="dim">Changes to the game's code (character clones, tables) are made in the decomp folder's C source.</div>
       {:else if g.writable}
         <div class="ok">Editing enabled — changes go to {g.files_dir}</div>
         {#if !g.edit_ready && g.iso}
@@ -199,7 +202,7 @@
 
   <div class="card" style="margin-top:16px">
     <h2 style="margin:0 0 6px">Dolphin or Rio</h2>
-    <p class="dim" style="margin:0 0 8px">Play (top right) starts the game in this emulator: {g?.project ? "the checkout's built ISO" : g?.layout === 'iso' ? 'the disc image' : 'the extracted folder, through sys/main.dol'}.</p>
+    <p class="dim" style="margin:0 0 8px">Play (top right) starts the game in this emulator: {g?.project ? "the decomp folder's built ISO" : g?.layout === 'iso' ? 'the disc image' : 'the extracted folder, through sys/main.dol'}.</p>
     {#if emu?.exists}
       <div class="ok">{emu.configured ? 'Using' : 'Found'} {emu.path}</div>
     {:else}
@@ -249,7 +252,6 @@
 </div>
 
 <style>
-  .page { padding: 20px 24px; overflow: auto; }
   .current { margin: 14px 0; }
   .explorer { padding: 8px; }
   .explorer ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 300px; overflow: auto; }

@@ -1,0 +1,78 @@
+//! `update-source-index`: rebuild `index/source_GYQE01.json` from a mssb-dtk
+//! checkout. The file says where each data symbol is defined and which C files use it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result};
+
+use mssb_core::config::package_data_dir;
+use mssb_core::srcindex::{self, SourceIndex};
+
+/// The build the index is for.
+const VERSION: &str = "GYQE01";
+
+/// The commit of a checkout: `git rev-parse HEAD` when it is a git repo, else its COMMIT file.
+fn commit_of(folder: &Path) -> Result<String> {
+    if folder.join(".git").exists() {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(folder)
+            .args(["rev-parse", "HEAD"])
+            .output();
+        if let Ok(out) = out {
+            let hash = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if out.status.success() && !hash.is_empty() {
+                return Ok(hash);
+            }
+        }
+    }
+    let file = folder.join("COMMIT");
+    fs::read_to_string(&file)
+        .map(|s| s.trim().to_string())
+        .with_context(|| format!("no git commit or COMMIT file in {}", folder.display()))
+}
+
+/// Writes the index. Each symbol gets its own line, so the file stays easy to diff.
+fn write_index(index: &SourceIndex, dest: &Path) -> Result<usize> {
+    let mut out = String::new();
+    out.push_str("{\"commit\":");
+    out.push_str(&serde_json::to_string(&index.commit)?);
+    out.push_str(",\"symbols\":[\n");
+    for (i, sym) in index.symbols.iter().enumerate() {
+        if i > 0 {
+            out.push_str(",\n");
+        }
+        out.push_str(&serde_json::to_string(sym)?);
+    }
+    out.push_str("\n]}\n");
+    if let Some(dir) = dest.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(dest, out.as_bytes())?;
+    Ok(out.len())
+}
+
+/// `mssbtool editor update-source-index <folder>`.
+pub fn update_source_index(folder: PathBuf) -> Result<()> {
+    let commit = commit_of(&folder)?;
+    let index = SourceIndex::build(&folder, commit)?;
+    let dest = srcindex::path(VERSION);
+    let bytes = write_index(&index, &dest)?;
+
+    let with_def = index.symbols.iter().filter(|s| s.file.is_some()).count();
+    let typed = index.symbols.iter().filter(|s| s.ty.is_some()).count();
+    let with_uses = index.symbols.iter().filter(|s| s.uses_total > 0).count();
+    let shown = dest
+        .strip_prefix(package_data_dir())
+        .unwrap_or(&dest)
+        .display()
+        .to_string();
+    println!(
+        "Wrote {shown} ({bytes} bytes): {} symbols, {with_def} with a definition, {typed} typed, {with_uses} with uses, from {}",
+        index.symbols.len(),
+        folder.display()
+    );
+    Ok(())
+}

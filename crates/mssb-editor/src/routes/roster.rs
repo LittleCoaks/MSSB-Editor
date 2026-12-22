@@ -2,12 +2,21 @@
 //! (Python server/routes/roster.py).
 
 use mssb_core::config::extract_dir;
+use mssb_core::presets::{self, Change};
 use mssb_core::roster::{self, NoCharacter};
+use serde::Deserialize;
 use serde_json::json;
 
-use super::{arg, open};
+use super::edit::{id_of, no_game, replace_all};
+use super::{arg, entry, open};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Params, Req, Resp};
+
+/// The body of a stat edit: a list of changes to the stat table.
+#[derive(Deserialize)]
+struct StatsBody {
+    changes: Vec<Change>,
+}
 
 /// The `what` list when the request gives none.
 const DEFAULT_WHAT: &str = "models,textures,sounds";
@@ -42,6 +51,24 @@ pub fn get_character(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let cid = character_id(p.str("cid"))?;
     let d = roster::detail(st, cid).map_err(key_error)?;
     Resp::json(&d)
+}
+
+/// Edits stat rows of the character stat table in an entry, then writes it back.
+pub fn post_stats(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let body: StatsBody = serde_json::from_slice(&req.body)
+        .map_err(|e| ApiError::bad(format!("bad JSON body: {e}")))?;
+    {
+        let r = ctx.read();
+        entry(open(ctx, &r)?, p.str("id"))?;
+    }
+    let mut w = ctx.write();
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
+    let id = id_of(st, p.str("id"))?;
+    let current = st.data(st.get(&id.to_string())?)?;
+    // a file that is not the stat table fails here, before anything is written
+    let data = presets::apply(&current, &body.changes)?;
+    replace_all(ctx, st, id, &data)?;
+    Resp::json(&json!({ "ok": true }))
 }
 
 pub fn get_export(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {

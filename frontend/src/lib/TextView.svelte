@@ -3,6 +3,7 @@
   // drawn with the game's own font pages; plus a search across every table.
   import { api, urls, type TextString } from './api'
   import { app } from './state.svelte'
+  import { to } from './router.svelte'
 
   let { entry }: { entry: number } = $props()
   let strings = $state<TextString[] | null>(null)
@@ -65,7 +66,7 @@
       <table class="strings">
         <tbody>
           {#each hits as h}
-            <tr><td class="dim n"><a href="#entry/{h.entry}" onclick={() => app.open(h.entry)} title="open this table">{h.entry === entry ? 'here' : app.nameOf(app.entries.get(h.entry)!) ?? h.entry}</a> #{h.n}</td><td class="t">{h.text}</td></tr>
+            <tr><td class="dim n"><a href={to('file', h.entry)} title="open this table">{h.entry === entry ? 'here' : app.nameOf(app.entries.get(h.entry)!) ?? h.entry}</a> #{h.n}</td><td class="t">{h.text}</td></tr>
           {/each}
         </tbody>
       </table>
