@@ -430,7 +430,8 @@ fn download_to(
 ///
 /// On Windows the installer is started elevated (ShellExecute with "runas"),
 /// and the program exits about a second later so the installer can replace
-/// its files. macOS opens the disk image. Other systems only report the path.
+/// its files. macOS opens the disk image and exits too, because Finder will not
+/// replace a program that is running. Other systems only report the path.
 pub fn launch(installer: &Path) -> Result<String> {
     launch_in(installer, INSTALLED)
 }
@@ -447,23 +448,39 @@ fn launch_in(installer: &Path, installed: bool) -> Result<String> {
     match Platform::current() {
         Platform::Windows => {
             shell_execute_runas(installer)?;
-            // it upgrades in place, so the running program must quit before
-            // the installer can replace its files
-            std::thread::spawn(|| {
-                std::thread::sleep(Duration::from_secs(1));
-                std::process::exit(0);
-            });
+            quit_in(Duration::from_secs(1));
             Ok("installer started; the editor closes now and the installer takes over".to_string())
         }
         Platform::MacOs => {
-            std::process::Command::new("open")
+            let status = std::process::Command::new("open")
                 .arg(installer)
-                .spawn()
+                .status()
                 .context("opening the disk image")?;
-            Ok("disk image opened; drag MSSB Editor to Applications, then relaunch it".to_string())
+            if !status.success() {
+                bail!(
+                    "could not open the disk image. It is downloaded at {shown}; quit the \
+                     editor before copying the new version to Applications."
+                );
+            }
+            // time to read the message below
+            quit_in(Duration::from_secs(4));
+            Ok(
+                "the disk image is open and the editor closes now; drag MSSB Editor to \
+                 Applications, choose Replace, then open it again"
+                    .to_string(),
+            )
         }
         Platform::Other => Ok(format!("downloaded to {shown}")),
     }
+}
+
+/// Quits the program after `delay`. An update replaces the program's own files,
+/// which neither the Windows installer nor Finder can do while it runs.
+fn quit_in(delay: Duration) {
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        std::process::exit(0);
+    });
 }
 
 /// ShellExecute with "runas", which puts up the UAC prompt. CreateProcess (what

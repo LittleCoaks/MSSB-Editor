@@ -552,7 +552,8 @@ touches your work. On macOS the output is a .dmg.
 off, and a button runs it by hand). When a newer version exists a bar appears
 at the top; Install downloads the installer for your platform into the data
 folder and starts it: on Windows the setup upgrades in place, on macOS the disk
-image opens for a drag to Applications. A development build only reports
+image opens for a drag to Applications and the editor quits, because Finder
+won't replace a running program. A development build only reports
 updates.
 
 The app binary opens the window. The command line is a separate program,

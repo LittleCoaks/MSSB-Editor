@@ -236,7 +236,7 @@
       <div class="row">
         {#if status.asset && status.can_install}
           <button class="primary" onclick={install} disabled={updBusy}>Install {status.latest}</button>
-          <span class="dim">downloads {status.asset.name} ({kb(status.asset.size)}) and starts it; the editor closes while the installer runs</span>
+          <span class="dim">downloads {status.asset.name} ({kb(status.asset.size)}){/\.appimage$/i.test(status.asset.name) ? '' : ' and opens it; the editor closes itself so it can be replaced'}</span>
         {:else if status.asset}
           <a class="btn" href={status.asset.url}>Download {status.asset.name}</a>
           <span class="dim">a development checkout is not replaced by an installer</span>
