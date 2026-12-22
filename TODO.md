@@ -44,10 +44,8 @@ In this order:
         doesn't need them made larger one by one first.
   - [ ] Practice loads `model_lod.dat` files into fixed memory (81,536 bytes, or
         76,864 for the second kind). Refuse larger ones.
-- [ ] **Open a built ISO with files that moved.** The editor finds files by the
-      original game's list, so in an ISO made elsewhere a file that grew shows
-      its original, and one that made room for the ARAM chunk shows wrong data.
-      Read the places from the ISO's own records.
+- [x] **Open a built ISO with files that moved.** `places.rs` reads where each
+      file is from the ISO's own records, also when added code moved them.
 - [ ] **4. Stadiums and objects.** glTF into the game's model format, with its
       collision and props. A custom stadium importer is being prototyped
       outside this repo; once it works in the game it is ported here as one job

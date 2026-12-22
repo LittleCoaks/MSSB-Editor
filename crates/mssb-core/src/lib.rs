@@ -45,6 +45,7 @@ pub mod music;
 pub mod musyx;
 pub mod names;
 pub mod placement;
+pub mod places;
 pub mod playtest;
 pub mod presets;
 pub mod project;

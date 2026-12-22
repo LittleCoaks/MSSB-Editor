@@ -26,6 +26,8 @@ use crate::index::{index_path_for, load_index, Entry};
 
 /// The most bytes that can be added to the chunk.
 pub const MAX_GROWTH: u64 = 1 << 20;
+/// The most the whole chunk may take. A build may have made it longer already.
+const MAX_CHUNK: u64 = 0x4D_6600 + MAX_GROWTH;
 /// Files in the chunk start 32 bytes apart at least.
 pub const ALIGN: u64 = 32;
 /// The journal's record of a chunk that has grown.
@@ -183,6 +185,14 @@ pub fn moved_offset(chunk: Option<&Value>, offset: u64) -> Option<u64> {
         .then(|| offset - g.from + g.to)
 }
 
+/// The other way round: where a file was before the chunk grew.
+pub fn offset_before(chunk: Option<&Value>, offset: u64) -> Option<u64> {
+    let g = Grown::load(chunk?).ok()?;
+    (g.to..g.to + g.len)
+        .contains(&offset)
+        .then(|| offset - g.to + g.from)
+}
+
 /// The journal's record of a grown chunk, for [`moved_offset`].
 pub fn journal_record(journal: &serde_json::Map<String, Value>) -> Option<&Value> {
     journal.get(KEY)
@@ -240,8 +250,8 @@ impl Editor {
             _ => self.make_room()?,
         };
         match free_place(&self.past_the_end(from, Some(key)), len) {
-            Some(at) => Ok(from + at),
-            None => edit_error(no_room(len)),
+            Some(at) if from + at + len <= self.layout.aram_chunk + MAX_CHUNK => Ok(from + at),
+            _ => edit_error(no_room(len)),
         }
     }
 

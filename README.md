@@ -314,6 +314,15 @@ with no code patches.
 A character's body model is in the archive twice, once in the ARAM chunk.
 When the two copies are identical, replacing or restoring one does both.
 
+### Opening a built game
+
+The index has the original game's places. In a build, files that grew are
+elsewhere, so `crates/mssb-core/src/places.rs` reads the records in main.dol and the
+RELs when a game is opened. Added code moves the records themselves; they are
+found through the ones around them that didn't change. In an extracted copy
+whose records moved, files can be viewed but not replaced: change them in the
+decomp folder and build again.
+
 ### Character files that grow
 
 The ARAM chunk is a stretch of ZZZZ.dat the game reads into sound memory whole
@@ -1084,6 +1093,7 @@ crates/mssb-core/src/
   chars.rs        the DOL character tables (54 slots x 19 sub-files, master descriptors)
   edit.rs         replace / restore entries: LZSS encode, write, repoint descriptors, backups
   clone.rs        character cloning on top of edit.rs
+  places.rs       where a built game keeps its files, from the records in its code
   aram.rs         makes the ARAM chunk longer for files that outgrow their places
   buffers.rs      refuses files the game would load into too little memory
   copies.rs       the second copy some files have in the ARAM chunk

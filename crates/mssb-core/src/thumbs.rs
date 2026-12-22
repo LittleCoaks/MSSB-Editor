@@ -68,6 +68,44 @@ pub fn game_key(game: &Game) -> String {
         .collect()
 }
 
+/// Throws away the pictures of a disc image that was written again since they were drawn,
+/// as a build does each time.
+pub fn forget_old_image(game: &Game) -> Result<()> {
+    let Some(iso) = game
+        .iso
+        .as_ref()
+        .filter(|_| !game.writable() && !game.project())
+    else {
+        return Ok(());
+    };
+    let Ok(m) = fs::metadata(iso) else {
+        return Ok(());
+    };
+    let written = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |t| t.as_millis());
+    let now = format!("{} {written}", m.len());
+    let dir = config::cache_dir().join(game_key(game)).join(CACHE_VERSION);
+    let stamp = dir.join("image.txt");
+    match fs::read_to_string(&stamp) {
+        Ok(was) if was == now => return Ok(()),
+        Ok(_) => {
+            for part in ["tex", "thumbs"] {
+                match fs::remove_dir_all(dir.join(part)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => {}
+                }
+            }
+        }
+        Err(_) => {}
+    }
+    fs::create_dir_all(&dir)?;
+    fs::write(&stamp, now)?;
+    Ok(())
+}
+
 /// The texture cache folder of a game (created if missing).
 pub fn cache_dir(game: &Game) -> Result<PathBuf> {
     let d = config::cache_dir()

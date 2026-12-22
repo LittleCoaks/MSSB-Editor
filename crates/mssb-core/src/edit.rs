@@ -786,6 +786,21 @@ impl Editor {
         let key = e.id.to_string();
         let journal_before = self.journal.get(&key).cloned();
         if journal_before.is_none() {
+            // code that was added moves the records, and writing to the old place would
+            // break whatever is there now
+            let cloned = self.journal.get("_clones").and_then(Value::as_object);
+            if cloned.is_none_or(|c| c.is_empty()) {
+                let stock = |r| self.record(e, r, e.offset, e.disc_size, e.size);
+                for r in &refs {
+                    if self.read_descriptor(r).ok().as_deref() != Some(&stock(r)?[..]) {
+                        return edit_error(
+                            "this copy's code is not the original's, and the file's record isn't \
+                             where the original has it, so the file can only be viewed. Change it in \
+                             the decomp folder the copy was built from",
+                        );
+                    }
+                }
+            }
             // first edit: back up descriptors and the original bytes, with the room after
             // them, which a longer file in the same place writes over
             let span = slot_span(e.disc_size, in_aram);
