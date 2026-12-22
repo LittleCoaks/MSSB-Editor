@@ -105,16 +105,19 @@ The editor opens the fork and runs its build.
 What it takes, in order. The work is in the decomp unless it says otherwise:
 
 - [ ] Move the library lists out of `configure.py` into a file of their own.
-- [ ] A list for a modder's new source files, so a fork rarely edits a file
-      the decomp also changes.
-- [ ] Agree `build.py`'s commands. "A decomp folder" in the README is the
-      starting point.
+- [ ] A mod's new `.c` files join the build by themselves, so a fork rarely
+      edits a file the decomp also changes.
+- [x] Agree `build.py`'s commands: `--disc <image>` the first time, then
+      `python build.py`. It never asks a question, fails when it made no ISO,
+      and writes `build/<version>/mssb.iso`.
 - [ ] Test that the game still runs when its code grows: add a function and a
       table to main.dol and to each REL, then play it. Code that reads past the
       end of a table on purpose could break here. The game never loads
       debug.rel, so that one can only be built.
 - [ ] Add `build.py`, for the American version first, then the Japanese one. It
-      extracts the disc's files into an ignored `assets/` folder.
+      extracts the disc's files into an ignored `assets/` folder; another version
+      gets a folder of its own. The Japanese list of files still needs the
+      `slot` and `rel` columns.
 - [x] mssbtool as a download with each release of this repo (from the next
       release). `mssbtool pack` already packs grown RELs into aaaa.dat.
 - [ ] *Start a code mod* in the editor: fork or download the decomp, extract the

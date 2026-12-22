@@ -290,6 +290,12 @@ fn runs(dol: &Dol, archive_size: u64, base: u64, align: u64, minimum: usize) -> 
 
 type RelTable = BTreeMap<String, (u64, u64, u64)>;
 
+/// The address of `relFileTable` in a main.dol. It differs between versions.
+pub fn rel_table_va(dol: &[u8]) -> Option<u32> {
+    let (va, _) = find_rel_table(&Dol::new(dol).ok()?)?;
+    u32::try_from(va).ok()
+}
+
 /// The three RELs' descriptors: compressed, ascending, the first at 0x800.
 fn find_rel_table(dol: &Dol) -> Option<(u64, RelTable)> {
     for (fo, ln, addr) in dol.data_sections() {
@@ -820,6 +826,7 @@ mod tests {
         assert_eq!(l.key, "TEST");
         assert_eq!(l.aram_chunk, CHUNK);
         assert_eq!(l.rel_table_va, at["rels"]);
+        assert_eq!(rel_table_va(&dol).map(u64::from), Some(at["rels"]));
         let rels: BTreeMap<&str, (u64, u64, u64)> =
             l.rels.iter().map(|(k, v)| (k.as_str(), *v)).collect();
         assert_eq!(

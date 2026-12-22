@@ -242,7 +242,8 @@ a replacement that would not fit, as the build would.
 
 **Build** (top right) runs `python build.py` in the folder and shows its
 output. That needs Python on PATH, because the build script is
-Python. **Play** then starts the built ISO.
+Python. **Play** then starts the built ISO (`build/GYQE01/mssb.iso`, or
+`build/mssb-mod.iso` from an older build script).
 
 Game values are saved into the folder's C source. Character clones change
 tables the editor doesn't write there, so it doesn't offer them. The files no
