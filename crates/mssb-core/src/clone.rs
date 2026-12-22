@@ -292,6 +292,13 @@ impl<'a> Cloner<'a> {
         if source == target {
             return edit_error("source and target are the same slot");
         }
+        // the clone would keep records that can name a place in the longer part
+        if crate::aram::journal_record(&self.ed.journal).is_some() {
+            return edit_error(
+                "a character file has outgrown its place in the ARAM chunk, and slots can't be \
+                 cloned while the chunk is longer: restore that file first",
+            );
+        }
         if self.clones().contains_key(&target.to_string()) {
             return edit_error(format!(
                 "slot {target} ({}) is already a clone; restore it first",

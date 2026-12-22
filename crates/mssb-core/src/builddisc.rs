@@ -152,7 +152,9 @@ impl Src {
                 for (off, bytes) in patches {
                     if *off > pos {
                         let from_base = base.len.saturating_sub(pos).min(off - pos);
-                        base.copy_range(w, part, pos, from_base)?;
+                        if from_base > 0 {
+                            base.copy_range(w, part, pos, from_base)?;
+                        }
                         io::copy(&mut io::repeat(0).take(off - pos - from_base), w)?;
                     }
                     w.write_all(bytes)?;
@@ -543,5 +545,30 @@ pub fn build_disc(o: &Options) -> Result<()> {
         write_iso(&p, &o.out)
     } else {
         write_folder(&p, o)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patches_past_the_end_have_zeros_between_them() {
+        let base = Src {
+            data: Data::Bytes(b"abcd".to_vec()),
+            len: 4,
+            vanilla: true,
+        };
+        let src = Src {
+            data: Data::Patched(
+                Box::new(base),
+                vec![(1, b"X".to_vec()), (6, b"Y".to_vec()), (9, b"Z".to_vec())],
+            ),
+            len: 10,
+            vanilla: false,
+        };
+        let mut out = Vec::new();
+        assert_eq!(src.copy_to(&mut out, &mut None).unwrap(), 10);
+        assert_eq!(out, b"aXcd\0\0Y\0\0Z");
     }
 }

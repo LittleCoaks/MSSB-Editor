@@ -22,7 +22,7 @@ use crate::game::{current_game, find_archive, Archive, Game};
 use crate::index::{self, index_path_for, load_index, load_meta, Entry};
 use crate::layout::{self, Layout};
 use crate::versions::{Version, US_KEY};
-use crate::{catalog, chars, edit, formats, lzss, names, presets, project::Project, thumbs};
+use crate::{aram, catalog, chars, edit, formats, lzss, names, presets, project::Project, thumbs};
 
 pub mod media;
 pub mod models;
@@ -143,6 +143,8 @@ pub struct Store {
     pub paths: BTreeMap<u64, String>,
     pub project: Option<Project>,
     clone_ids: HashSet<u64>,
+    /// The places the index gives the files after the ARAM chunk, which move when it grows.
+    after_chunk: Vec<(u64, u64)>,
     data: Mutex<Lru<u64, Arc<Vec<u8>>>>,
     info: Mutex<HashMap<u64, Arc<formats::FileInfo>>>,
     locks: Mutex<HashMap<u64, Arc<Mutex<()>>>>,
@@ -185,6 +187,7 @@ impl Store {
             paths: BTreeMap::new(),
             project: None,
             clone_ids: HashSet::new(),
+            after_chunk: Vec::new(),
             data: Mutex::new(Lru::new(24)),
             info: Mutex::new(HashMap::new()),
             locks: Mutex::new(HashMap::new()),
@@ -337,10 +340,40 @@ impl Store {
             .map(|(i, e)| (e.offset, i))
             .collect();
         self.move_changed(&ov);
+        self.after_chunk = {
+            let end = self.layout.aram_chunk;
+            let near = end..end + (16 << 20);
+            let mut v: Vec<(u64, u64)> = stock
+                .iter()
+                .map(|(o, i)| (self.entries[*i].id, *o))
+                .collect();
+            v.retain(|(_, o)| near.contains(o));
+            v
+        };
+        self.follow_chunk()?;
         self.clone_ids.clear();
         self.apply_clones(&stock)?;
         // a clone's own files can be changed as well
         self.move_changed(&ov);
+        Ok(())
+    }
+
+    /// Finds the files after the ARAM chunk again: they are elsewhere while it is grown.
+    pub fn follow_chunk(&mut self) -> Result<()> {
+        if self.game.project() {
+            return Ok(());
+        }
+        let journal = edit::load_journal(&self.game)?;
+        let chunk = aram::journal_record(&journal);
+        for (id, stock) in &self.after_chunk {
+            let own = journal
+                .get(&id.to_string())
+                .and_then(|v| v.get("current")?.get("offset")?.as_u64());
+            let moved = aram::moved_offset(chunk, *stock).unwrap_or(*stock);
+            if let Some(e) = self.entries.iter_mut().find(|e| e.id == *id) {
+                e.offset = own.unwrap_or(moved);
+            }
+        }
         Ok(())
     }
 

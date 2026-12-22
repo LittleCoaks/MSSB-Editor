@@ -256,8 +256,8 @@ is the whole edit until the next build.
 A file is *replaced* when its contents differ from what the disc held
 (`orig/GYQE01/assets.sha1`); before the first change the editor keeps the
 original in `orig/GYQE01/editor_backup/` for *Restore*. A file in the ARAM
-chunk can't grow, since the game loads the chunk whole, and the editor refuses
-a replacement that would not fit, as the build would.
+chunk that outgrows its place makes the build lengthen the chunk (see
+*Character files that grow*).
 
 **Build** (top right) shows the build's output, with the compiler's errors.
 **Play** then starts the built ISO (`build/GYQE01/mssb.iso`, or
@@ -313,6 +313,31 @@ with no code patches.
 
 A character's body model is in the archive twice, once in the ARAM chunk.
 When the two copies are identical, replacing or restoring one does both.
+
+### Character files that grow
+
+The ARAM chunk is a stretch of ZZZZ.dat the game reads into sound memory whole
+when it starts. A file in it that no longer fits its place goes after the
+chunk's end, and `crates/mssb-core/src/aram.rs` makes the chunk longer: it changes
+the chunk's record in main.dol and the size `initAramCharacterFileCache` asks for
+in its code, and moves the files that follow the chunk to the end of ZZZZ.dat.
+When the last such file is restored or fits again, everything goes back where it
+was. All of them together can take 1 MB. The rest of sound memory belongs to
+the stadium being loaded, the save file and movies.
+
+The game also sets main memory aside by the size of the disc's copy of a file,
+not the one in the chunk. `crates/mssb-core/src/buffers.rs` refuses a change that
+would be loaded into too little:
+
+- A model with colour variants (Toad, Shy Guy, Koopa Troopa...) can only be as
+  large as each colour's own `char/<colour>/model.dat`.
+- A colour's `textures.dat` is laid over the textures of the first colour's
+  model, so it can only be as large as those.
+- A character's hand and glove or pose files together can only be as large as
+  its largest `char/<character>/hand_*.dat`.
+
+The message names the file to make larger first. The chunk can't be made longer
+while a character slot is cloned, and slots can't be cloned while it is longer.
 
 ### Character tables
 
@@ -433,7 +458,7 @@ the recolour too. By default the 19 sub-files are copied to the end of
 ZZZZ.dat so the clone can be retextured on its own, and the rig is copied in
 place inside the ARAM chunk when the source fits the target's span and no
 other slot uses that rig (the
-chunk is packed tightly and loaded whole, so it cannot grow); the body
+chunk is packed tightly, and a clone does not make it longer); the body
 model is copied in place as well when the target's own model has no other
 user and the source has no recolour, otherwise the clone shares the
 source's model through the slot table. Sub-items are shared. `--share`
@@ -808,7 +833,7 @@ Pitch follows what the renderer plays - the sample's base note is the root key,
 `SET_KEY` pins the pitch gets `scaleTuning` 0 - and the macro's curve table
 becomes the volume envelope.
 
-**Replacing a sound:** *Replace…* beside a sound on the **Sounds** page (or a
+**Replacing a sound:** *Replaceâ€¦* beside a sound on the **Sounds** page (or a
 file's Audio tab) takes a WAV, MP3, FLAC or other audio file. It is resampled to
 the original's rate, or one you pick, and encoded to DSP-ADPCM
 (`crates/mssb-core/src/dspenc.rs`). A looping sound uses the loop points saved in
@@ -989,9 +1014,8 @@ contents relative to its own start, so the sections after the table simply
 slide along, 32-byte aligned, and the header's slot order is kept. Models
 refer to textures by index, so nothing else changes. The longer file is
 appended to ZZZZ.dat and its descriptors repointed as for any replacement.
-Files whose descriptors sit in the master table's ARAM chunk (the character
-body models and texture sets) cannot grow, because the game loads that chunk
-whole; the editor refuses those.
+Files in the ARAM chunk (the character body models and texture sets) can take
+more room too, within the limits under *Character files that grow*.
 
 ## Layout
 
@@ -1060,6 +1084,8 @@ crates/mssb-core/src/
   chars.rs        the DOL character tables (54 slots x 19 sub-files, master descriptors)
   edit.rs         replace / restore entries: LZSS encode, write, repoint descriptors, backups
   clone.rs        character cloning on top of edit.rs
+  aram.rs         makes the ARAM chunk longer for files that outgrow their places
+  buffers.rs      refuses files the game would load into too little memory
   copies.rs       the second copy some files have in the ARAM chunk
   values.rs       tables of numbers in the game's code: read, save, restore
   ctable.rs       finds and rewrites the numbers of a table in C source

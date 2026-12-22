@@ -31,7 +31,9 @@
 //!
 //! The game loads one stretch of ZZZZ.dat (the ARAM chunk) into ARAM whole, and
 //! a table in main.dol gives offsets inside it. A file with such a record
-//! (`rel` in the manifest) can't move, so it must fit its old place.
+//! (`rel` in the manifest) that doesn't fit its old place goes after the chunk's end,
+//! which makes the chunk longer and moves the files that follow it (see
+//! [`crate::aram`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
@@ -42,7 +44,7 @@ use std::time::UNIX_EPOCH;
 use anyhow::{bail, Context, Result};
 
 use crate::disc::{open_image, sha1_hex, OrigDisc, OrigSource};
-use crate::{fst, lzss};
+use crate::{aram, fst, lzss};
 
 pub const ARCHIVE: &str = "ZZZZ.dat";
 const SECTOR: u64 = 0x800;
@@ -484,6 +486,11 @@ fn write_pack(
     } else {
         ArchiveReader::open(disc)?.len
     };
+    // the chunk's end, and the files of it that are past that: (offset from it, size)
+    let chunk_end = chunk_end(&m);
+    let mut past: Vec<(u64, u64)> = Vec::new();
+    // files after the chunk go last, when it is known how many have to make room
+    changed.sort_by_key(|a| !a.rel);
     for a in &changed {
         let data = fs::read(assets.join(&a.path))?;
         if data.len() > SIZE_MASK as usize {
@@ -505,16 +512,16 @@ fn write_pack(
             z.resize(align(z.len() as u64, 32) as usize, 0);
             (z, n, data.len() as u32)
         };
-        let offset = if blob.len() as u64 <= a.slot as u64 {
+        let evicted = !a.rel && in_the_way(a, chunk_end, grown(&past));
+        let offset = if blob.len() as u64 <= a.slot as u64 && !evicted {
             a.offset as u64
         } else if a.rel {
-            bail!(
-                "{} is in the ARAM chunk the game loads whole, so it can't grow: it is {} bytes \
-                 packed, and its place holds {}",
-                a.path,
-                blob.len(),
-                a.slot
-            );
+            let len = blob.len() as u64;
+            let Some(at) = aram::free_place(&past, len) else {
+                bail!("{}: {}", a.path, aram::no_room(len));
+            };
+            past.push((at, len));
+            chunk_end + at
         } else {
             let at = align(end, SECTOR);
             end = at + align(blob.len() as u64, SECTOR);
@@ -557,6 +564,37 @@ fn write_pack(
     if !changed.is_empty() {
         println!("{} changed assets", changed.len());
     }
+    let more = grown(&past);
+    if more > 0 {
+        let mut arc = ArchiveReader::open(disc)?;
+        for a in &m.assets {
+            if !in_the_way(a, chunk_end, more) || changed.iter().any(|c| c.path == a.path) {
+                continue;
+            }
+            let at = align(end, SECTOR);
+            end = at + align(a.disc_size as u64, SECTOR);
+            if end > u32::MAX as u64 {
+                bail!("{ARCHIVE} would grow past 4 GiB");
+            }
+            println!("  {} (moved, to make room for the ARAM chunk)", a.path);
+            records.push_str(&format!(
+                "{} {} {}\n",
+                a.path,
+                triple(a.flags_size, a.offset, a.disc_size),
+                triple(a.flags_size, at as u32, a.disc_size)
+            ));
+            let mut data = arc.read(a.offset, a.disc_size)?;
+            data.resize((end - at) as usize, 0);
+            patches.push((at, data));
+        }
+        let was = chunk_end as u32 - m.aram_chunk;
+        let now = was + more as u32;
+        records.push_str(&format!(
+            "{CHUNK} {} {}\n",
+            triple(was, m.aram_chunk, was),
+            triple(now, m.aram_chunk, now)
+        ));
+    }
 
     patches.sort_by_key(|p| p.0);
     let mut bin = Vec::new();
@@ -570,6 +608,28 @@ fn write_pack(
     write_if_changed(&out.join("zzzz.patch"), &bin)?;
     write_if_changed(&out.join("records.txt"), records.as_bytes())?;
     Ok(())
+}
+
+/// The name records.txt gives the record of the whole ARAM chunk.
+pub const CHUNK: &str = "aram_chunk";
+
+/// Where the ARAM chunk ends in ZZZZ.dat.
+fn chunk_end(m: &Manifest) -> u64 {
+    let ends = m.assets.iter().filter(|a| a.rel);
+    ends.map(|a| a.offset as u64 + align(a.disc_size as u64, aram::ALIGN))
+        .max()
+        .unwrap_or(m.aram_chunk as u64)
+}
+
+/// How many bytes longer the chunk is with these files past its end.
+fn grown(past: &[(u64, u64)]) -> u64 {
+    let ends = past.iter().map(|(at, len)| align(at + len, aram::ALIGN));
+    ends.max().unwrap_or(0)
+}
+
+/// Whether a file starts where the longer chunk goes.
+fn in_the_way(a: &Asset, chunk_end: u64, more: u64) -> bool {
+    !a.rel && (chunk_end..chunk_end + more).contains(&(a.offset as u64))
 }
 
 /// Read a patch written by `pack`: (offset, bytes), sorted, not overlapping.
@@ -669,6 +729,33 @@ mod tests {
         assert_eq!(&bin[4..16], &new);
         assert_eq!(&bin[34..46], &old);
         assert_eq!(counts["a.dat"], 1);
+    }
+
+    #[test]
+    fn a_longer_chunk_moves_the_files_it_reaches() {
+        let m = manifest(
+            "aram_chunk 0x1000\naram/a 0x1000 0x50 0x40000100 11 4 0x60 1 -\n\
+             aram/b 0x1060 0x21 0x40000100 11 4 0x7A0 1 -\n\
+             c 0x1800 0x10 0x00000010 0 0 0x800 0 -\nd 0x2000 0x10 0x00000010 0 0 0x800 0 -\n",
+        );
+        let end = chunk_end(&m);
+        assert_eq!(end, 0x10A0);
+        let hit = |more| -> Vec<&str> {
+            let hit = m.assets.iter().filter(|a| in_the_way(a, end, more));
+            hit.map(|a| a.path.as_str()).collect()
+        };
+        assert_eq!(grown(&[(0, 0x100), (0x100, 0x21)]), 0x140);
+        assert!(hit(0x760).is_empty());
+        assert_eq!(hit(0x761), ["c"]);
+        assert_eq!(hit(0x1000), ["c", "d"]);
+    }
+
+    fn manifest(text: &str) -> Manifest {
+        let p = std::env::temp_dir().join(format!("mssbtool-chunk-{}.txt", std::process::id()));
+        fs::write(&p, text).unwrap();
+        let m = load_manifest(&p).unwrap();
+        fs::remove_file(&p).unwrap();
+        m
     }
 
     #[test]
