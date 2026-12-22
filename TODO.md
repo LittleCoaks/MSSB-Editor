@@ -314,7 +314,7 @@ preselected - not an automatic association.
 ## Shipping
 
 - [x] **First tagged release**: v0.1 and v0.2 are tagged and released.
-- [x] A macOS job in CI, so Mac builds are tested on every push, not only at
+- [x] A macOS job in CI, so Mac builds are tested in every pull request, not only at
       release.
 - [ ] Code signing / notarisation (deferred; needs an Apple developer account
       and a Windows certificate).
