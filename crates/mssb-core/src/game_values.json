@@ -47,6 +47,12 @@
  {"name": "batContactRange", "module": "game", "group": "Batting", "title": "Bat reach",
   "help": "How near and how far from the batter's position the bat can touch the ball. The shorter bat is the one the game trims.",
   "rows": ["Normal bat", "Trimmed bat"], "cols": ["Near end", "Far end"]},
+ {"name": "sCardTitle", "module": "dol", "group": "Text", "title": "Memory card save title", "type": "char", "dims": [2, 32],
+  "help": "The first line shown for the save file on the memory card screen.",
+  "rows": ["Japanese", "This release"], "cols": ["Text"]},
+ {"name": "sCardComment", "module": "dol", "group": "Text", "title": "Memory card save comment", "type": "char", "dims": [2, 32],
+  "help": "The second line shown for the save file on the memory card screen.",
+  "rows": ["Japanese", "This release"], "cols": ["Text"]},
  {"name": "starPowerCosts", "module": "game", "group": "Star power", "title": "Star costs", "type": "u8", "dims": [1, 4],
   "help": "How many stars each move uses.", "rows": ["Stars"], "cols": ["Moon shot", "Captain's star move", "Captain star move by another character", "Normal star move"]}
 ]

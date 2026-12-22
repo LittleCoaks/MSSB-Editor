@@ -41,7 +41,7 @@
   })
 
   // text to search for each table, lower case, built once per load
-  const haystack = $derived(new Map(all.map(t => [t.key, [t.name, t.title ?? '', t.file ?? '', t.group, t.type].join(' ').toLowerCase()])))
+  const haystack = $derived(new Map(all.map(t => [t.key, [t.name, t.title ?? '', t.file ?? '', t.group, t.type === 'char' ? 'text' : t.type].join(' ').toLowerCase()])))
   let q = $state('')
   const words = $derived(q.toLowerCase().split(/\s+/).filter(Boolean))
   const matches = $derived(words.length ? all.filter(t => { const h = haystack.get(t.key) ?? ''; return words.every(w => h.includes(w)) }) : all)
@@ -71,7 +71,7 @@
     <div class="pagehead">
       <div>
         <h1>Game values</h1>
-        <p class="dim">The numbers the game uses: speeds, bounces, timing and more.</p>
+        <p class="dim">The numbers and short texts the game uses: speeds, bounces, timing, names and more.</p>
       </div>
     </div>
     {#if info && !info.version_ok}<p class="dim">Game values can only be shown for an American copy whose code is the original. For a built mod, open its decomp folder.</p>{/if}
@@ -159,7 +159,7 @@
         <dt>Name</dt><dd>{t.name}</dd>
         <dt>Module</dt><dd>{moduleName(t.module)}</dd>
         <dt>Address</dt><dd><code>{t.key.split(':')[2] ?? ''}</code></dd>
-        <dt>Type</dt><dd>{t.type}</dd>
+        <dt>Type</dt><dd>{t.type === 'char' ? 'text' : t.type}</dd>
         <dt>Size</dt><dd>{t.dims.length ? dims(t) : '–'}</dd>
         <dt>Defined in</dt>
         <dd>{#if t.file}<a href={sourceUrl(info.commit, t.file, t.line)} target="_blank" rel="noopener">{t.file}{t.line ? ':' + t.line : ''}</a>{:else}–{/if}</dd>
