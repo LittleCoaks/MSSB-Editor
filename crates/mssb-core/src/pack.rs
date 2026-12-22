@@ -49,6 +49,12 @@ pub fn pack(o: &Options) -> Result<()> {
     }
     let mut dol = fs::read(&o.dol).with_context(|| format!("reading {}", o.dol.display()))?;
     crate::assets::apply_records(&mut dol, &records, &mut counts);
+    // a longer ARAM chunk also needs more memory, which the code asks for
+    for (old, new) in records.get(crate::assets::CHUNK).into_iter().flatten() {
+        let size = |r: &[u8; 12]| u32::from_be_bytes([r[0], r[1], r[2], r[3]]);
+        let at = crate::aram::find_size_code(&dol, size(old))?;
+        crate::aram::put_size_code(&mut dol, at, size(new));
+    }
     for path in records.keys() {
         match counts.get(path) {
             None => bail!("{path}: no record for it found in main.dol or the RELs"),

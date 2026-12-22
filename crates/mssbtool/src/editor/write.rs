@@ -3,9 +3,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Result;
 
+use mssb_core::buffers;
 use mssb_core::clone::Cloner;
 use mssb_core::config;
 use mssb_core::edit::Editor;
@@ -114,12 +116,18 @@ fn where_text(r: &Replaced) -> String {
     }
 }
 
+/// Refuses data the game would load into too little memory.
+fn fits(store: &Store, id: u64, data: &[u8]) -> Result<()> {
+    buffers::check(store, &BTreeMap::from([(id, Arc::new(data.to_vec()))]))
+}
+
 /// Python's `replace` command.
 pub fn replace(entry: &str, file: &Path) -> Result<()> {
     let store = open()?;
     let mut e = store.get(entry)?.clone();
     let data = fs::read(file)?;
     let mut editing = editor_for(&store.game, store.paths.clone())?;
+    fits(&store, e.id, &data)?;
     let r = editing.replace(&mut e, &data)?;
     match &r {
         Replaced::Project(_) => println!("replaced entry {}: {}", e.id, where_text(&r)),
@@ -150,6 +158,7 @@ pub fn replace_texture(entry: &str, texture: i64, png: &Path) -> Result<()> {
     let (new, info) = replace_texture_png(&data, &fi, texture, &image, false)?;
     let mut target = e.clone();
     let mut editing = editor_for(&store.game, store.paths.clone())?;
+    fits(&store, e.id, &new)?;
     let r = editing.replace(&mut target, &new)?;
     store.forget(e.id);
     let mut line = format!(
@@ -197,6 +206,9 @@ pub fn restore_character(target: usize) -> Result<()> {
 pub fn restore_entry(entry: &str) -> Result<()> {
     let store = open()?;
     let mut e = store.get(entry)?.clone();
+    if let Some(old) = store.original(&e)? {
+        fits(&store, e.id, &old)?;
+    }
     editor_for(&store.game, store.paths.clone())?.restore(&mut e)?;
     println!("restored entry {}", e.id);
     Ok(())

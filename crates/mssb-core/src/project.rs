@@ -33,7 +33,7 @@ use crate::assetlist::{self, ListedFile};
 use crate::edit::{Editor, ReplaceResult};
 use crate::game::{Game, GAME_ID};
 use crate::index::Entry;
-use crate::lzss;
+use crate::{aram, lzss};
 
 /// The folder under `orig/<build>/` that holds the original copies.
 pub const BACKUP_DIRNAME: &str = "editor_backup";
@@ -283,9 +283,8 @@ impl Project {
         Ok(())
     }
 
-    /// Files inside the ARAM chunk can't move (the game loads the chunk whole), so
-    /// the folder's build refuses one that outgrows its place; say so now rather than
-    /// at the build.
+    /// Files that outgrow their places in the ARAM chunk go after its end, where the
+    /// folder's build has room for so many; say so now rather than at the build.
     fn check_fits(&self, e: &Entry, path: &str, data: &[u8]) -> Result<()> {
         let Some(f) = self.slots.get(path) else {
             return Ok(());
@@ -298,13 +297,29 @@ impl Project {
         } else {
             data.len()
         } as u64;
-        let size = packed_len.div_ceil(ALIGN) * ALIGN;
-        if size > f.slot {
-            return project_error(format!(
-                "{path} is in the ARAM chunk the game loads whole, so it can't grow: it packs to {size} bytes \
-                 and its place holds {}",
-                f.slot
-            ));
+        if packed_len.div_ceil(ALIGN) * ALIGN <= f.slot {
+            return Ok(());
+        }
+        // past the chunk's end, with the others that outgrew their places
+        let mut past = Vec::new();
+        for (p, f) in &self.slots {
+            if p == path || !f.rel || !self.original.contains_key(p) || !self.is_changed(p)? {
+                continue;
+            }
+            let data = fs::read(self.assets.join(p))?;
+            let len = if f.lookback != 0 {
+                lzss::compress_lazy(&data, f.lookback, f.repeat, ALIGN as usize).len()
+            } else {
+                data.len()
+            } as u64;
+            if len.div_ceil(ALIGN) * ALIGN > f.slot {
+                if let Some(at) = aram::free_place(&past, len) {
+                    past.push((at, len));
+                }
+            }
+        }
+        if aram::free_place(&past, packed_len).is_none() {
+            return project_error(format!("{path}: {}", aram::no_room(packed_len)));
         }
         Ok(())
     }
@@ -490,14 +505,16 @@ mod tests {
     }
 
     #[test]
-    fn aram_files_cannot_grow() {
+    fn aram_files_grow_within_the_room_after_the_chunk() {
         let root = checkout("aram");
         let g = Game::detect(Some(&root), None);
         let (mut a, mut b, _c) = entries();
         let proj =
             Project::new(&g, paths(&[(1, "stadium/a.dat"), (2, "aram/char/b.dat")])).unwrap();
         proj.replace(&mut b, &[b'm'; 0x80]).unwrap(); // fills its place exactly
-        let err = proj.replace(&mut b, &[b'm'; 0x81]).unwrap_err();
+        proj.replace(&mut b, &[b'm'; 0x81]).unwrap(); // goes after the chunk's end
+        let much = vec![b'm'; aram::MAX_GROWTH as usize + 1];
+        let err = proj.replace(&mut b, &much).unwrap_err();
         assert!(err.to_string().contains("ARAM"));
         proj.replace(&mut a, &[b's'; 0x1000]).unwrap(); // outside the chunk files may grow
         let _ = fs::remove_dir_all(&root);

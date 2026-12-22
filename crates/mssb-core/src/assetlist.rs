@@ -36,6 +36,9 @@ pub struct ListedFile {
     pub disc_size: u64,
     /// The record's flags and decompressed size word.
     pub flags_size: u64,
+    /// LZSS settings (0 when the file is stored).
+    pub lookback: u32,
+    pub repeat: u32,
     /// Bytes the file may take in place.
     pub slot: u64,
     /// True when the record is inside the ARAM chunk, so its offset is chunk-relative.
@@ -84,6 +87,8 @@ pub fn parse(text: &str) -> Result<Vec<ListedFile>> {
             offset: parse_hex(f[1]).with_context(|| format!("asset list line {n}"))?,
             disc_size: parse_hex(f[2]).with_context(|| format!("asset list line {n}"))?,
             flags_size: parse_hex(f[3]).with_context(|| format!("asset list line {n}"))?,
+            lookback: f[4].parse().unwrap_or(0),
+            repeat: f[5].parse().unwrap_or(0),
             slot: parse_hex(f[6]).with_context(|| format!("asset list line {n}"))?,
             rel: f[7] == "1",
             original,

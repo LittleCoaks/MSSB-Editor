@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use mssb_core::buffers;
 use mssb_core::copies::{copies_of, in_aram};
 use mssb_core::index::Entry;
 use mssb_core::project::{editor_for, Replaced};
@@ -52,7 +53,10 @@ pub(super) fn id_of(st: &Store, id: &str) -> Result<u64, ApiError> {
 /// Writes `data` as one entry's file and refreshes what is cached of it.
 fn replace_one(st: &mut Store, id: u64, data: &[u8]) -> anyhow::Result<Replaced> {
     let mut changed = st.get(&id.to_string())?.clone();
-    let r = editor_for(&st.game, st.paths.clone())?.replace(&mut changed, data)?;
+    let r = editor_for(&st.game, st.paths.clone())?.replace(&mut changed, data);
+    // even a refused change can have moved the files after the ARAM chunk
+    st.follow_chunk()?;
+    let r = r?;
     store_entry(st, id, changed);
     st.forget(id);
     Ok(r)
@@ -60,7 +64,9 @@ fn replace_one(st: &mut Store, id: u64, data: &[u8]) -> anyhow::Result<Replaced>
 
 fn restore_one(st: &mut Store, id: u64) -> anyhow::Result<()> {
     let mut changed = st.get(&id.to_string())?.clone();
-    editor_for(&st.game, st.paths.clone())?.restore(&mut changed)?;
+    let r = editor_for(&st.game, st.paths.clone())?.restore(&mut changed);
+    st.follow_chunk()?;
+    r?;
     store_entry(st, id, changed);
     st.forget(id);
     Ok(())
@@ -85,7 +91,8 @@ pub(super) fn replace_all(
 ) -> anyhow::Result<Replaced> {
     let mut ids = vec![id];
     ids.extend(copies_of(st, st.get(&id.to_string())?)?);
-    // the copy in ARAM can't grow, so it goes first and refuses before anything is written
+    // the copy in ARAM can only grow so far, so it goes first and refuses before anything
+    // is written
     ids.sort_by_key(|&i| !in_aram(st, i));
     let changes = ids.into_iter().map(|i| (i, Change::Write(data))).collect();
     let mut result = None;
@@ -109,6 +116,18 @@ pub(super) fn change_all(
     st: &mut Store,
     changes: Vec<(u64, Change)>,
 ) -> anyhow::Result<Vec<(u64, Option<Replaced>)>> {
+    let mut new: BTreeMap<u64, Arc<Vec<u8>>> = BTreeMap::new();
+    for (i, change) in &changes {
+        let data = match change {
+            Change::Write(d) => d.to_vec(),
+            Change::Restore => match st.original(st.get(&i.to_string())?)? {
+                Some(d) => d,
+                None => continue,
+            },
+        };
+        new.insert(*i, Arc::new(data));
+    }
+    buffers::check(st, &new)?;
     let modified = st.modified_ids()?;
     let mut done: Vec<(u64, Arc<Vec<u8>>)> = Vec::new();
     let mut results = Vec::new();
@@ -170,11 +189,11 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let mut ids = copies_of(st, st.get(&id.to_string())?)?;
     ids.retain(|i| modified.contains(i));
     ids.insert(0, id);
-    for &i in &ids {
-        restore_one(st, i)?;
-    }
-    new_thumbs(st, &ids);
-    ctx.invalidate();
+    change_all(
+        ctx,
+        st,
+        ids.into_iter().map(|i| (i, Change::Restore)).collect(),
+    )?;
     Resp::json(&json!({ "ok": true }))
 }
 

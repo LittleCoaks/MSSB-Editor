@@ -13,7 +13,7 @@ editing it as what it is.
 | What | Today | Missing |
 |---|---|---|
 | Streamed music | replace with any audio file | |
-| Pictures and textures | replace with a PNG, any size | growing the ones in the ARAM chunk |
+| Pictures and textures | replace with a PNG, any size | |
 | Character stats | edit | |
 | Character slots | clone one onto another | |
 | Game values | edit tables of plain numbers | tables of names or structs, other versions |
@@ -36,8 +36,18 @@ In this order:
       game's audio memory has no room for.
   - [ ] Hear a replaced sound, a looping one and a voice line in the running
         game, in a full match.
-- [ ] **3. Bigger character files.** The ARAM chunk rebuilder below, so skins can
-      be any size. Character models need it too.
+- [x] **3. Bigger character files.** `aram.rs` makes the ARAM chunk longer, on a
+      disc copy and in a decomp folder's build, and `buffers.rs` refuses files
+      the game has too little memory for.
+  - [ ] Play a match, a minigame and practice with a larger character model.
+  - [ ] Colour variants: enlarge every colour's file together, so a larger skin
+        doesn't need them made larger one by one first.
+  - [ ] Practice loads `model_lod.dat` files into fixed memory (81,536 bytes, or
+        76,864 for the second kind). Refuse larger ones.
+- [ ] **Open a built ISO with files that moved.** The editor finds files by the
+      original game's list, so in an ISO made elsewhere a file that grew shows
+      its original, and one that made room for the ARAM chunk shows wrong data.
+      Read the places from the ISO's own records.
 - [ ] **4. Stadiums and objects.** glTF into the game's model format, with its
       collision and props. A custom stadium importer is being prototyped
       outside this repo; once it works in the game it is ported here as one job
@@ -154,11 +164,7 @@ they mod the game or only want a model, texture or song.
       lists, the texture table, and hand-pose vertex sets for hands. The
       section re-basing writer (`crates/mssb-core/src/rebase.rs`) already slides the rest
       of the container to fit.
-- [ ] **ARAM chunk rebuilder.** Files whose descriptors sit in the master
-      table's ARAM chunk (character body models and texture sets) are refused
-      growth because the game loads the chunk whole and packed. Rebuild the
-      chunk and re-base every master descriptor so those files can grow too;
-      character skins are the textures people most want to change.
+- [x] **ARAM chunk rebuilder.** Character files can grow (`crates/mssb-core/src/aram.rs`).
 - [ ] **Song import** for the sequenced menu music (export to MIDI exists).
 - [ ] **Faster REL replacements.** Anything referenced from menus.rel takes
       about a minute because the module is recompressed each time; cache it.

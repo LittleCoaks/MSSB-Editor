@@ -48,7 +48,7 @@
     </div>
     {#if note}<div class="small {note.bad ? 'warn' : note.text === 'encoding…' ? 'dim' : 'ok'}" style="margin-top:6px">{note.text}</div>{/if}
     {#if canReplace}
-      <div class="dim small" style="margin-top:4px">The PNG is converted to this texture's format ({cur.fmt}){#if keepSize} at the PNG's own size; the file is rebuilt around it (character body files in the ARAM chunk cannot grow){:else} and resampled to {cur.width}×{cur.height} to fit in place{/if}.
+      <div class="dim small" style="margin-top:4px">The PNG is converted to this texture's format ({cur.fmt}){#if keepSize} at the PNG's own size; the file is rebuilt around it{:else} and resampled to {cur.width}×{cur.height} to fit in place{/if}.
         <label style="margin-left:8px"><input type="checkbox" bind:checked={keepSize}> keep the PNG's size</label></div>
     {/if}
     <div class="checker" style="margin-top:8px;display:inline-block"><img src={img(cur.n)} alt="" style="max-width:100%;image-rendering:pixelated"></div>

@@ -3,7 +3,9 @@
 //! Modules marked "port of" are being moved from the Python backend (`zzzzdat/`); see crates/PORTING.md.
 
 pub mod aaaa;
+pub mod aram;
 pub mod assets;
+pub mod buffers;
 pub mod builddisc;
 pub mod disc;
 pub mod dol;

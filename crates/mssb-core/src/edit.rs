@@ -128,7 +128,7 @@ impl Ref {
         json!({"module": self.module, "section": self.section, "addr": self.addr})
     }
 
-    fn from_json(v: &Value) -> Result<Ref> {
+    pub(crate) fn from_json(v: &Value) -> Result<Ref> {
         let module = v.get("module").and_then(Value::as_str);
         let section = v.get("section").and_then(Value::as_str);
         let addr = v.get("addr").and_then(Value::as_u64);
@@ -411,7 +411,7 @@ impl Editor {
             .ok_or_else(|| anyhow!("no REL named {module:?} in the layout"))
     }
 
-    fn read_dol(&self) -> Result<Vec<u8>> {
+    pub(crate) fn read_dol(&self) -> Result<Vec<u8>> {
         fs::read(&self.dol).with_context(|| format!("reading {}", self.dol.display()))
     }
 
@@ -610,6 +610,7 @@ impl Editor {
                 .get("_values")
                 .and_then(Value::as_object)
                 .is_some_and(|m| m.keys().any(|k| k.split(':').next() == Some(module)));
+        still = still || crate::aram::uses_module(&self.journal, module);
         if still {
             return Ok(());
         }
@@ -811,13 +812,22 @@ impl Editor {
         };
         let blob_len = blob.len() as u64;
         let span = slot_span(orig_disc, in_aram);
-        if blob_len > span && in_aram {
-            return edit_error(format!(
-                "this file lives in the ARAM chunk the game loads whole, so it cannot grow: the replacement \
-                 is {blob_len} bytes, the slot holds {span}"
-            ));
-        }
-        let (offset, payload) = if blob_len <= span {
+        let (offset, payload) = if blob_len > span && in_aram {
+            let offset = match self.place_past_chunk(&key, blob_len) {
+                Ok(o) => o,
+                Err(err) => {
+                    if journal_before.is_none() {
+                        self.journal.shift_remove(&key);
+                    }
+                    self.settle_chunk()?;
+                    self.save()?;
+                    return Err(err);
+                }
+            };
+            let mut p = blob.clone();
+            p.resize((blob_len.div_ceil(ARAM_ALIGN) * ARAM_ALIGN) as usize, 0);
+            (offset, p)
+        } else if blob_len <= span {
             let mut p = blob.clone();
             p.resize(span as usize, 0);
             (orig_off, p)
@@ -870,12 +880,14 @@ impl Editor {
                 for r in refs.iter().filter(|r| r.module != "dol") {
                     self.maybe_unbackup_rel(&r.module)?;
                 }
+                self.settle_chunk()?;
             }
             self.save()?;
             return Err(err);
         }
         // a REL packed for the first time has its backup on record now
         self.save()?;
+        self.settle_chunk()?;
         e.offset = offset;
         e.disc_size = blob_len;
         e.size = new_data.len() as u64;
@@ -969,6 +981,7 @@ impl Editor {
             }
         }
         self.save()?;
+        self.settle_chunk()?;
         e.offset = orig_off;
         e.disc_size = orig_disc;
         e.size = orig_size;
