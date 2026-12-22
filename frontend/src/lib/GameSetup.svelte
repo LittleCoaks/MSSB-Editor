@@ -25,6 +25,8 @@
     } catch (e: any) { updMsg = e.message } finally { updBusy = false }
   }
   const status = $derived(app.update?.status ?? null)
+  // on Linux the file is only downloaded
+  const opensInstaller = $derived(/\.(exe|msi|dmg)$/i.test(status?.asset?.name ?? ''))
 
   let path = $state('')
   let msg = $state('')
@@ -236,7 +238,7 @@
       <div class="row">
         {#if status.asset && status.can_install}
           <button class="primary" onclick={install} disabled={updBusy}>Install {status.latest}</button>
-          <span class="dim">downloads {status.asset.name} ({kb(status.asset.size)}) and starts it; the editor closes while the installer runs</span>
+          <span class="dim">downloads {status.asset.name} ({kb(status.asset.size)}){opensInstaller ? ' and opens it; the editor closes itself so it can be replaced' : ''}</span>
         {:else if status.asset}
           <a class="btn" href={status.asset.url}>Download {status.asset.name}</a>
           <span class="dim">a development checkout is not replaced by an installer</span>
