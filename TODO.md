@@ -87,7 +87,7 @@ data extracted into an `assets/` folder.
       `build.py --disc` for someone who has only a disc. Needs the build's
       toolchain installed, so it comes after the rest.
 
-### Building: the decomp and the editor (proposed)
+### Building: the decomp and the editor
 
 People make a mod by forking [mssb-dtk](https://github.com/ProjectRio/mssb-dtk).
 The editor opens the fork and runs its build.
@@ -102,17 +102,21 @@ The editor opens the fork and runs its build.
 - An extracted disc folder stays the way in for people who don't write code:
   no compiler, and the change is patched into the game.
 
-What it takes, in order. The first four are work in the decomp:
+What it takes, in order. The work is in the decomp unless it says otherwise:
 
-- [ ] Extract the disc's files into an ignored `assets/` folder, and move the
-      library lists out of `configure.py` into a module of their own.
-- [ ] Test that the game still runs when its code grows: add a function and a
-      table to main.dol and to each REL, then play it. Code that reads past the
-      end of a table on purpose could break here.
-- [ ] Add `build.py`, for the American version first, then the Japanese one.
+- [ ] Move the library lists out of `configure.py` into a file of their own.
 - [ ] A list for a modder's new source files, so a fork rarely edits a file
       the decomp also changes.
-- [ ] mssbtool as a download with each release of this repo.
+- [ ] Agree `build.py`'s commands. "A decomp folder" in the README is the
+      starting point.
+- [ ] Test that the game still runs when its code grows: add a function and a
+      table to main.dol and to each REL, then play it. Code that reads past the
+      end of a table on purpose could break here. The game never loads
+      debug.rel, so that one can only be built.
+- [ ] Add `build.py`, for the American version first, then the Japanese one. It
+      extracts the disc's files into an ignored `assets/` folder.
+- [x] mssbtool as a download with each release of this repo (from the next
+      release). `mssbtool pack` already packs grown RELs into aaaa.dat.
 - [ ] *Start a code mod* in the editor: fork or download the decomp, extract the
       disc into it, open it.
 - [ ] Decide what `assets/` holds: the game's own formats, as now, or PNG, glTF

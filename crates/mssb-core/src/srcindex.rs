@@ -154,15 +154,27 @@ impl SourceIndex {
 
         let names: HashSet<String> = symbols.iter().map(|s| s.name.clone()).collect();
         let mut files = Vec::new();
-        collect_c_files(&root.join("src"), root, &mut files)?;
+        collect_files(&root.join("src"), root, "c", &mut files)?;
         files.sort();
+
+        let mut headers = files.clone();
+        let include = root.join("include");
+        if include.is_dir() {
+            collect_files(&include, root, "h", &mut headers)?;
+        }
+        let mut consts = Constants::default();
+        for rel in &headers {
+            let text = fs::read(root.join(rel)).with_context(|| format!("reading {rel}"))?;
+            consts.scan(&String::from_utf8_lossy(&text));
+        }
+        let consts = consts.values();
 
         let mut defs: HashMap<String, Vec<Def>> = HashMap::new();
         let mut occs: HashMap<String, Vec<Occ>> = HashMap::new();
         for (fi, rel) in files.iter().enumerate() {
             let text = fs::read(root.join(rel)).with_context(|| format!("reading {rel}"))?;
             let text = String::from_utf8_lossy(&text);
-            scan_file(fi, &text, &names, &mut defs, &mut occs);
+            scan_file(fi, &text, &names, &consts, &mut defs, &mut occs);
         }
 
         let file_modules: Vec<&'static str> = files.iter().map(|f| module_of(f)).collect();
@@ -238,12 +250,12 @@ fn read_symbols(file: &Path, module: &str, out: &mut Vec<Symbol>) -> Result<()> 
 // ------------------------------------------------------------ source files --
 
 /// Adds every .c file under `dir`, as a path relative to `root` with `/` separators.
-fn collect_c_files(dir: &Path, root: &Path, out: &mut Vec<String>) -> Result<()> {
+fn collect_files(dir: &Path, root: &Path, ext: &str, out: &mut Vec<String>) -> Result<()> {
     for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
         let path = entry?.path();
         if path.is_dir() {
-            collect_c_files(&path, root, out)?;
-        } else if path.extension().is_some_and(|e| e == "c") {
+            collect_files(&path, root, ext, out)?;
+        } else if path.extension().is_some_and(|e| e == ext) {
             let rel = path.strip_prefix(root).unwrap_or(&path);
             out.push(rel.to_string_lossy().replace('\\', "/"));
         }
@@ -290,6 +302,7 @@ fn scan_file(
     fi: usize,
     text: &str,
     names: &HashSet<String>,
+    consts: &HashMap<String, i64>,
     defs: &mut HashMap<String, Vec<Def>>,
     occs: &mut HashMap<String, Vec<Occ>>,
 ) {
@@ -313,7 +326,7 @@ fn scan_file(
             if member || !names.contains(name) {
                 continue;
             }
-            let Some(def) = parse_definition(&code, &raw, li, s, e) else {
+            let Some(def) = parse_definition(&code, &raw, li, s, e, consts) else {
                 continue;
             };
             defs.entry(name.to_string()).or_default().push(Def {
@@ -529,18 +542,19 @@ fn strip_attributes(text: &str) -> String {
 /// Reads a definition that starts with identifier `code[s..e]` on line `li`.
 /// The name must follow a type, and after any dimensions comes `=` (on this
 /// line, or on the next line when this one ends).
-fn parse_definition(code: &[String], raw: &[&str], li: usize, s: usize, e: usize) -> Option<Def> {
+fn parse_definition(
+    code: &[String],
+    raw: &[&str],
+    li: usize,
+    s: usize,
+    e: usize,
+    consts: &HashMap<String, i64>,
+) -> Option<Def> {
     let line = &code[li];
-    let prefix = strip_attributes(&line[..s]);
-    if prefix.contains(['(', ')', '=', ';', '{', '}', ',', '[', ']']) {
-        return None;
-    }
-    let tokens: Vec<&str> = prefix
-        .split(|c: char| c.is_whitespace() || c == '*')
-        .filter(|t| !t.is_empty())
-        .filter(|t| !matches!(*t, "const" | "volatile" | "static" | "register"))
-        .collect();
-    if tokens.is_empty() {
+    let prefix = plain_enum(&strip_attributes(&line[..s]));
+    if prefix.contains(['(', ')', '=', ';', '{', '}', ',', '[', ']'])
+        || type_words(&prefix).is_empty()
+    {
         return None;
     }
     let is_static = prefix
@@ -554,7 +568,7 @@ fn parse_definition(code: &[String], raw: &[&str], li: usize, s: usize, e: usize
         let t = rest.trim_start();
         if let Some(inner) = t.strip_prefix('[') {
             let close = inner.find(']')?;
-            dims.push(parse_dim(&inner[..close]));
+            dims.push(parse_dim(&inner[..close], consts));
             rest = &inner[close + 1..];
         } else {
             break;
@@ -574,14 +588,57 @@ fn parse_definition(code: &[String], raw: &[&str], li: usize, s: usize, e: usize
     if !defined {
         return None;
     }
+    let number = number_type(&prefix);
+    dims.extend(number.and_then(|(_, row)| row).map(Some));
     Some(Def {
         file: 0,
         line: 0,
         is_static,
-        ty: canonical_type(&tokens, prefix.contains('*')),
+        ty: number.map(|(ty, _)| ty),
         dims,
         note: comment_above(raw, li),
     })
+}
+
+/// `E(s16, CHAR_ID)` is the decomp's way to say an enum stored as an s16: gives `s16`.
+fn plain_enum(prefix: &str) -> String {
+    let Some(at) = prefix.find("E(") else {
+        return prefix.to_string();
+    };
+    let own_word = !prefix[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    match prefix[at + 2..].split_once(')') {
+        Some((inner, after)) if own_word => {
+            let stored = inner.split(',').next().unwrap_or("").trim();
+            format!("{}{stored}{after}", &prefix[..at])
+        }
+        _ => prefix.to_string(),
+    }
+}
+
+/// The words of a type, without `const`, `static` and the like.
+fn type_words(prefix: &str) -> Vec<&str> {
+    prefix
+        .split(|c: char| c.is_whitespace() || c == '*')
+        .filter(|t| !t.is_empty())
+        .filter(|t| !matches!(*t, "const" | "volatile" | "static" | "register"))
+        .collect()
+}
+
+/// The number type written before a name (`static E(s16, CHAR_ID)`), and how many of them
+/// a position type (`VecXYZ`) holds. None for any other type.
+pub fn number_type(before: &str) -> Option<(&'static str, Option<usize>)> {
+    let before = plain_enum(&strip_attributes(before));
+    let words = type_words(&before);
+    let pointer = before.contains('*');
+    if let ([name], false) = (words.as_slice(), pointer) {
+        match *name {
+            "Vec" | "VecXYZ" => return Some(("f32", Some(3))),
+            "VecXZ" => return Some(("f32", Some(2))),
+            "SVec" => return Some(("s16", Some(3))),
+            _ => {}
+        }
+    }
+    canonical_type(&words, pointer).map(|ty| (ty, None))
 }
 
 /// A plain number type from the words before a name, or None.
@@ -617,22 +674,187 @@ fn type_size(ty: &str) -> u64 {
     }
 }
 
-/// A dimension written as a number or a product of numbers (`7 * 3`, `0x10`).
-/// None for anything else, such as a macro name.
-fn parse_dim(text: &str) -> Option<usize> {
-    let mut product: usize = 1;
-    for factor in text.split('*') {
-        let f = factor.trim().trim_end_matches(['u', 'U', 'l', 'L']);
-        let n = if let Some(hex) = f.strip_prefix("0x").or_else(|| f.strip_prefix("0X")) {
-            usize::from_str_radix(hex, 16).ok()?
-        } else if !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()) {
-            f.parse().ok()?
-        } else {
-            return None;
+/// A dimension: a number, or an expression of numbers and named constants
+/// (`7 * 3`, `NUM_CAPTAINS * 2`). None for anything else, and for an empty `[]`.
+fn parse_dim(text: &str, consts: &HashMap<String, i64>) -> Option<usize> {
+    let v = Expr::eval(text, &|n| consts.get(n).copied())?;
+    usize::try_from(v).ok().filter(|&n| n > 0)
+}
+
+/// Reads an integer expression: numbers, names, `+ - * /` and brackets.
+struct Expr<'a> {
+    rest: &'a str,
+    name: &'a dyn Fn(&str) -> Option<i64>,
+}
+
+impl<'a> Expr<'a> {
+    fn eval(text: &'a str, name: &'a dyn Fn(&str) -> Option<i64>) -> Option<i64> {
+        let mut e = Expr {
+            rest: text.trim(),
+            name,
         };
-        product = product.checked_mul(n)?;
+        let v = e.sum(0)?;
+        e.rest.is_empty().then_some(v)
     }
-    Some(product)
+
+    /// Takes one of `ops` if it comes next.
+    fn take(&mut self, ops: &[char]) -> Option<char> {
+        let c = self.rest.chars().next().filter(|c| ops.contains(c))?;
+        self.rest = self.rest[1..].trim_start();
+        Some(c)
+    }
+
+    fn sum(&mut self, depth: usize) -> Option<i64> {
+        let mut v = self.product(depth)?;
+        while let Some(op) = self.take(&['+', '-']) {
+            let r = self.product(depth)?;
+            v = if op == '+' {
+                v.checked_add(r)?
+            } else {
+                v.checked_sub(r)?
+            };
+        }
+        Some(v)
+    }
+
+    fn product(&mut self, depth: usize) -> Option<i64> {
+        let mut v = self.value(depth)?;
+        while let Some(op) = self.take(&['*', '/']) {
+            let r = self.value(depth)?;
+            v = if op == '*' {
+                v.checked_mul(r)?
+            } else {
+                v.checked_div(r)?
+            };
+        }
+        Some(v)
+    }
+
+    fn value(&mut self, depth: usize) -> Option<i64> {
+        if depth > 32 {
+            return None;
+        }
+        if self.take(&['-']).is_some() {
+            return self.value(depth + 1)?.checked_neg();
+        }
+        if self.take(&['(']).is_some() {
+            let v = self.sum(depth + 1)?;
+            self.take(&[')'])?;
+            return Some(v);
+        }
+        let end = self
+            .rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(self.rest.len());
+        let word = &self.rest[..end];
+        self.rest = self.rest[end..].trim_start();
+        if !word.starts_with(|c: char| c.is_ascii_digit()) {
+            return (self.name)(word);
+        }
+        let digits = word.trim_end_matches(['u', 'U', 'l', 'L']);
+        match digits
+            .strip_prefix("0x")
+            .or_else(|| digits.strip_prefix("0X"))
+        {
+            Some(hex) => i64::from_str_radix(hex, 16).ok(),
+            None => digits.parse().ok(),
+        }
+    }
+}
+
+/// The named numbers of the source: `#define`s and enum values, as written.
+#[derive(Default)]
+struct Constants {
+    /// The expression of each name. None when files disagree about it.
+    exprs: HashMap<String, Option<String>>,
+}
+
+impl Constants {
+    fn add(&mut self, name: &str, expr: String) {
+        self.exprs
+            .entry(name.to_string())
+            .and_modify(|e| {
+                if e.as_ref() != Some(&expr) {
+                    *e = None;
+                }
+            })
+            .or_insert(Some(expr));
+    }
+
+    fn scan(&mut self, text: &str) {
+        let raw: Vec<&str> = text.lines().collect();
+        let code = strip_code(&raw);
+        for line in &code {
+            let Some(def) = line.trim_start().strip_prefix("#define") else {
+                continue;
+            };
+            let def = def.trim();
+            let end = def
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(def.len());
+            let (name, value) = def.split_at(end);
+            if !name.is_empty() && value.starts_with([' ', '\t']) {
+                self.add(name, value.trim().to_string());
+            }
+        }
+
+        let all = code.join("\n");
+        for (at, _) in all.match_indices("enum") {
+            let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            if word(all[..at].chars().next_back()) || word(all[at + 4..].chars().next()) {
+                continue;
+            }
+            let after = &all[at + 4..];
+            let Some(open) = after.find(['{', ';', '(', ')', '=', ',']) else {
+                continue;
+            };
+            if !after[open..].starts_with('{') {
+                continue;
+            }
+            let Some(close) = after[open..].find('}') else {
+                continue;
+            };
+            let body = &after[open + 1..open + close];
+            if body.contains('#') {
+                // the values depend on the version being built
+                continue;
+            }
+            let mut before = "-1".to_string();
+            for item in body.split(',') {
+                let (name, value) = match item.split_once('=') {
+                    Some((n, v)) => (n.trim(), v.trim().to_string()),
+                    None => (item.trim(), format!("({before}) + 1")),
+                };
+                if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    break;
+                }
+                self.add(name, value);
+                before = name.to_string();
+            }
+        }
+    }
+
+    /// Every constant that works out to a number.
+    fn values(&self) -> HashMap<String, i64> {
+        let mut done: HashMap<String, i64> = HashMap::new();
+        // enum values refer to the one before, so work in passes until none is new
+        loop {
+            let found: Vec<(String, i64)> = self
+                .exprs
+                .iter()
+                .filter(|(n, _)| !done.contains_key(*n))
+                .filter_map(|(n, e)| {
+                    let v = Expr::eval(e.as_deref()?, &|x| done.get(x).copied())?;
+                    Some((n.clone(), v))
+                })
+                .collect();
+            if found.is_empty() {
+                return done;
+            }
+            done.extend(found);
+        }
+    }
 }
 
 /// The text directly above a definition, cleaned, if there is one.
@@ -730,11 +952,18 @@ fn resolve(
                 .copied()
                 .filter(|d| shape(d, sym.size).is_some())
                 .collect();
-            if fits.len() == 1 {
-                Some(fits[0])
-            } else {
-                None
-            }
+            // one file can define it once per version of the game: prefer the exact size
+            let exact: Vec<&Def> = fits
+                .iter()
+                .copied()
+                .filter(|d| bytes(d, sym.size) == Some(sym.size))
+                .collect();
+            let best = if exact.is_empty() { fits } else { exact };
+            let first = best.first().copied();
+            first.filter(|f| {
+                best.iter()
+                    .all(|d| d.file == f.file && shape(d, sym.size) == shape(f, sym.size))
+            })
         }
     };
 
@@ -800,6 +1029,12 @@ fn use_order(a: &Use, b: &Use) -> std::cmp::Ordering {
     let a_debug = a.file.starts_with("src/debug/");
     let b_debug = b.file.starts_with("src/debug/");
     (a_debug, a.file.as_str(), a.line).cmp(&(b_debug, b.file.as_str(), b.line))
+}
+
+/// How many bytes the numbers of a definition take, for a plain number type.
+fn bytes(d: &Def, size: u64) -> Option<u64> {
+    let (ty, dims) = shape(d, size)?;
+    Some(type_size(ty?) * dims.iter().product::<usize>() as u64)
 }
 
 /// The type and dims for a definition of `size` bytes, or None when they do not
@@ -880,6 +1115,46 @@ mod tests {
 
     fn find<'a>(idx: &'a SourceIndex, name: &str) -> &'a Symbol {
         idx.symbols.iter().find(|s| s.name == name).unwrap()
+    }
+
+    #[test]
+    fn dimensions_can_be_named_and_positions_are_rows_of_numbers() {
+        let t = Tree::new("names");
+        t.write(
+            "include/types.h",
+            "typedef enum {\n    A, // first\n    B = 4,\n    ROWS,\n    LAST = ROWS - 1\n} E;\n\
+             #define COLS (LAST / 2) // two\n#define TWICE 1\n",
+        );
+        t.write("src/game/other.c", "#define TWICE 2\n");
+        t.write(
+            "src/game/a.c",
+            "u8 grid[ROWS][COLS * 2] = {0};\n\
+             VecXYZ spots[2] = {{1.0f, 2.0f, 3.0f}};\n\
+             VecXYZ *pointers[2] = {0};\n\
+             u8 unclear[TWICE][TWICE] = {0};\n\
+             E(s16, E) kinds[2] = {A, B};\n\
+             #if VERSION == 1\n\
+             u16 layout[5][3] = {1};\n\
+             #else\n\
+             u16 layout[4][3] = {1};\n\
+             #endif\n",
+        );
+        let idx = t.build(
+            "",
+            "grid = .data:0x0; // type:object size:0x14\n\
+             spots = .data:0x20; // type:object size:0x18\n\
+             pointers = .data:0x40; // type:object size:0x8\n\
+             unclear = .data:0x50; // type:object size:0x4\n\
+             kinds = .data:0x60; // type:object size:0x4\n\
+             layout = .data:0x70; // type:object size:0x1E\n",
+        );
+        let of = |n: &str| (find(&idx, n).ty.as_deref(), find(&idx, n).dims.clone());
+        assert_eq!(of("grid"), (Some("u8"), vec![5, 4]));
+        assert_eq!(of("spots"), (Some("f32"), vec![2, 3]));
+        assert_eq!(of("kinds"), (Some("s16"), vec![2]));
+        assert_eq!(of("layout"), (Some("u16"), vec![5, 3]));
+        assert_eq!(of("pointers").0, None);
+        assert_eq!(of("unclear").0, None, "two files disagree about TWICE");
     }
 
     #[test]
