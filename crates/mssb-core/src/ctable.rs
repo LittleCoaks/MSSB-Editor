@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::srcindex;
 use anyhow::{bail, Result};
 
 /// One written element.
@@ -70,10 +71,13 @@ fn is_word(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
-/// The names of the data a file defines, each with the place its initializer starts. A name
+/// Where a name's type starts, where the name starts, and where its initializer starts.
+type Place = (usize, usize, usize);
+
+/// The names of the data a file defines, each with its place. A name
 /// defined twice (under `#if` and `#else`) is left out: only the build knows which one counts.
-fn definitions(code: &[u8]) -> HashMap<String, usize> {
-    let mut out: HashMap<String, Option<usize>> = HashMap::new();
+fn definitions(code: &[u8]) -> HashMap<String, Place> {
+    let mut out: HashMap<String, Option<Place>> = HashMap::new();
     let mut line = 0;
     while line < code.len() {
         let next = (line..code.len())
@@ -83,10 +87,12 @@ fn definitions(code: &[u8]) -> HashMap<String, usize> {
         if code[line].is_ascii_alphabetic() && !code[line..].starts_with(b"extern") {
             let stop = (line..code.len()).find(|&k| matches!(code[k], b'=' | b';' | b'{'));
             if let Some(eq) = stop.filter(|&k| code[k] == b'=') {
-                if let Some((name, _)) = declared(code, line, eq) {
-                    out.entry(name)
-                        .and_modify(|e| *e = None)
-                        .or_insert(Some(eq + 1));
+                if let Some((name, start)) = declared(code, line, eq) {
+                    out.entry(name).and_modify(|e| *e = None).or_insert(Some((
+                        line,
+                        start,
+                        eq + 1,
+                    )));
                 }
             }
         }
@@ -238,7 +244,7 @@ fn depth(n: &Node) -> usize {
 pub struct Source {
     text: String,
     code: Vec<u8>,
-    defs: HashMap<String, usize>,
+    defs: HashMap<String, Place>,
 }
 
 impl Source {
@@ -253,9 +259,16 @@ impl Source {
         self.defs.keys().map(String::as_str)
     }
 
+    /// The number type the file gives the table. None for a struct or a pointer.
+    pub fn number_type(&self, name: &str) -> Option<&'static str> {
+        let &(line, start, _) = self.defs.get(name)?;
+        let before = std::str::from_utf8(&self.code[line..start]).ok()?;
+        srcindex::number_type(before).map(|(ty, _)| ty)
+    }
+
     /// The table's elements in order, `dims` giving its shape ([] for a single value).
     pub fn read(&self, name: &str, dims: &[usize]) -> Result<Vec<Cell>> {
-        let Some(&at) = self.defs.get(name) else {
+        let Some(&(_, _, at)) = self.defs.get(name) else {
             bail!("{name} is not defined in this file");
         };
         let count = dims.iter().product::<usize>();
@@ -357,6 +370,19 @@ u8 twice[1] = { 2 };
     #[test]
     fn a_table_defined_twice_is_left_alone() {
         assert!(Source::new(SRC.into()).read("twice", &[1]).is_err());
+    }
+
+    #[test]
+    fn knows_the_type_a_file_gives() {
+        let src = Source::new(
+            "static E(s16, CHAR_ID) a[2] = {1, 2};\nVecXYZ b = {0};\nStats c = {0};\nu32 d[1] = {1};\n"
+                .into(),
+        );
+        let ty = |n| src.number_type(n);
+        assert_eq!(
+            [ty("a"), ty("b"), ty("c"), ty("d"), ty("e")],
+            [Some("s16"), Some("f32"), None, Some("u32"), None]
+        );
     }
 
     fn values(name: &str, dims: &[usize]) -> Vec<Option<f64>> {

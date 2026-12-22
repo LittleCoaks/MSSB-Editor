@@ -539,7 +539,11 @@ so an update leaves one copy.
 
 Releases are made by pushing a tag `vX.Y.Z`, where `X.Y.Z` matches `version`
 under `[workspace.package]` in the root `Cargo.toml`. `.github/workflows/release.yml`
-builds the installers and publishes them as a GitHub Release.
+builds the installers and publishes them as a GitHub Release. It also attaches
+`mssbtool` on its own (`mssbtool-windows-x86_64.exe`, `mssbtool-macos-universal`,
+`mssbtool-linux-x86_64`), for a decomp folder's build to download. Its `editor`
+commands need this repo's `index/` folder as well: set `MSSB_EDITOR_DATA` to the
+folder that holds it.
 `.github/workflows/ci.yml` builds the UI, then runs `cargo fmt`, clippy and the
 tests on Linux, Windows and macOS, and a frontend type check.
 

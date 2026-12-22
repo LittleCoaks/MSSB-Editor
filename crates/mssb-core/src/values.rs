@@ -608,6 +608,16 @@ impl<'a> Values<'a> {
             );
             return Ok(out);
         };
+        // a folder made from another commit can store the same bytes as another type, and
+        // its numbers then mean something else
+        if s.sym.ty.is_some() && src.text.number_type(&s.sym.name) != s.sym.ty.as_deref() {
+            out.why_not = Some(
+                "This folder's source is from another version of the decomp and writes this \
+                 table in another form, so it can't be changed here."
+                    .into(),
+            );
+            return Ok(out);
+        }
         let cells = match src.text.read(&s.sym.name, &s.dims) {
             Ok(c) => c,
             Err(e) => {

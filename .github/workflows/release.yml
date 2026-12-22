@@ -2,8 +2,9 @@ name: Release
 
 # Tag a commit `vX.Y.Z` matching the workspace version in Cargo.toml and push
 # the tag: this builds the Windows installer, the macOS disk image and the
-# Linux AppImage and .deb with the Tauri bundler, and publishes them as a
-# GitHub Release. The editor's update check looks at the newest release.
+# Linux AppImage and .deb with the Tauri bundler, plus mssbtool for each
+# system, and publishes them as a GitHub Release. The editor's update check
+# looks at the newest release.
 # Bump `version` under [workspace.package] in Cargo.toml *before* tagging --
 # the first job checks it agrees with the tag and stops if it does not.
 on:
@@ -63,10 +64,33 @@ jobs:
           else
             cargo tauri build
           fi
+      # the command line tool on its own, which a decomp folder's build downloads
+      - name: mssbtool
+        shell: bash
+        run: |
+          mkdir -p tool
+          case "$RUNNER_OS" in
+            Windows)
+              cargo build --release -p mssbtool
+              cp target/release/mssbtool.exe tool/mssbtool-windows-x86_64.exe ;;
+            macOS)
+              for t in aarch64-apple-darwin x86_64-apple-darwin; do
+                cargo build --release -p mssbtool --target $t
+              done
+              lipo -create -output tool/mssbtool-macos-universal \
+                target/aarch64-apple-darwin/release/mssbtool \
+                target/x86_64-apple-darwin/release/mssbtool ;;
+            *)
+              cargo build --release -p mssbtool
+              cp target/release/mssbtool tool/mssbtool-linux-x86_64 ;;
+          esac
+          chmod +x tool/*
+          tool/* --version
       - uses: actions/upload-artifact@v4
         with:
           name: bundle-${{ runner.os }}
           path: |
+            tool/*
             target/release/bundle/nsis/*.exe
             target/universal-apple-darwin/release/bundle/dmg/*.dmg
             target/release/bundle/appimage/*.AppImage
@@ -87,7 +111,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # the bundles' names have spaces ("MSSB Editor_0.5.0_x64-setup.exe")
-          mapfile -t files < <(find assets -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \))
+          mapfile -t files < <(find assets -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name 'mssbtool-*' \))
           printf '%s\n' "${files[@]}"
           if gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "${{ github.ref_name }}" "${files[@]}" --clobber --repo "${{ github.repository }}"
