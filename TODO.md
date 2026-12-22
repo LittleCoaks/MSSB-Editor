@@ -72,7 +72,7 @@ game's data extracted into an `assets/` folder).
   - *Versions.* A decomp folder builds only the US disc (GYQE01); the editor reads
     all five. Project mode is US-only until mssb-dtk covers the others.
 
-## Layout: browse by what things are (next release)
+## Layout: browse by what things are (v1.0)
 
 Anyone can find every asset and view, download, replace or restore it, whether
 they mod the game or only want a model, texture or song.
