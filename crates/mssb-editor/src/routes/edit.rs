@@ -1,5 +1,6 @@
 //! Replacing and restoring entries (Python routes/edit.py).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -8,6 +9,8 @@ use mssb_core::index::Entry;
 use mssb_core::project::{editor_for, Replaced};
 use mssb_core::store::Store;
 use mssb_core::texedit::replace_texture;
+use mssb_core::text;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{digits_param, entry, open};
@@ -143,6 +146,29 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     }
     new_thumbs(st, &ids);
     ctx.invalidate();
+    Resp::json(&json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct TextChanges {
+    /// The edited strings by number, as `text::editable` writes them.
+    changes: BTreeMap<usize, String>,
+}
+
+pub fn post_text(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let body: TextChanges = serde_json::from_slice(&req.body)
+        .map_err(|e| ApiError::bad(format!("the changes could not be read: {e}")))?;
+    let mut w = ctx.write();
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
+    let id = id_of(st, p.str("id"))?;
+    if let Some(why) = st.text_locked()? {
+        return Err(ApiError::bad(why));
+    }
+    let now = st.data(st.get(&id.to_string())?)?;
+    let new = text::with_strings(&now, &body.changes)?;
+    if new != *now {
+        replace_all(ctx, st, id, &new)?;
+    }
     Resp::json(&json!({ "ok": true }))
 }
 

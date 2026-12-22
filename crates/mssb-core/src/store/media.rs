@@ -23,6 +23,7 @@ use crate::game::{Archive, Game, ARCHIVE_NAME};
 use crate::index::{self, Entry};
 use crate::render::{self, Bank};
 use crate::song::{self, Song};
+use crate::text::Extent;
 use crate::textrender::{self, Font};
 use crate::{catalog, lzss, musyx, sf2, text, thumbs, twins};
 
@@ -44,6 +45,13 @@ pub(crate) struct Cache {
     /// The instrument bank (Python `_bank`). None until first looked up;
     /// Some(None) when the game has no instrument bank.
     bank: Mutex<Option<Option<Arc<Mutex<Bank>>>>>,
+}
+
+/// How wide the game draws a string, and in how many lines.
+fn extent(font: &Font, codes: &[u16], style: usize) -> Result<Extent> {
+    let (_, width, _) = textrender::layout(font, codes, style, u32::MAX)?;
+    let lines = 1 + codes.iter().filter(|&&c| c == 0x4001).count();
+    Ok(Extent { width, lines })
 }
 
 impl Default for Cache {
@@ -243,6 +251,38 @@ impl Store {
             .ok_or_else(|| anyhow!("text table {} has no string {n}", e.id))?;
         let img = textrender::render(&font, codes, style, colour, textrender::PAD)?;
         img.png()
+    }
+
+    /// Why this game's text can't be edited, or None when it can.
+    pub fn text_locked(&self) -> Result<Option<String>> {
+        if !self.game.writable() {
+            return Ok(Some("This game is view only.".into()));
+        }
+        // without it the engine's own strings can't be told from text (Japan and the demos,
+        // which write with cell numbers and not letters)
+        Ok(match self.text_bank0()? {
+            Some(_) => None,
+            None => Some("Text can be edited in the American and European versions only.".into()),
+        })
+    }
+
+    /// An edited string drawn with the game's font: the PNG and its size. None without a font.
+    pub fn text_preview(&self, s: &str, style: usize) -> Result<Option<(Vec<u8>, Extent)>> {
+        let codes = text::encode(s)?;
+        let Some(font) = self.font()? else {
+            return Ok(None);
+        };
+        let img = textrender::render(&font, &codes, style, 0xFFFF_FFFF, textrender::PAD)?;
+        Ok(Some((img.png()?, extent(&font, &codes, style)?)))
+    }
+
+    /// The size a string of a table is drawn at. None without a font.
+    pub fn text_extent(&self, e: &Entry, n: usize, style: usize) -> Result<Option<Extent>> {
+        let strings = text::codes_of(&self.data(e)?)?;
+        match (self.font()?, strings.get(n)) {
+            (Some(font), Some(codes)) => Ok(Some(extent(&font, codes, style)?)),
+            _ => Ok(None),
+        }
     }
 
     /// Strings containing `q` (case-insensitive) across every text table.

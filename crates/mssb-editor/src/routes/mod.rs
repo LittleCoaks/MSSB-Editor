@@ -59,6 +59,17 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/entry/{id}/text.json", entries::get_text),
     ("GET", "/api/entry/{id}/text", entries::get_text),
     ("GET", "/api/entry/{id}/text/{n}.png", entries::get_text_png),
+    (
+        "GET",
+        "/api/entry/{id}/text/{n}/preview",
+        entries::get_text_preview,
+    ),
+    (
+        "GET",
+        "/api/entry/{id}/text/{n}/preview.png",
+        entries::get_text_preview_png,
+    ),
+    ("POST", "/api/entry/{id}/text", edit::post_text),
     ("GET", "/api/entry/{id}/text.txt", entries::get_text_txt),
     ("GET", "/api/entry/{id}/roster.json", entries::get_roster),
     ("GET", "/api/entry/{id}/roster", entries::get_roster),

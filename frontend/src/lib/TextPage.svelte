@@ -35,7 +35,7 @@
 
 <div class="page">
   <h1>Text</h1>
-  <p class="dim small">Everything the game writes on screen. Search all of it, or open a text file.</p>
+  <p class="dim small">Everything the game writes on screen. Search all of it, or open a text file{app.canEdit ? ' to change it' : ''}.</p>
   <input type="search" placeholder="Search every string, e.g. “strike”" bind:value={q} class="search">
 
   {#if err}
@@ -46,7 +46,7 @@
       <ul class="hits">
         {#each hits as h (h.entry + ':' + h.n)}
           <li>
-            <a href={to('file', h.entry)}>{nameOf(h.entry)}</a>
+            <a href={to('file', h.entry, 'text:' + h.n)}>{nameOf(h.entry)}</a>
             <span class="dim small">string {h.n}</span>
             <div class="snip">{h.text}</div>
           </li>

@@ -49,7 +49,9 @@
     if (d.roster) v.push({ id: 'stats', label: 'Stats' })
     return v
   })
-  const current = $derived(viewers.find(v => v.id === tab)?.id ?? viewers[0]?.id ?? 'data')
+  // "text:12" opens the text at string 12
+  const part = $derived(tab.split(':'))
+  const current = $derived(viewers.find(v => v.id === part[0])?.id ?? viewers[0]?.id ?? 'data')
   function pick(t: string) { tab = t; setTab(t) }
 
   // The one download the file's open part offers, in the format that part is.
@@ -204,7 +206,7 @@
       {:else if current === 'movie'}
         <MoviePlayer entry={d.id} />
       {:else if current === 'text'}
-        <TextView entry={d.id} />
+        <TextView entry={d.id} find={part[1] ?? ''} />
       {:else if current === 'stats'}
         <StatsView entry={d.id} />
       {:else}

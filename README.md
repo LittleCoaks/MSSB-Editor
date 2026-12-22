@@ -853,8 +853,8 @@ words mean: bit 14 marks a control word (line break, space, wide space,
 colour 1-9 from a table in the DOL, inserted numbers and strings, the nine
 controller icons, large-font and grid-font switches, typing speed,
 challenge-mode sound cues); anything else is a glyph. With the grid font on,
-which nearly every string switches on first, a word is `ASCII - 0x21` into
-an 11-px grid in ASCII order; with the proportional font, words go through
+which nearly every string switches on first, a word is a place in an 11-px
+grid in ASCII order without the backslash (`glyph` in `text.rs`); with the proportional font, words go through
 bank 0's remap table (its string 7) or, at 0x8000 and above, name a 22-px
 cell directly. `crates/mssb-core/src/text.rs` decodes them; `crates/mssb-core/src/textrender.rs`
 draws them with the game's own font pages (the four textures of entry 78,
@@ -863,7 +863,17 @@ width, offset and colour tables found in main.dol by their contents. The
 Text tab shows every string decoded with the control words as tags or drawn
 as the game draws it in any of the four styles, searches this table or all
 of them, and downloads a .txt (`/api/entry/<id>/text`, `/text/<n>.png`,
-`/text.txt`, `/api/text/search?q=`). Inserted values draw as 0 and
+`/text.txt`, `/api/text/search?q=`).
+
+*Edit* changes a string, with control words as tags such as `<A>` or `<red>` and
+a preview in the game's font. A string can be any length: the table is written
+again around it, and the game gives each table the memory its size asks for.
+Many strings are stored twice, so an edit offers to change the same text in the
+other places too. The strings the engine reads its own numbers from are locked.
+The Japanese version and the demos can't be edited, since they write with cell
+numbers and not letters.
+
+Inserted values draw as 0 and
 inserted strings are left out, since a menu supplies those at run time.
 
 ### Character stats and line-ups
