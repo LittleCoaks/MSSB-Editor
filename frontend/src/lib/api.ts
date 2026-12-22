@@ -31,7 +31,7 @@ export interface EntryDetail extends EntrySummary {
 export interface IndexDoc { meta: Record<string, any>; archive: string | null; archive_size: number; entries: EntrySummary[]; error?: string }
 export interface GameInfo {
   setting: string | null; layout: string; iso: string | null; files_dir: string | null; sys_dir: string | null; dol: string | null;
-  archive: string | null; archive_source: string | null; writable: boolean; project?: boolean; ok: boolean; problem: string; entries: number;
+  archive: string | null; archive_source: string | null; writable: boolean; project?: boolean; takes_disc?: boolean; ok: boolean; problem: string; entries: number;
   error?: string | null; default_dump?: string | null; edit_ready?: boolean;
   version: string | null; version_name: string | null; region: string | null; demo: boolean;
   indexed?: boolean; index_stale?: boolean; index_built?: string | null; index_path?: string | null;
@@ -106,6 +106,7 @@ export const api = {
   emulator: () => j<EmulatorState>('/api/emulator'),
   setEmulator: (path: string) => j<EmulatorState>('/api/emulator?path=' + encodeURIComponent(path), { method: 'POST' }),
   build: () => j<{ job: string }>('/api/build', { method: 'POST' }),
+  extractDisc: (path: string) => j<{ job: string }>('/api/decomp/extract', { method: 'POST', body: path }),
   play: () => j<{ pid: number; emulator: string; target: string }>('/api/play', { method: 'POST' }),
   catalog: () => j<Catalog>('/api/catalog'),
   entry: (id: number) => j<EntryDetail>('/api/entry/' + id),

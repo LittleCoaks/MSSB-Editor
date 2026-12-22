@@ -23,6 +23,7 @@ pub mod config;
 pub mod copies;
 pub mod ctable;
 pub mod dae;
+pub mod decomp;
 pub mod dolphin;
 pub mod dsp;
 pub mod edit;

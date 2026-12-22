@@ -2,9 +2,9 @@
 //!
 //! What *Build* means depends on the game that is open (see [`Game`]):
 //!
-//! - a decomp folder (a project) is built by its own build:
-//!   `python build.py` in its root packs `assets/`, compiles the C source and
-//!   writes `build/GYQE01/mssb.iso`. The editor runs it and shows its output.
+//! - a decomp folder (a project) is compiled by its own build and packed by
+//!   [`crate::decomp`], which writes `build/GYQE01/mssb.iso`. A folder with a
+//!   `build.py` of its own does all of that itself, and the editor runs it.
 //! - a disc (an image or an extracted folder) has no build yet.
 //!
 //! *Play* starts the emulator on the game: a project's built ISO, a disc image
@@ -32,7 +32,7 @@ use serde_json::{Map, Value};
 use crate::config;
 use crate::game::Game;
 
-/// Where a decomp folder's build puts its ISO, relative to the root: build.py's place,
+/// Where a decomp folder's build puts its ISO, relative to the root: the usual place,
 /// then the one older build scripts use.
 const PROJECT_ISOS: [&str; 2] = ["build/GYQE01/mssb.iso", "build/mssb-mod.iso"];
 
@@ -66,11 +66,25 @@ fn non_empty_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
+/// PATH's folders. A macOS app isn't given the shell's PATH, so Homebrew's
+/// folders are added there.
+fn path_dirs() -> Vec<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    if cfg!(target_os = "macos") {
+        for d in ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from) {
+            if !dirs.contains(&d) {
+                dirs.push(d);
+            }
+        }
+    }
+    dirs
+}
+
 /// The first file called `name` on PATH. On Windows `name.exe` is tried too,
 /// as `shutil.which` does.
-fn find_on_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
+pub(crate) fn find_on_path(name: &str) -> Option<PathBuf> {
+    for dir in path_dirs() {
         let mut candidates = vec![dir.join(name)];
         if cfg!(windows) {
             candidates.push(dir.join(format!("{name}.exe")));
@@ -318,7 +332,7 @@ pub struct PythonCommand {
     pub args: Vec<&'static str>,
 }
 
-/// A Python to run a decomp folder's build.py with: the one on PATH, as a person in a
+/// A Python to run a decomp folder's build scripts with: the one on PATH, as a person in a
 /// terminal would use. The Windows Store stub (under WindowsApps) only opens
 /// the Store, so it is skipped; `py -3` is the fallback.
 pub fn python_command() -> Result<PythonCommand> {
@@ -369,25 +383,43 @@ fn exit_code(status: &ExitStatus) -> i32 {
     -1
 }
 
-/// Runs `python build.py` in the decomp folder. `log` gets each line of output
-/// (stdout and stderr together, without the line break), as it arrives.
-pub fn build_project(game: &Game, log: impl FnMut(&str)) -> Result<Built> {
+/// Builds the decomp folder's ISO. `log` gets each line of output as it arrives.
+pub fn build_project(game: &Game, mut log: impl FnMut(&str)) -> Result<Built> {
     if !game.project() {
         bail!("only a decomp folder can be built for now");
     }
     let Some(root) = game.project_root() else {
         bail!("this decomp folder has no folder");
     };
+    if !crate::decomp::has_own_build(root) {
+        return crate::decomp::build(root, &mut log);
+    }
     let py = python_command()?;
+    let mut command = Command::new(&py.program);
+    command.args(&py.args).arg("build.py").current_dir(root);
+    let code = run_logged(command, &mut log)?;
+    if code != 0 {
+        bail!("the build failed (exit code {code}); its output says why");
+    }
+    let iso = project_iso(root);
+    let size = fs::metadata(&iso)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| m.len());
+    Ok(Built { iso, size })
+}
+
+/// Runs `command` to its end and returns its exit code. `log` gets each line of
+/// output (stdout and stderr together, without the line break), as it arrives.
+pub(crate) fn run_logged(mut command: Command, log: &mut dyn FnMut(&str)) -> Result<i32> {
     let (reader, writer) = std::io::pipe().context("creating the build's output pipe")?;
     let writer_err = writer
         .try_clone()
         .context("creating the build's output pipe")?;
-    let mut command = Command::new(&py.program);
+    if let Ok(path) = std::env::join_paths(path_dirs()) {
+        command.env("PATH", path);
+    }
     command
-        .args(&py.args)
-        .arg("build.py")
-        .current_dir(root)
         .env("PYTHONUNBUFFERED", "1")
         .env("NINJA_STATUS", "[%f/%t] ")
         .stdin(Stdio::null())
@@ -400,12 +432,11 @@ pub fn build_project(game: &Game, log: impl FnMut(&str)) -> Result<Built> {
     }
     let mut child = command
         .spawn()
-        .with_context(|| format!("starting {}", py.program.display()))?;
+        .with_context(|| format!("starting {}", command.get_program().to_string_lossy()))?;
     // The parent's copies of the pipe's write end must close before reading to
     // the end, or the read never finishes.
     drop(command);
 
-    let mut log = log;
     let mut lines = BufReader::new(reader);
     let mut buf = Vec::new();
     loop {
@@ -417,16 +448,7 @@ pub fn build_project(game: &Game, log: impl FnMut(&str)) -> Result<Built> {
         log(line.trim_end());
     }
     let status = child.wait().context("waiting for the build")?;
-    let code = exit_code(&status);
-    if code != 0 {
-        bail!("the build failed (exit code {code}); its output says why");
-    }
-    let iso = project_iso(root);
-    let size = fs::metadata(&iso)
-        .ok()
-        .filter(|m| m.is_file())
-        .map(|m| m.len());
-    Ok(Built { iso, size })
+    Ok(exit_code(&status))
 }
 
 #[cfg(test)]

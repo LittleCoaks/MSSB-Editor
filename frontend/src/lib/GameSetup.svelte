@@ -73,6 +73,25 @@
       if (dump.state === 'done') await app.refresh()
     } catch (e: any) { msg = e.message }
   }
+  // the disc a copy of mssb-dtk takes its files from
+  let discPath = $state('')
+  let discMsg = $state('')
+  let discJob = $state<Job | null>(null)
+  async function extractDisc(p: string) {
+    if (!p) return
+    discPath = p; discMsg = ''
+    try {
+      const { job } = await api.extractDisc(p)
+      discJob = await pollJob(job, api.job, j => (discJob = j))
+      if (discJob.state === 'done') await app.refresh()
+    } catch (e: any) { discMsg = e.message }
+  }
+  async function pickDisc() {
+    const n = native()
+    if (!n) { discMsg = 'File dialogs are not available here. Type the path.'; return }
+    const p = await n.pick_iso()
+    if (p) extractDisc(p)
+  }
   // the emulator Play starts
   let emu = $state<EmulatorState | null>(null)
   let emuPath = $state('')
@@ -100,8 +119,8 @@
 <div class="page">
   <h1>Game and settings</h1>
   <p class="dim">MSSB Editor works with your own copy of Mario Superstar Baseball — the American (GYQE01), European (GYQP01)
-    or Japanese (GYQJ01) disc, or either kiosk demo. Give it the <b>disc image</b> (.iso / .gcm), an <b>extracted game folder</b>, or an
-    <b>decomp folder</b> (the game rebuilt from the decomp's C source).</p>
+    or Japanese (GYQJ01) disc, or either kiosk demo. Give it the <b>disc image</b> (.iso / .gcm), an <b>extracted game folder</b>, or a
+    <b>decomp folder</b>: your copy of <a href="https://github.com/ProjectRio/mssb-dtk" target="_blank">mssb-dtk</a>, to change the game's code as well.</p>
 
   <div class="card current">
     {#if g?.ok}
@@ -134,8 +153,8 @@
         <div class="dim">Index built {g.index_built} · community asset names are only known for the American disc.</div>
       {/if}
       {#if g.project}
-        <div class="ok">Editing enabled. Replaced files are saved in {g.files_dir}; run
-          <code>python build.py</code> in the decomp folder to put them in the ISO.</div>
+        <div class="ok">Editing enabled. Replaced files are saved in {g.files_dir}.
+          Build (top right) compiles the code and puts everything in an ISO.</div>
         <div class="dim">Changes to the game's code (character clones, tables) are made in the decomp folder's C source.</div>
       {:else if g.writable}
         <div class="ok">Editing enabled — changes go to {g.files_dir}</div>
@@ -169,6 +188,20 @@
       {/if}
     {:else}
       <div class="warn">{g?.problem || g?.error || 'No game selected yet.'}</div>
+    {/if}
+    {#if g?.takes_disc}
+      <div class="disc">
+        <div class="dim">{g.ok ? 'Extract the disc again, if the image moved or the folder was updated. Your edits are kept.' : 'It has to be an unmodified copy of the American release. This takes about 500 MB in the folder, and git ignores it.'}</div>
+        <div class="row" style="margin-top:8px">
+          <button class:primary={!g.ok} disabled={discJob?.state === 'running'} onclick={pickDisc}>Choose disc image…</button>
+          <input type="text" bind:value={discPath} placeholder="…or paste its path" style="flex:1" onkeydown={e => e.key === 'Enter' && extractDisc(discPath)}>
+          <button disabled={discJob?.state === 'running' || !discPath} onclick={() => extractDisc(discPath)}>Extract</button>
+        </div>
+        {#if discJob?.state === 'running'}<div class="dim">{discJob.note || 'working…'}</div>
+        {:else if discJob?.state === 'error'}<div class="warn">{discJob.error}</div>
+        {:else if discJob}<div class="ok">Extracted.</div>{/if}
+        {#if discMsg}<div class="warn">{discMsg}</div>{/if}
+      </div>
     {/if}
   </div>
 
@@ -255,6 +288,7 @@
 
 <style>
   .current { margin: 14px 0; }
+  .disc { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
   .explorer { padding: 8px; }
   .explorer ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 300px; overflow: auto; }
   .explorer li { padding: 4px 8px; cursor: pointer; display: flex; justify-content: space-between; border-radius: 4px; }

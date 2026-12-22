@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use mssb_core::{assets, builddisc, disc, pack};
+use mssb_core::{assets, builddisc, decomp, disc, pack};
 
 mod editor;
 
@@ -68,9 +68,28 @@ enum Cmd {
     /// The files inside ZZZZ.dat, as loose files.
     #[command(subcommand)]
     Assets(AssetsCmd),
+    /// A copy of mssb-dtk: put the disc's files into it, and build its ISO.
+    #[command(subcommand)]
+    Decomp(DecompCmd),
     /// The MSSB Editor's commands: browse, extract, edit and export the game's files.
     #[command(subcommand)]
     Editor(editor::EditorCmd),
+}
+
+#[derive(Subcommand)]
+enum DecompCmd {
+    /// Put the files the build needs in orig/ and the assets in assets/. Edited assets are kept.
+    Extract {
+        /// The decomp folder
+        folder: PathBuf,
+        /// Your disc image, or an extracted folder
+        disc: PathBuf,
+    },
+    /// Compile the code and write build/GYQE01/mssb.iso with it and the edited assets.
+    Build {
+        /// The decomp folder
+        folder: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -171,6 +190,12 @@ fn main() -> Result<()> {
             hashes,
             out,
         }) => assets::pack(&disc, &manifest, &dir, &hashes, &out),
+        Cmd::Decomp(DecompCmd::Extract { folder, disc }) => {
+            decomp::extract(&folder, &disc, &mut |l| println!("{l}"))
+        }
+        Cmd::Decomp(DecompCmd::Build { folder }) => {
+            decomp::build(&folder, &mut |l| println!("{l}")).map(|_| ())
+        }
         Cmd::Editor(cmd) => editor::run(cmd),
     }
 }

@@ -225,24 +225,42 @@ produced from the user's own copy after a game is selected:
 
 ### A decomp folder
 
-A decomp folder holds the game's C source and builds the game from it. It has a
-`build.py` and `config/GYQE01/assets.txt`. `python build.py --disc <image>` extracts the game's
-data into `assets/`: the files of ZZZZ.dat decompressed, under mssb-dtk's
-names, and the disc's music. Its build packs every file that differs from the
-disc back into ZZZZ.dat and rewrites the records that point at it.
+A decomp folder is a copy of [mssb-dtk](https://github.com/ProjectRio/mssb-dtk),
+the game's C source. Mods that change the game's code start here:
 
-Pick the folder's root and the editor reads the files from
-`assets/`. A replaced file or texture is written to `assets/<path>`, and that
-is the whole edit: run `python build.py` in the folder to put it in the ISO.
+1. Fork mssb-dtk and clone your fork. Building needs
+   [Python](https://www.python.org/) and ninja (`pip install ninja`).
+2. Open the folder in the editor, and choose your disc image when it asks. It has
+   to be an unmodified copy of the American release (any image format).
+3. Change what you like: assets and game values in the editor, code in `src/`.
+4. Press **Build**, then **Play**.
+
+The editor puts what the build reads in `orig/`, and the game's data in
+`assets/`: the files of ZZZZ.dat decompressed, under mssb-dtk's names, and the
+disc's music. mssb-dtk's git ignores both. Its `configure.py` and ninja compile
+the code, and the editor packs that and every changed asset into
+`build/GYQE01/mssb.iso` (`crates/mssb-core/src/decomp.rs`). A new `.c` file in
+`src/game`, `src/menus`, `src/main` or `src/debug` is built without listing it.
+The same from a terminal:
+
+```
+mssbtool decomp extract <folder> <disc image>
+mssbtool decomp build <folder>
+```
+
+A folder with a `build.py` of its own is built with that instead, and
+`python build.py --disc <image>` extracts the disc into it.
+
+The editor reads the files from `assets/`. A replaced file or texture is written to `assets/<path>`, and that
+is the whole edit until the next build.
 A file is *replaced* when its contents differ from what the disc held
 (`orig/GYQE01/assets.sha1`); before the first change the editor keeps the
 original in `orig/GYQE01/editor_backup/` for *Restore*. A file in the ARAM
 chunk can't grow, since the game loads the chunk whole, and the editor refuses
 a replacement that would not fit, as the build would.
 
-**Build** (top right) runs `python build.py` in the folder and shows its
-output. That needs Python on PATH, because the build script is
-Python. **Play** then starts the built ISO (`build/GYQE01/mssb.iso`, or
+**Build** (top right) shows the build's output, with the compiler's errors.
+**Play** then starts the built ISO (`build/GYQE01/mssb.iso`, or
 `build/mssb-mod.iso` from an older build script).
 
 Game values are saved into the folder's C source. Character clones change
