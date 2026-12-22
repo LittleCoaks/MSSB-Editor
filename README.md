@@ -80,10 +80,17 @@ are read from the open game. `game_values.json` gives the best understood
 tables a title, a sentence of help and row and column names. Any table
 downloads as CSV.
 
+An array the decomp declares as `char` is text: the debug menus' labels, the
+memory card save's title and the like. Each string is one row, and the page
+shows how many bytes it uses and how many it can have. The game stores text as
+Shift-JIS, so a Japanese character takes two bytes. What is left of a string's
+place is filled with zeros.
+
 On an extracted game a saved table is written into `main.dol` or its REL, and
 the original bytes are kept for Restore. In a decomp folder the numbers are
 rewritten in the C source, leaving the rest of the file alone; a table whose
-source holds macros, strings or `#if` lines is shown but not editable. A disc
+source holds macros or `#if` lines is shown but not editable. Japanese text is
+written there as byte escapes. A disc
 image is view only. The tables are known for the US release only, and only
 while the executables keep the original layout.
 
@@ -1098,7 +1105,8 @@ crates/mssb-core/src/
   buffers.rs      refuses files the game would load into too little memory
   copies.rs       the second copy some files have in the ARAM chunk
   values.rs       tables of numbers in the game's code: read, save, restore
-  ctable.rs       finds and rewrites the numbers of a table in C source
+  ctable.rs       finds and rewrites the numbers and strings of a table in C source
+  ctext.rs        text in `char` arrays: Shift-JIS and C string literals
   srcindex.rs     reads the tables and their callers out of mssb-dtk's source
   music/          the custom music installer
   config.rs       shipped vs per-user locations

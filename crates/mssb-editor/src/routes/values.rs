@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use mssb_core::srcindex;
 use mssb_core::store::Store;
-use mssb_core::values::{uses, Values};
+use mssb_core::values::{uses, Change, Values};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -38,7 +38,7 @@ pub fn get_table(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
 
 #[derive(Deserialize)]
 struct Save {
-    changes: BTreeMap<usize, f64>,
+    changes: BTreeMap<usize, Change>,
 }
 
 pub fn post_table(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {

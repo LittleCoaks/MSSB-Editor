@@ -5,6 +5,8 @@
 //! executable, and the journal keeps the original bytes. A decomp folder builds the
 //! executables from C, so there a change rewrites the numbers in the table's definition.
 //!
+//! An array the source declares as `char` holds text, one string to a row (`ctext`).
+//!
 //! `game_values.json` gives the tables people look for a title, labels and a word of help.
 //! Every other typed table is listed under its name in the source.
 
@@ -20,6 +22,7 @@ use serde_json::Value;
 
 use crate::chars;
 use crate::ctable::{self, Cell};
+use crate::ctext;
 use crate::edit::{self, edit_error, Editor, Ref};
 use crate::game::Game;
 use crate::index::{self, Binary};
@@ -159,6 +162,79 @@ impl Num {
     }
 }
 
+/// What one cell of a table is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Num(Num),
+    /// A string in this many bytes.
+    Text(usize),
+}
+
+/// What one cell holds.
+#[derive(Debug, Clone, PartialEq)]
+enum Val {
+    Num(f64),
+    /// All the bytes of a string's cell, zeros included.
+    Text(Vec<u8>),
+}
+
+/// A new value for a cell.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Change {
+    Num(f64),
+    Text(String),
+}
+
+impl Kind {
+    fn size(self) -> usize {
+        match self {
+            Kind::Num(n) => n.size(),
+            Kind::Text(n) => n,
+        }
+    }
+
+    fn read(self, b: &[u8]) -> Val {
+        match self {
+            Kind::Num(n) => Val::Num(n.read(b)),
+            Kind::Text(_) => Val::Text(b.to_vec()),
+        }
+    }
+
+    /// The value as it is stored for `c`, or why it can't be.
+    fn take(self, c: &Change, original: &Val) -> std::result::Result<Val, String> {
+        match (self, c, original) {
+            (Kind::Num(n), Change::Num(v), _) => match n.refuse(*v) {
+                Some(why) => Err(why),
+                None => Ok(Val::Num(*v)),
+            },
+            (Kind::Text(_), Change::Text(t), Val::Text(o)) => {
+                ctext::cell(t, o).map(Val::Text).map_err(|e| e.to_string())
+            }
+            (Kind::Num(_), _, _) => Err("this table holds numbers".into()),
+            (Kind::Text(_), _, _) => Err("this table holds text".into()),
+        }
+    }
+
+    /// Whether two values are the same once stored.
+    fn same(self, a: &Val, b: &Val) -> bool {
+        match (self, a, b) {
+            (Kind::Num(n), Val::Num(a), Val::Num(b)) => n.same(*a, *b),
+            _ => a == b,
+        }
+    }
+}
+
+impl Val {
+    /// For the editor. Null is a number JSON has no word for (infinity, not a number).
+    fn json(&self) -> Value {
+        match self {
+            Val::Num(v) => Value::from(*v),
+            Val::Text(b) => Value::from(ctext::show(b)),
+        }
+    }
+}
+
 /// 0.44f32 as 0.44, not 0.4399999976158142.
 fn short(v: f32) -> f64 {
     v.to_string().parse().unwrap_or(v as f64)
@@ -193,7 +269,7 @@ pub struct TableList {
     pub tables: Vec<TableInfo>,
 }
 
-/// One table with its numbers.
+/// One table with its numbers or strings.
 #[derive(Debug, Clone, Serialize)]
 pub struct Table {
     pub table: TableInfo,
@@ -201,9 +277,11 @@ pub struct Table {
     pub cols: Vec<String>,
     pub unit: String,
     pub help: String,
-    /// Row by row. `None` is a number JSON has no word for (infinity, not a number).
-    pub values: Vec<Option<f64>>,
-    pub original: Vec<Option<f64>>,
+    /// Row by row: numbers, null for one JSON has no word for, or strings.
+    pub values: Vec<Value>,
+    pub original: Vec<Value>,
+    /// The most bytes each string takes. Empty for a table of numbers.
+    pub room: Vec<usize>,
     /// Elements that can be seen but not changed.
     pub locked: Vec<usize>,
     pub editable: bool,
@@ -225,11 +303,12 @@ pub struct FileUse {
     pub by_total: usize,
 }
 
-/// A symbol that can be shown as numbers.
+/// A symbol that can be shown as numbers or strings.
 struct Spec<'a> {
     sym: &'a Symbol,
-    num: Num,
+    kind: Kind,
     ty: &'a str,
+    /// The shape of its cells. A string is one cell, so its length isn't here.
     dims: Vec<usize>,
     curated: Option<&'static Curated>,
 }
@@ -245,7 +324,7 @@ impl Spec<'_> {
     }
 
     fn bytes(&self) -> usize {
-        self.count() * self.num.size()
+        self.count() * self.kind.size()
     }
 
     fn address(&self) -> Ref {
@@ -256,14 +335,18 @@ impl Spec<'_> {
         }
     }
 
-    fn decode(&self, b: &[u8]) -> Vec<f64> {
-        b.chunks_exact(self.num.size())
-            .map(|c| self.num.read(c))
+    fn decode(&self, b: &[u8]) -> Vec<Val> {
+        b.chunks_exact(self.kind.size())
+            .map(|c| self.kind.read(c))
             .collect()
     }
 
     fn info(&self, changed: bool) -> TableInfo {
         let c = self.curated;
+        let mut dims = self.dims.clone();
+        if let Kind::Text(n) = self.kind {
+            dims.push(n);
+        }
         TableInfo {
             key: self.key(),
             name: self.sym.name.clone(),
@@ -273,7 +356,7 @@ impl Spec<'_> {
             file: self.sym.file.clone(),
             line: self.sym.line,
             ty: self.ty.to_string(),
-            dims: self.dims.clone(),
+            dims,
             count: self.count(),
             note: self.sym.note.clone(),
             help: c.map(|c| c.help.clone()).unwrap_or_default(),
@@ -289,6 +372,7 @@ impl Spec<'_> {
         if let Some(c) = self.curated {
             let cols_n = match &c.cols {
                 Labels::List(v) => v.len(),
+                _ if matches!(self.kind, Kind::Text(_)) => 1,
                 _ => self.dims.last().copied().unwrap_or(1),
             };
             return (
@@ -297,21 +381,23 @@ impl Spec<'_> {
             );
         }
         let numbers = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>();
-        match self.dims.as_slice() {
-            [] => (vec![String::new()], vec!["Value".into()]),
-            [n] => (numbers(*n), vec!["Value".into()]),
-            [lead @ .., last] => {
-                let row = |mut i: usize| {
-                    let mut parts = Vec::new();
-                    for d in lead.iter().rev() {
-                        parts.push((i % d).to_string());
-                        i /= d;
-                    }
-                    parts.reverse();
-                    parts.join(", ")
-                };
-                ((0..n / last).map(row).collect(), numbers(*last))
+        let row = |lead: &[usize], mut i: usize| {
+            let mut parts = Vec::new();
+            for d in lead.iter().rev() {
+                parts.push((i % d).to_string());
+                i /= d;
             }
+            parts.reverse();
+            parts.join(", ")
+        };
+        match (self.kind, self.dims.as_slice()) {
+            (Kind::Text(_), lead) => ((0..n).map(|i| row(lead, i)).collect(), vec!["Text".into()]),
+            (_, []) => (vec![String::new()], vec!["Value".into()]),
+            (_, [n]) => (numbers(*n), vec!["Value".into()]),
+            (_, [lead @ .., last]) => (
+                (0..n / last).map(|i| row(lead, i)).collect(),
+                numbers(*last),
+            ),
         }
     }
 }
@@ -348,13 +434,21 @@ fn spec(sym: &Symbol) -> Option<Spec<'_>> {
     let ty = curated
         .and_then(|c| c.ty.as_deref())
         .or(sym.ty.as_deref())?;
-    let num = Num::parse(ty)?;
-    let dims = curated
+    let mut dims = curated
         .and_then(|c| c.dims.clone())
         .unwrap_or_else(|| sym.dims.clone());
+    let (kind, ty) = match (ty, dims.last()) {
+        ("char", Some(&n)) if n > 0 => {
+            dims.pop();
+            (Kind::Text(n), ty)
+        }
+        // one char on its own is a small number
+        ("char", _) => (Kind::Num(Num::parse("s8")?), "s8"),
+        _ => (Kind::Num(Num::parse(ty)?), ty),
+    };
     let s = Spec {
         sym,
-        num,
+        kind,
         ty,
         dims,
         curated,
@@ -502,9 +596,9 @@ fn journal_values(game: &Game) -> Result<BTreeMap<String, Vec<u8>>> {
 }
 
 /// What a table holds.
-struct Numbers {
-    now: Vec<f64>,
-    original: Vec<f64>,
+struct Cells {
+    now: Vec<Val>,
+    original: Vec<Val>,
     /// Elements that can't be changed.
     locked: Vec<usize>,
     /// Why none can.
@@ -579,7 +673,23 @@ impl<'a> Values<'a> {
         slice(b, s)
     }
 
-    fn read(&self, s: &Spec<'_>) -> Result<Numbers> {
+    /// The table's cells. A string that is more than plain text can't be changed: what the
+    /// editor shows would lose the rest of its bytes.
+    fn read(&self, s: &Spec<'_>) -> Result<Cells> {
+        let mut out = self.read_all(s)?;
+        let odd = |v: &Val| matches!(v, Val::Text(b) if !ctext::plain(b));
+        for i in 0..out.now.len() {
+            if (odd(&out.now[i]) || odd(&out.original[i])) && !out.locked.contains(&i) {
+                out.locked.push(i);
+            }
+        }
+        if out.why_not.is_none() && out.locked.len() == out.now.len() {
+            out.why_not = Some("This table holds more than plain text.".into());
+        }
+        Ok(out)
+    }
+
+    fn read_all(&self, s: &Spec<'_>) -> Result<Cells> {
         let now = s.decode(self.bytes(s)?);
         let Some(tree) = &self.tree else {
             let original = match self.originals.get(&s.key()) {
@@ -587,7 +697,7 @@ impl<'a> Values<'a> {
                 _ => now.clone(),
             };
             let why_not = (!self.game.writable()).then(|| "This game is view only.".to_string());
-            return Ok(Numbers {
+            return Ok(Cells {
                 now,
                 original,
                 locked: Vec::new(),
@@ -595,7 +705,7 @@ impl<'a> Values<'a> {
             });
         };
         // the disc's executables hold the original; the source holds what will be built
-        let mut out = Numbers {
+        let mut out = Cells {
             now: now.clone(),
             original: now,
             locked: Vec::new(),
@@ -603,7 +713,8 @@ impl<'a> Values<'a> {
         };
         let Some(src) = tree.find(s.sym) else {
             out.why_not = Some(
-                "This folder's source doesn't define this table, so it can't be changed here."
+                "This folder's source doesn't define this table, or defines it more than once, \
+                 so it can't be changed here."
                     .into(),
             );
             return Ok(out);
@@ -627,27 +738,40 @@ impl<'a> Values<'a> {
         };
         // one macro or string can stand for many elements, and then what follows it isn't
         // where it seems to be. The table comes up short in that case.
-        if cells.contains(&Cell::Other) && cells.contains(&Cell::Missing) {
-            out.why_not = Some("The source doesn't write this table as plain numbers.".into());
+        let plain = match s.kind {
+            Kind::Num(_) => "The source doesn't write this table as plain numbers.",
+            Kind::Text(_) => "The source doesn't write this table as plain text.",
+        };
+        let fits = |c: &Cell| match (s.kind, c) {
+            (_, Cell::Missing) | (Kind::Num(_), Cell::Number(_)) => true,
+            (Kind::Text(n), Cell::Text(_, b)) => b.len() <= n,
+            _ => false,
+        };
+        if !cells.iter().all(fits) && cells.contains(&Cell::Missing) {
+            out.why_not = Some(plain.into());
             return Ok(out);
         }
         for (i, c) in cells.iter().enumerate() {
-            match c {
-                Cell::Number(l) => {
+            let mut b = vec![0; s.kind.size()];
+            match (s.kind, c) {
+                (Kind::Num(n), Cell::Number(l)) => {
                     // through the stored form: 0xFFFFFFFF in an s32 table is -1
-                    let mut b = vec![0; s.num.size()];
-                    s.num.write(l.value, &mut b);
-                    out.now[i] = s.num.read(&b);
+                    n.write(l.value, &mut b);
+                    out.now[i] = s.kind.read(&b);
                 }
-                Cell::Missing => {
-                    out.now[i] = 0.0;
+                (Kind::Text(n), Cell::Text(_, t)) if t.len() <= n => {
+                    b[..t.len()].copy_from_slice(t);
+                    out.now[i] = s.kind.read(&b);
+                }
+                (_, Cell::Missing) => {
+                    out.now[i] = s.kind.read(&b);
                     out.locked.push(i);
                 }
-                Cell::Other => out.locked.push(i),
+                _ => out.locked.push(i),
             }
         }
         if out.locked.len() == cells.len() {
-            out.why_not = Some("The source doesn't write this table as plain numbers.".into());
+            out.why_not = Some(plain.into());
         }
         Ok(out)
     }
@@ -708,7 +832,11 @@ impl<'a> Values<'a> {
         let s = find(&self.ix, key)?;
         let n = self.read(&s)?;
         let changed = differs(&s, &n);
-        let json = |v: Vec<f64>| v.into_iter().map(|x| x.is_finite().then_some(x)).collect();
+        let json = |v: &[Val]| v.iter().map(Val::json).collect();
+        let room = |v: &Val| match v {
+            Val::Text(b) => Some(ctext::room(b)),
+            Val::Num(_) => None,
+        };
         let (rows, cols) = s.labels();
         let c = s.curated;
         Ok(Table {
@@ -717,8 +845,9 @@ impl<'a> Values<'a> {
             cols,
             unit: c.map(|c| c.unit.clone()).unwrap_or_default(),
             help: c.map(|c| c.help.clone()).unwrap_or_default(),
-            values: json(n.now),
-            original: json(n.original),
+            values: json(&n.now),
+            original: json(&n.original),
+            room: n.original.iter().filter_map(room).collect(),
             locked: n.locked,
             editable: n.why_not.is_none(),
             why_not: n.why_not,
@@ -727,8 +856,8 @@ impl<'a> Values<'a> {
         })
     }
 
-    /// Writes new numbers at the given elements.
-    pub fn save(&self, key: &str, changes: &BTreeMap<usize, f64>) -> Result<()> {
+    /// Writes new values in the given cells.
+    pub fn save(&self, key: &str, changes: &BTreeMap<usize, Change>) -> Result<()> {
         self.check()?;
         let s = find(&self.ix, key)?;
         let n = self.read(&s)?;
@@ -736,7 +865,7 @@ impl<'a> Values<'a> {
             return edit_error(w);
         }
         let mut edits = Vec::new();
-        for (&i, &v) in changes {
+        for (&i, c) in changes {
             if i >= n.now.len() || n.locked.contains(&i) {
                 return edit_error(format!(
                     "value {} of {} can't be changed",
@@ -744,10 +873,11 @@ impl<'a> Values<'a> {
                     s.sym.name
                 ));
             }
-            if let Some(why) = s.num.refuse(v) {
-                return edit_error(why);
-            }
-            if !s.num.same(n.now[i], v) {
+            let v = match s.kind.take(c, &n.original[i]) {
+                Ok(v) => v,
+                Err(why) => return edit_error(why),
+            };
+            if !s.kind.same(&n.now[i], &v) {
                 edits.push((i, v));
             }
         }
@@ -758,8 +888,20 @@ impl<'a> Values<'a> {
             let src = tree
                 .find(s.sym)
                 .ok_or_else(|| anyhow!("{} isn't readable here", s.sym.name))?;
-            let kind = (s.num == Num::F32, s.num.is_float());
-            let out = src.text.write(&s.sym.name, &s.dims, kind, &edits)?;
+            let (mut numbers, mut texts) = (Vec::new(), Vec::new());
+            for (i, v) in edits {
+                match v {
+                    Val::Num(v) => numbers.push((i, v)),
+                    Val::Text(b) => texts.push((i, b)),
+                }
+            }
+            let out = match s.kind {
+                Kind::Num(n) => {
+                    let kind = (n == Num::F32, n.is_float());
+                    src.text.write(&s.sym.name, &s.dims, kind, &numbers)?
+                }
+                Kind::Text(_) => src.text.write_text(&s.sym.name, &s.dims, &texts)?,
+            };
             let tmp = src.path.with_extension("c.tmp");
             fs::write(&tmp, out)?;
             fs::rename(&tmp, &src.path)?;
@@ -767,9 +909,14 @@ impl<'a> Values<'a> {
         }
         let now = self.bytes(&s)?;
         let mut new = now.to_vec();
-        let size = s.num.size();
+        let size = s.kind.size();
         for (i, v) in edits {
-            s.num.write(v, &mut new[i * size..(i + 1) * size]);
+            let to = &mut new[i * size..(i + 1) * size];
+            match (s.kind, v) {
+                (Kind::Num(n), Val::Num(v)) => n.write(v, to),
+                (_, Val::Text(b)) => to.copy_from_slice(&b),
+                _ => {}
+            }
         }
         Editor::new(self.game)?.write_values(&s.address(), now, &new)
     }
@@ -789,17 +936,23 @@ impl<'a> Values<'a> {
         let n = self.read(&s)?;
         let back = (0..n.now.len())
             .filter(|i| !n.locked.contains(i))
-            .map(|i| (i, n.original[i]))
+            .map(|i| {
+                let c = match &n.original[i] {
+                    Val::Num(v) => Change::Num(*v),
+                    Val::Text(b) => Change::Text(ctext::show(b)),
+                };
+                (i, c)
+            })
             .collect();
         self.save(key, &back)
     }
 }
 
-fn differs(s: &Spec<'_>, n: &Numbers) -> bool {
+fn differs(s: &Spec<'_>, n: &Cells) -> bool {
     n.now
         .iter()
         .zip(&n.original)
-        .any(|(a, b)| !s.num.same(*a, *b))
+        .any(|(a, b)| !s.kind.same(a, b))
 }
 
 /// What uses the tables holding an entry's records.
@@ -856,6 +1009,36 @@ mod tests {
         assert!(Num::parse("u8").unwrap().refuse(256.0).is_some());
         assert!(Num::parse("s16").unwrap().refuse(0.5).is_some());
         assert!(Num::F32.refuse(1e300).is_some());
+    }
+
+    #[test]
+    fn text_has_one_cell_a_string() {
+        let sym = |dims: &[usize], size| Symbol {
+            module: "debug".into(),
+            section: ".data".into(),
+            name: "names".into(),
+            size,
+            ty: Some("char".into()),
+            dims: dims.to_vec(),
+            ..Default::default()
+        };
+        let names = sym(&[2, 4], 8);
+        let s = spec(&names).unwrap();
+        assert_eq!((s.count(), s.bytes()), (2, 8));
+        assert_eq!(s.info(false).dims, [2, 4]);
+        assert_eq!(s.labels().0, ["0", "1"]);
+        let v = s.decode(b"ON\0\0OFF\0");
+        assert_eq!(v[1].json(), "OFF");
+        let take = |t: &str| s.kind.take(&Change::Text(t.into()), &v[0]);
+        assert_eq!(take("MIX"), Ok(Val::Text(b"MIX\0".to_vec())));
+        assert!(take("LONG").is_err());
+        assert!(s.kind.take(&Change::Num(1.0), &v[0]).is_err());
+
+        let title = sym(&[4], 4);
+        let s = spec(&title).unwrap();
+        assert_eq!((s.count(), s.labels().0), (1, vec![String::new()]));
+        let letter = sym(&[], 1);
+        assert_eq!(spec(&letter).unwrap().ty, "s8");
     }
 
     #[test]

@@ -77,12 +77,15 @@ export interface RosterDetail extends Omit<RosterEntry, 'variants'> {
 // Where the game's source uses a table of data, from the public decompilation.
 export interface CodeUse { file: string; line: number; fn: string | null }
 export interface FileUse { table: string; module: string; offset: number; file: string | null; line: number | null; debug: boolean; by: CodeUse[]; by_total: number }
+export type Cell = number | string | null
 export interface TableInfo {
   key: string; name: string; title: string | null; group: string; module: string; file: string | null; line: number | null; type: string;
   dims: number[]; count: number; note: string | null; help: string; curated: boolean; about: 'stadium' | 'character' | null; changed: boolean
 }
 export interface TableData {
-  table: TableInfo; rows: string[]; cols: string[]; unit: string | null; help: string | null; values: (number | null)[]; original: (number | null)[];
+  table: TableInfo; rows: string[]; cols: string[]; unit: string | null; help: string | null; values: Cell[]; original: Cell[];
+  room: number[]   // the most bytes each string takes; empty for a table of numbers
+ 
   locked: number[]; editable: boolean; why_not: string | null; by: CodeUse[]; by_total: number
 }
 export interface StatChange { row: number; field: string; value: number }
@@ -129,7 +132,7 @@ export const api = {
   uses: (id: number) => j<{ commit: string | null; uses: FileUse[] }>(`/api/entry/${id}/uses`),
   tables: () => j<{ version_ok: boolean; commit: string | null; tables: TableInfo[] }>('/api/tables'),
   table: (key: string) => j<TableData>('/api/table?key=' + encodeURIComponent(key)),
-  saveTable: (key: string, changes: Record<number, number>) => j<TableData>('/api/table?key=' + encodeURIComponent(key), send({ changes })),
+  saveTable: (key: string, changes: Record<number, number | string>) => j<TableData>('/api/table?key=' + encodeURIComponent(key), send({ changes })),
   restoreTable: (key: string) => j<TableData>('/api/table/restore?key=' + encodeURIComponent(key), { method: 'POST' }),
   saveStats: (id: number, changes: StatChange[]) => j<{ ok: boolean }>(`/api/entry/${id}/roster`, send({ changes })),
   replace: (id: number, fd: FormData) => j<ReplaceResult>(`/api/entry/${id}/replace`, { method: 'POST', body: fd }),

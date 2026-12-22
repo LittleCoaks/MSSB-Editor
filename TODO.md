@@ -16,7 +16,7 @@ editing it as what it is.
 | Pictures and textures | replace with a PNG, any size | |
 | Character stats | edit | |
 | Character slots | clone one onto another | |
-| Game values | edit tables of plain numbers | tables of names or structs, other versions |
+| Game values | edit tables of plain numbers and of text | tables of names or structs, other versions |
 | Text | edit, any length | the Japanese version and the demos |
 | Sound effects and voices | replace with any audio file | |
 | Stadiums, props, collision | view, export | importing |
@@ -53,7 +53,7 @@ In this order:
 - [ ] **5. Character models.** The same importer plus the skeleton and skin
       weights.
 - [ ] **6. Animations and sequenced songs.** Tracks from glTF, songs from MIDI.
-- [ ] **Game values that aren't plain numbers**, and the other versions' values.
+- [ ] **Game values that aren't plain numbers or text**, and the other versions' values.
 
 ## Rust and decomp folders
 

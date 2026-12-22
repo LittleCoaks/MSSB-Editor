@@ -1,7 +1,7 @@
 <script lang="ts">
-  // One table of the game's numbers: a grid, or one row as a list (`only`).
+  // One table of the game's numbers or strings: a grid, or one row as a list (`only`).
   // Edits are kept as text until Save, so a half-typed number is not sent.
-  import { api, sourceUrl, type TableData } from './api'
+  import { api, type Cell, type TableData } from './api'
   import { app } from './state.svelte'
   import { to } from './router.svelte'
 
@@ -19,9 +19,14 @@
     api.table(k).then(r => { if (k === key_) d = r }).catch((e: any) => { if (k === key_) err = e.message })
   })
 
-  const fmt = (v: number | null) => v === null ? '–' : String(v)
-  // the number the text means, or null when it is empty or not a number
-  function parse(s: string): number | null {
+  const isText = $derived(d?.table.type === 'char')
+  const fmt = (v: Cell) => v === null ? '–' : String(v)
+  // Bytes the game stores for a string: one for ASCII and half-width katakana, two for the
+  // rest. Only a hint while typing; saving checks it for real.
+  const bytes = (s: string) => [...s].reduce((n, c) => n + (c <= '~' || (c >= '｡' && c <= 'ﾟ') ? 1 : 2), 0)
+  // what the draft of cell `i` means, or null when it can't be saved
+  function parse(i: number, s: string): Cell {
+    if (isText) return bytes(s) <= (d?.room[i] ?? 0) ? s : null
     if (s.trim() === '') return null
     const n = Number(s)
     return Number.isFinite(n) ? n : null
@@ -39,10 +44,10 @@
 
   // A draft counts as an edit only when it differs from the saved value.
   const pending = $derived.by(() => {
-    const out: { i: number; n: number | null }[] = []
+    const out: { i: number; n: Cell }[] = []
     if (!d) return out
     for (const [k, s] of Object.entries(drafts)) {
-      const i = Number(k), n = parse(s)
+      const i = Number(k), n = parse(i, s)
       if (n !== null && n === d.values[i]) continue
       out.push({ i, n })
     }
@@ -51,18 +56,18 @@
   const bad = $derived(pending.filter(p => p.n === null).length)
   const anyChanged = $derived(!!d && d.values.some((v, i) => v !== d!.original[i]))
 
-  // '' for a plain cell, 'edited' for a changed draft, 'bad' for a draft that is not a number
+  // '' for a plain cell, 'edited' for a changed draft, 'bad' for one that can't be saved
   function mark(i: number): '' | 'edited' | 'bad' {
     if (!d || !(i in drafts)) return ''
-    const n = parse(drafts[i])
+    const n = parse(i, drafts[i])
     if (n === null) return 'bad'
     return n === d.values[i] ? '' : 'edited'
   }
 
   async function save() {
     if (!d || bad || !pending.length) return
-    const changes: Record<number, number> = {}
-    for (const p of pending) changes[p.i] = p.n as number
+    const changes: Record<number, number | string> = {}
+    for (const p of pending) changes[p.i] = p.n as number | string
     const k = key_
     busy = true; err = ''
     try {
@@ -96,7 +101,9 @@
       const vals = t.cols.map((_, c) => { const v = t.values[ri * t.cols.length + c]; return v === null ? '' : String(v) })
       lines.push([r, ...vals].map(csvCell).join(','))
     })
-    const url = URL.createObjectURL(new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv' }))
+    // a spreadsheet needs the mark to read Japanese text as UTF-8
+    const mark = t.table.type === 'char' ? '\uFEFF' : ''
+    const url = URL.createObjectURL(new Blob([mark, lines.join('\r\n') + '\r\n'], { type: 'text/csv' }))
     const a = document.createElement('a')
     a.href = url
     a.download = (t.table.name || 'table').replace(/[^\w.-]+/g, '_') + '.csv'
@@ -110,6 +117,15 @@
   {@const m = mark(i)}
   {#if v === null}
     <span class="dim" title="No value here">–</span>
+  {:else if isText}
+    {#if t.editable && !t.locked.includes(i)}
+      <input type="text" class="text" class:edited={m === 'edited'} class:bad={m === 'bad'} size={Math.min(t.room[i], 64) + 2}
+        value={drafts[i] ?? fmt(v)} oninput={(e) => (drafts[i] = e.currentTarget.value)} spellcheck="false"
+        disabled={busy} aria-invalid={m === 'bad'} />
+      <span class="small" class:warn={m === 'bad'} class:dim={m !== 'bad'} title="Bytes used, and the most this text can have. A Japanese character takes two.">{bytes(drafts[i] ?? fmt(v))} / {t.room[i]}</span>
+    {:else}
+      <span class="keep">{fmt(v)}</span>
+    {/if}
   {:else if t.editable && !t.locked.includes(i)}
     <input type="number" class="num" class:edited={m === 'edited'} class:bad={m === 'bad'}
       value={drafts[i] ?? fmt(v)} oninput={(e) => (drafts[i] = e.currentTarget.value)}
@@ -178,7 +194,7 @@
   {#if pending.length}
     <div class="savebar">
       <span>{pending.length} {pending.length === 1 ? 'edit' : 'edits'} not saved</span>
-      {#if bad}<span class="warn">{bad} {bad === 1 ? 'cell is' : 'cells are'} not a number</span>{/if}
+      {#if bad}<span class="warn">{bad} {bad === 1 ? 'cell is' : 'cells are'} {isText ? 'too long' : 'not a number'}</span>{/if}
       <button class="primary" onclick={save} disabled={busy || bad > 0}>Save</button>
       <button onclick={cancel} disabled={busy}>Cancel</button>
     </div>
@@ -195,7 +211,9 @@
   .grid .corner { position: sticky; left: 0; z-index: 2; background: var(--bg); }
   .grid .rowh { position: sticky; left: 0; background: var(--bg); color: var(--fg); font-weight: normal; text-align: left; z-index: 1; }
   .num { width: 84px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; }
-  input.num { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
+  input.text { font: inherit; }
+  .keep { white-space: pre; }
+  input.num, input.text { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
   input.edited { background: var(--sel); border-color: var(--acc); }
   input.bad { border-color: var(--warn); background: #3a2226; }
   .moved { color: var(--amber); margin-left: 4px; cursor: help; }

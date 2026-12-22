@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::srcindex;
+use crate::{ctext, srcindex};
 use anyhow::{bail, Result};
 
 /// One written element.
@@ -28,6 +28,8 @@ pub enum Cell {
     /// Something other than a plain number.
     Other,
     Number(Literal),
+    /// String literals, with the bytes they stand for.
+    Text(Range<usize>, Vec<u8>),
 }
 
 enum Node {
@@ -133,7 +135,7 @@ fn node(code: &[u8], mut i: usize) -> Result<(Node, usize)> {
             match code.get(i) {
                 None => bail!("the table's list never ends"),
                 Some(b'}') => return Ok((Node::List(items), i + 1)),
-                Some(b'#') => bail!("the table has #if lines in it"),
+                Some(b'#') => bail!("the table has #if or #include lines in it"),
                 Some(_) => {
                     let (n, next) = node(code, i)?;
                     items.push(n);
@@ -149,7 +151,7 @@ fn node(code: &[u8], mut i: usize) -> Result<(Node, usize)> {
             b'(' => depth += 1,
             b')' => depth -= 1,
             b',' | b'}' | b';' if depth <= 0 => break,
-            b'#' => bail!("the table has #if lines in it"),
+            b'#' => bail!("the table has #if or #include lines in it"),
             _ => {}
         }
         i += 1;
@@ -196,7 +198,10 @@ fn cell(src: &str, r: &Range<usize>) -> Cell {
             value,
             text: text.to_string(),
         }),
-        None => Cell::Other,
+        None => match ctext::from_c(text) {
+            Some(b) => Cell::Text(r.clone(), b),
+            None => Cell::Other,
+        },
     }
 }
 
@@ -278,7 +283,9 @@ impl Source {
         let shape: Vec<usize> = dims.iter().copied().skip_while(|&d| d == 1).collect();
         loop {
             match root {
-                Node::List(mut v) if depth_of(&v) >= shape.len().max(1) && !v.is_empty() => {
+                Node::List(mut v)
+                    if depth_of(&v) >= shape.len().max(1) && !v.is_empty() && !self.strings(&v) =>
+                {
                     root = v.swap_remove(0);
                 }
                 other => {
@@ -292,6 +299,18 @@ impl Source {
             Node::List(v) => fill(&self.text, v, &shape, &mut out)?,
         }
         Ok(out)
+    }
+
+    /// Whether a list is strings in braces of their own: `{"A"}, {"B"}`.
+    fn strings(&self, v: &[Node]) -> bool {
+        let one = |n: &Node| match n {
+            Node::List(v) => match v.as_slice() {
+                [Node::Leaf(r)] => self.text[r.clone()].starts_with('"'),
+                _ => false,
+            },
+            Node::Leaf(_) => false,
+        };
+        v.len() > 1 && v.iter().all(one)
     }
 
     /// The text with each `(element, value)` written in place of the number that was there.
@@ -311,13 +330,36 @@ impl Source {
                 _ => bail!("value {} of {name} isn't written as a plain number", i + 1),
             }
         }
+        Ok(self.replace(edits))
+    }
+
+    /// `write` for a table of strings: `dims` counts the strings, and each change is the
+    /// bytes a string's cell is to hold.
+    pub fn write_text(
+        &self,
+        name: &str,
+        dims: &[usize],
+        changes: &[(usize, Vec<u8>)],
+    ) -> Result<String> {
+        let cells = self.read(name, dims)?;
+        let mut edits = Vec::new();
+        for (i, v) in changes {
+            match cells.get(*i) {
+                Some(Cell::Text(at, _)) => edits.push((at.clone(), ctext::to_c(v))),
+                _ => bail!("text {} of {name} isn't written as a string", i + 1),
+            }
+        }
+        Ok(self.replace(edits))
+    }
+
+    fn replace(&self, mut edits: Vec<(Range<usize>, String)>) -> String {
         // from the end, so the places still to change don't move
         edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
         let mut out = self.text.clone();
         for (r, t) in edits {
             out.replace_range(r, &t);
         }
-        Ok(out)
+        out
     }
 }
 
@@ -411,6 +453,44 @@ u8 twice[1] = { 2 };
         assert_eq!(values("flat", &[2, 2]), [n(1.0), n(2.0), n(3.0), None]);
         assert!(Source::new(SRC.into()).read("iffy", &[2]).is_err());
         assert!(Source::new(SRC.into()).read("nothing", &[2]).is_err());
+    }
+
+    #[test]
+    fn reads_and_writes_strings() {
+        let text = "\
+char names[3][8] = {\"ONE\", /* 2 */ \"T\" \"WO\",\n    NAME};
+static char title[0x10] = \"A, {B}\";
+char bytes[2][2] = {{1, 2}, {3, 4}};
+char braces[2][4] = {{\"A\"}, {\"B\"}};
+char letters[2] = {'a', 'b'};
+";
+        let src = Source::new(text.into());
+        let get = |n: &str, d: &[usize]| -> Vec<Option<Vec<u8>>> {
+            let one = |c: &Cell| match c {
+                Cell::Text(_, b) => Some(b.clone()),
+                _ => None,
+            };
+            src.read(n, d).unwrap().iter().map(one).collect()
+        };
+        assert_eq!(src.number_type("names"), Some("char"));
+        assert_eq!(
+            get("names", &[3]),
+            [Some(b"ONE".to_vec()), Some(b"TWO".to_vec()), None]
+        );
+        assert_eq!(get("title", &[]), [Some(b"A, {B}".to_vec())]);
+        assert_eq!(get("letters", &[]), [None]);
+        assert_eq!(get("bytes", &[2]), [None, None]);
+        assert_eq!(
+            get("braces", &[2]),
+            [Some(b"A".to_vec()), Some(b"B".to_vec())]
+        );
+        let new = [(1, b"2\"\0\0".to_vec())];
+        assert_eq!(
+            src.write_text("names", &[3], &new).unwrap(),
+            text.replace("\"T\" \"WO\"", "\"2\\\"\"")
+        );
+        let new = [(2, b"X".to_vec())];
+        assert!(src.write_text("names", &[3], &new).is_err());
     }
 
     #[test]
