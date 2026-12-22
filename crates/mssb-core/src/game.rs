@@ -366,7 +366,12 @@ impl Game {
             self.version = None;
             return None;
         }
-        match versions::identify(&header) {
+        let known = versions::identify(&header).or_else(|e| {
+            // a mod can have an ID of its own, but it has the game's files
+            let own = versions::identify_mod(&header).filter(|_| self.has_game_files());
+            own.ok_or(e)
+        });
+        match known {
             Ok(v) => self.version = Some(v),
             Err(e) => {
                 self.version = None;
@@ -376,6 +381,16 @@ impl Game {
             }
         }
         self.version.clone()
+    }
+
+    /// Whether the disc or folder has the two archives no other game has.
+    fn has_game_files(&self) -> bool {
+        let names = ["aaaa.dat", ARCHIVE_NAME];
+        if let (Some(iso), Layout::Iso) = (&self.iso, self.layout) {
+            return image_files(iso).is_ok_and(|f| names.iter().all(|n| f.contains_key(*n)));
+        }
+        let dir = self.files_dir.as_ref();
+        dir.is_some_and(|d| names.iter().all(|n| d.join(n).is_file()))
     }
 
     /// True when the game can be used: no problem, and an archive or a project.
@@ -1281,6 +1296,29 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_mods_own_id_is_known_by_the_games_files() {
+        let dir = temp_dir("own-id");
+        for d in ["files", "sys"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let mut boot = vec![0u8; 0x440];
+        boot[..6].copy_from_slice(b"GYQE77");
+        fs::write(dir.join("sys/boot.bin"), &boot).unwrap();
+        let mut bi2 = vec![0u8; 0x2000];
+        bi2[0x1B] = 1;
+        fs::write(dir.join("sys/bi2.bin"), &bi2).unwrap();
+        fs::write(dir.join("files").join(ARCHIVE_NAME), b"x").unwrap();
+        // one of the two files isn't enough
+        let g = Game::detect(Some(&dir), None);
+        assert!(g.version.is_none() && !g.ok());
+        fs::write(dir.join("files/aaaa.dat"), b"x").unwrap();
+        let g = Game::detect(Some(&dir), None);
+        assert!(g.ok(), "{}", g.problem);
+        let v = g.version.unwrap();
+        assert_eq!((v.key.as_str(), v.game_id.as_str()), (GAME_ID, "GYQE77"));
     }
 
     /// A small plain GameCube image: a boot header with `GYQE01`, a file system

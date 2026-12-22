@@ -10,6 +10,7 @@ use anyhow::{bail, Context, Result};
 
 use crate::disc::{OrigDisc, OrigSource};
 use crate::fst::{self, Kind};
+use crate::modtoml::Header;
 
 pub const MAX_DISC_SIZE: u64 = 1_459_978_240;
 pub const FILE_ALIGN: u64 = 0x8000;
@@ -27,6 +28,8 @@ pub struct Options {
     /// (disc path, patch file from `assets pack`)
     pub patches: Vec<(String, PathBuf)>,
     pub copy: bool,
+    /// A game ID and title of its own, for a mod that asks for them.
+    pub header: Option<Header>,
 }
 
 /// Read a `--file-list`: one `disc/path=host/path` per line.
@@ -275,6 +278,9 @@ fn plan(o: &Options) -> Result<Plan> {
         .context("reading boot.bin")?;
     if boot.len() != BOOT_SIZE {
         bail!("boot.bin is {} bytes, expected {BOOT_SIZE}", boot.len());
+    }
+    if let Some(h) = &o.header {
+        h.apply(&mut boot);
     }
     let bi2 = pick("sys/bi2.bin")?;
     if bi2.len != BI2_SIZE as u64 {

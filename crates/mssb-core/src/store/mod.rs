@@ -23,7 +23,8 @@ use crate::index::{self, index_path_for, load_index, load_meta, Entry};
 use crate::layout::{self, Layout};
 use crate::versions::{Version, US_KEY};
 use crate::{
-    aram, catalog, chars, edit, formats, lzss, names, places, presets, project::Project, thumbs,
+    aram, catalog, chars, edit, formats, lzss, modtoml, names, places, presets, project::Project,
+    thumbs,
 };
 
 pub mod media;
@@ -330,6 +331,11 @@ impl Store {
 
     /// The disc id Dolphin names this build's texture folder after.
     pub fn dolphin_id(&self) -> String {
+        // a decomp folder's ISO can be built with an ID of its own
+        let own = self.game.project_root().map(|r| modtoml::read(r, US_KEY));
+        if let Some(Ok(Some(h))) = own {
+            return h.game_id;
+        }
         self.version
             .as_ref()
             .map(|v| v.game_id.clone())

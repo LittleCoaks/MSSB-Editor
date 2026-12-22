@@ -19,7 +19,7 @@ use sha1::{Digest, Sha1};
 use crate::assets::ArchiveReader;
 use crate::game::GAME_ID;
 use crate::playtest::{find_on_path, python_command, run_logged, Built};
-use crate::{assets, builddisc, disc, pack};
+use crate::{assets, builddisc, disc, modtoml, pack};
 
 /// The SHA-1 of the unmodified disc's assets, as [`assets_sha1`] works it out.
 const ASSETS_SHA1: &str = "375f4a05af4f6e035f8628184a2a376e6addf45b";
@@ -207,6 +207,7 @@ pub fn build(root: &Path, log: &mut dyn FnMut(&str)) -> Result<Built> {
     let p = Paths::new(root);
     let want = p.original_sha1s()?;
     let image = p.disc()?;
+    let header = modtoml::read(root, GAME_ID)?;
     let configure =
         fs::read_to_string(root.join("configure.py")).context("reading configure.py")?;
     if !configure.contains("--build-file") {
@@ -277,7 +278,10 @@ pub fn build(root: &Path, log: &mut dyn FnMut(&str)) -> Result<Built> {
         out: packed.clone(),
         records: Some(packed_assets.join("records.txt")),
     })?;
-    log("Writing the ISO");
+    log(&match &header {
+        Some(h) => format!("Writing the ISO with the game ID {}", h.game_id),
+        None => "Writing the ISO".to_string(),
+    });
     let iso = p.out.join("mssb.iso");
     // renamed when it is whole, so a failed build leaves the last ISO
     let tmp = p.out.join("mssb.tmp.iso");
@@ -297,6 +301,7 @@ pub fn build(root: &Path, log: &mut dyn FnMut(&str)) -> Result<Built> {
             packed_assets.join("zzzz.patch"),
         )],
         copy: false,
+        header,
     });
     let written = written.and_then(|()| {
         fs::rename(&tmp, &iso).with_context(|| {
@@ -365,6 +370,12 @@ mod tests {
         assert!(err(&root).contains("any more"));
         fs::write(orig.join("gone.iso"), b"").unwrap();
         assert!(err(&root).contains("too old"));
+        fs::write(root.join("mod.toml"), "game_id = \"mine\"\n").unwrap();
+        let e = format!("{:#}", build(&root, &mut |_| {}).unwrap_err());
+        assert!(
+            e.contains("mod.toml") && e.contains("six characters"),
+            "{e}"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

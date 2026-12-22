@@ -19,6 +19,9 @@
 //! RELSAB/0    demo (Japan)  the Japanese kiosk demo
 //! ```
 //!
+//! A mod's ISO can have a game ID of its own (`modtoml`). It is known by its files
+//! ([`identify_mod`]), and the country code says which release it was made from.
+//!
 //! Anything else is refused: Mario Super Sluggers (RMBE01) is a different game
 //! on different hardware, not another version of this one.
 
@@ -125,6 +128,26 @@ fn ascii_replace(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// The country code in a disc header, if it is long enough to have one.
+fn country(header: &[u8]) -> Option<u32> {
+    let at = 0x440 + 0x18;
+    let b = header.get(at..at + 4)?;
+    Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// The build a mod with a game ID of its own was made from, given the header of a disc that
+/// has the game's files. The version keeps the mod's ID.
+pub fn identify_mod(header: &[u8]) -> Option<Version> {
+    let region = country_name(country(header)?)?;
+    let base = retail().into_iter().find(|v| v.region == region)?;
+    let game_id = ascii_replace(&header[..6]);
+    Some(Version {
+        name: format!("{}, mod {game_id}", base.name),
+        game_id,
+        ..base
+    })
+}
+
 /// Works out the build from the start of the disc: boot.bin followed by at
 /// least 0x20 bytes of bi2.bin (so 0x460 bytes in all).
 ///
@@ -141,13 +164,7 @@ pub fn identify(header: &[u8]) -> Result<Version, UnknownVersion> {
         return Ok(v);
     }
     if game_id == DEMO_ID {
-        let country = if header.len() >= HEADER_LEN {
-            let at = 0x440 + 0x18;
-            u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
-        } else {
-            1
-        };
-        let region = country_name(country).unwrap_or("USA");
+        let region = country_name(country(header).unwrap_or(1)).unwrap_or("USA");
         let key = match region {
             "Japan" => "RELSAB-JP",
             "Europe" => "RELSAB-EU",
@@ -217,6 +234,19 @@ mod tests {
     fn identify_refuses_another_game() {
         let err = identify(&header(b"RMBE01", 1, b"Mario Super Sluggers")).unwrap_err();
         assert!(err.message().contains("Mario Super Sluggers"));
+    }
+
+    #[test]
+    fn a_mod_is_the_release_it_was_made_from() {
+        for (code, key) in [(1, "GYQE01"), (2, "GYQP01"), (0, "GYQJ01")] {
+            let h = header(b"GYQX77", code, b"My mod");
+            assert!(identify(&h).is_err());
+            let v = identify_mod(&h).unwrap();
+            assert_eq!((v.key.as_str(), v.game_id.as_str()), (key, "GYQX77"));
+            assert!(!v.demo && v.name.ends_with("mod GYQX77"));
+        }
+        assert_eq!(identify_mod(&header(b"GYQX77", 9, b"")), None);
+        assert_eq!(identify_mod(b"GYQX77"), None);
     }
 
     #[test]

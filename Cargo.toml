@@ -20,6 +20,7 @@ png = "0.18"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 jpeg-encoder = "0.6"
 encoding_rs = "0.8"
+toml = "1"
 symphonia = { version = "0.5", features = ["all"] }
 
 [profile.release]

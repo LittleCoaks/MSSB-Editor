@@ -39,6 +39,7 @@ pub mod hvqm4;
 pub mod image;
 pub mod index;
 pub mod layout;
+pub mod modtoml;
 pub mod movie;
 pub mod mp4;
 pub mod music;

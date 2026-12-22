@@ -248,6 +248,22 @@ mssbtool decomp extract <folder> <disc image>
 mssbtool decomp build <folder>
 ```
 
+By default the ISO keeps the original's game ID. To give a mod its own, put a
+`mod.toml` in the folder's root and commit it:
+
+```toml
+game_id = "GYQE77"   # six characters, A to Z and 0 to 9
+title = "My mod"     # optional: the name in the disc header, up to 63 plain characters
+```
+
+The ID can't be another release's. A mistake in the file stops the build with a
+message. Without the file, or without `game_id`, nothing in the header's ID or
+title changes. Keys the editor doesn't know are ignored. The editor opens such an
+ISO as the release it was made from. Dolphin keeps settings, codes and texture
+packs per game ID, and a memory card save belongs to the ID that made it, so a
+mod with its own ID starts without the original's. Programs that look for `GYQE01`
+won't recognise it (`crates/mssb-core/src/modtoml.rs`).
+
 A folder with a `build.py` of its own is built with that instead, and
 `python build.py --disc <image>` extracts the disc into it.
 
@@ -1093,6 +1109,7 @@ crates/mssb-core/src/
   chars.rs        the DOL character tables (54 slots x 19 sub-files, master descriptors)
   edit.rs         replace / restore entries: LZSS encode, write, repoint descriptors, backups
   clone.rs        character cloning on top of edit.rs
+  modtoml.rs      a decomp folder's mod.toml: the built ISO's own game ID and title
   places.rs       where a built game keeps its files, from the records in its code
   aram.rs         makes the ARAM chunk longer for files that outgrow their places
   buffers.rs      refuses files the game would load into too little memory
