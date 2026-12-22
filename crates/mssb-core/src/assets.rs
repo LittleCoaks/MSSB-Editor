@@ -214,7 +214,7 @@ fn original(arc: &mut ArchiveReader, a: &Asset) -> Result<Vec<u8>> {
 fn load_hashes(path: &Path) -> Result<HashMap<String, String>> {
     let text = fs::read_to_string(path).with_context(|| {
         format!(
-            "reading {} (run `python build.py --disc <image>` to extract the assets)",
+            "reading {} (extract your disc image into the decomp folder first)",
             path.display()
         )
     })?;
@@ -372,7 +372,7 @@ impl HashCache {
     fn sha1(&mut self, rel: &str, file: &Path) -> Result<String> {
         let md = fs::metadata(file).with_context(|| {
             format!(
-                "{} is missing (run `python build.py --disc <image>` to extract it again)",
+                "{} is missing (extract your disc image into the decomp folder again)",
                 file.display()
             )
         })?;

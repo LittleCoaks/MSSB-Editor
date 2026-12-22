@@ -696,7 +696,9 @@ impl<'a> Values<'a> {
 
     fn check(&self) -> Result<()> {
         if !self.ok {
-            return edit_error("game values are known for the American release only");
+            return edit_error(
+                "game values can only be shown for an American copy whose code is the original",
+            );
         }
         Ok(())
     }

@@ -110,16 +110,11 @@ What it takes:
 
 - [x] In the decomp: the library lists have their own file (`objects.py`), and a
       mod's new `.c` files join the build by themselves.
-- [ ] **Open an mssb-dtk folder.** Today a decomp folder needs a `build.py`.
-      Accept one with `configure.py` and `objects.py`, and extract the disc into
-      its `orig/` and `assets/` from the editor.
-- [ ] **Build it.** Run `configure.py --non-matching` with a ninja file of its
-      own (`--build-file`), then ninja, then pack the assets, the RELs and the
-      ISO here. The packing is already in mssb-core.
-- [ ] Test that the game still runs when its code grows: add a function and a
-      table to main.dol and to each REL, then play it. Code that reads past the
-      end of a table on purpose could break here. The game never loads
-      debug.rel, so that one can only be built.
+- [x] **Open an mssb-dtk folder** and extract the disc into it from the editor.
+- [x] **Build it**: compile with its `configure.py` and ninja, then pack the
+      code, the assets and the ISO here (`decomp.rs`).
+- [x] The game still runs with about 16 KB more code and data in main.dol and in
+      each REL. The added code was never called.
 - [ ] The Japanese version, once its list of files has the `slot` and `rel`
       columns.
 - [ ] *Start a code mod* in the editor: fork or download the decomp, extract the

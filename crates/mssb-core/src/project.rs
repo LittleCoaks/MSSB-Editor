@@ -7,7 +7,7 @@
 //! and rewrites the records that point at it. So in a checkout the editor never
 //! touches an archive or an executable: replacing a file writes the new
 //! contents to `assets/<path>`, and that is the whole edit. The next
-//! `python build.py` puts it in the ISO.
+//! build puts it in the ISO.
 //!
 //! What the original is comes from the folder itself: `orig/GYQE01/assets.sha1`
 //! holds the SHA-1 of every extracted file as it came off the disc. A file whose
@@ -39,8 +39,7 @@ use crate::lzss;
 pub const BACKUP_DIRNAME: &str = "editor_backup";
 /// The game DMAs from ZZZZ.dat in 32-byte units; the build pads packed files so.
 const ALIGN: u64 = 32;
-const SAVED_NOTE: &str =
-    "Saved to the decomp folder's assets/. Run `python build.py` there to put it in the ISO.";
+const SAVED_NOTE: &str = "Saved to the decomp folder's assets/. Build puts it in the ISO.";
 
 /// What Python raises as `ProjectError`: a message for the user. It is an `EditError` in Python too.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,8 +238,8 @@ impl Project {
         };
         if !kept {
             return project_error(format!(
-                "no original copy of {path} was kept. Delete assets/{path} and run \
-                 `python build.py --disc <your disc image>` in the decomp folder: it extracts it again"
+                "no original copy of {path} was kept. Delete assets/{path} and extract \
+                 your disc image into the decomp folder again"
             ));
         }
         let tmp = tmp_beside(&dst);

@@ -26,6 +26,7 @@ pub fn game_state(ctx: &Ctx) -> Value {
     };
     out.insert("entries".into(), json!(st.map_or(0, |s| s.entries.len())));
     out.insert("edit_ready".into(), json!(edit_ready));
+    out.insert("takes_disc".into(), json!(g.takes_disc()));
     out.insert(
         "error".into(),
         if err.is_empty() {

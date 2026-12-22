@@ -39,6 +39,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{Map, Value};
 
 use crate::config::{self, files_setting, game_setting, load_config, resolve_path, save_config};
+use crate::decomp;
 use crate::disc;
 use crate::versions::{self, Version, HEADER_LEN};
 
@@ -252,16 +253,22 @@ impl Game {
         let files_dir = g.files_dir.clone().unwrap_or_default();
         let sys_dir = g.sys_dir.clone().unwrap_or_default();
         if !files_dir.is_dir() || !p.join("orig").join(GAME_ID).join("assets.sha1").is_file() {
-            g.problem = "this decomp folder has no extracted assets yet: \
-                         run `python build.py --disc <your disc image>` in it first"
-                .to_string();
+            g.problem = if decomp::has_own_build(p) {
+                "this decomp folder has no extracted assets yet: \
+                 run `python build.py --disc <your disc image>` in it first"
+            } else {
+                "this decomp folder needs the game's files: choose your disc image"
+            }
+            .to_string();
             return g;
         }
         if !sys_dir.join("boot.bin").is_file() {
-            g.problem = format!(
-                "{} is missing; run `python build.py --disc <your disc image>` in the decomp folder",
-                sys_dir.display()
-            );
+            let how = if decomp::has_own_build(p) {
+                "run `python build.py --disc <your disc image>` in the decomp folder"
+            } else {
+                "choose your disc image again"
+            };
+            g.problem = format!("{} is missing; {how}", sys_dir.display());
             return g;
         }
         // ZZZZ.dat itself is only needed for the files no record points at;
@@ -287,6 +294,17 @@ impl Game {
     /// True for a decomp folder.
     pub fn project(&self) -> bool {
         self.layout == Layout::Decomp
+    }
+
+    /// True for a decomp folder the editor extracts the disc into itself.
+    pub fn takes_disc(&self) -> bool {
+        self.project_root()
+            .is_some_and(|r| !decomp::has_own_build(r))
+    }
+
+    /// True when it hasn't yet.
+    pub fn needs_disc(&self) -> bool {
+        self.takes_disc() && !self.ok()
     }
 
     /// The root of a decomp folder, else `None`.
@@ -570,9 +588,11 @@ fn path_value(p: Option<&Path>) -> Value {
     }
 }
 
-/// True for a decomp folder: a `build.py` and `config/GYQE01/assets.txt`.
+/// True for a decomp folder: `config/GYQE01/assets.txt`, with mssb-dtk's
+/// `configure.py` or a `build.py` of its own.
 pub fn is_decomp_folder(p: &Path) -> bool {
-    p.join("build.py").is_file() && p.join("config").join(GAME_ID).join("assets.txt").is_file()
+    (p.join("configure.py").is_file() || decomp::has_own_build(p))
+        && p.join("config").join(GAME_ID).join("assets.txt").is_file()
 }
 
 fn is_image_suffix(p: &Path) -> bool {

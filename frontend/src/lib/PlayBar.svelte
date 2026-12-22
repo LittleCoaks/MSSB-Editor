@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Build (a decomp folder: runs its build.py) and Play (Dolphin/Rio on the game).
+  // Build (a decomp folder: compiles it and writes the ISO) and Play (Dolphin/Rio on the game).
   import { api, pollJob, type Job } from './api'
   import { app } from './state.svelte'
 
@@ -40,7 +40,7 @@
 
 {#if app.game?.ok}
   {#if app.game.project}
-    <button disabled={building} onclick={build} title="run python build.py in the decomp folder">
+    <button disabled={building} onclick={build} title="compile the decomp folder and write its ISO">
       {building ? 'Building…' : 'Build'}
     </button>
   {/if}
