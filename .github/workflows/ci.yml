@@ -1,7 +1,10 @@
 name: CI
 
+# Once per change: a branch is checked through its pull request, and a release
+# tag is a commit of main, already checked.
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
@@ -11,7 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # GitHub is short of Macs, and a run that waits 15 minutes for one fails.
+        # macOS is checked in the pull request, so not again after the merge.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
