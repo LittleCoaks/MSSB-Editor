@@ -350,7 +350,7 @@ fn parse_multipart(body: &[u8], boundary: &str) -> Option<HashMap<String, Field>
         let data_start = head_end + 4;
         let next = find(body, &delim, data_start)?;
         let mut data_end = next;
-        if data_end >= 2 && &body[data_end - 2..data_end] == b"\r\n" {
+        if data_end >= data_start + 2 && &body[data_end - 2..data_end] == b"\r\n" {
             data_end -= 2;
         }
         let data = body[data_start..data_end].to_vec();

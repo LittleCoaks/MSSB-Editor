@@ -87,12 +87,21 @@ pub fn post_root(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
 pub fn post_restore(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let root = music::game_root().ok_or_else(|| ApiError::bad(READ_ONLY))?;
     let track = arg(req, "track").unwrap_or("");
+    check_track(track)?;
     let mut w = ctx.write();
     music::restore(&root, track)?;
     if let Some(st) = w.as_mut() {
         st.refresh_disc_entries();
     }
     Resp::json(&json!({ "ok": true }))
+}
+
+/// A track is a file name in the music folder, never a path.
+fn check_track(track: &str) -> Result<(), ApiError> {
+    if mssb_core::fst::usable_name(track) {
+        return Ok(());
+    }
+    Err(ApiError::bad("pick a track"))
 }
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -123,6 +132,7 @@ pub fn post_install(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         Some(t) if !t.is_empty() => Some(t.to_string()),
         _ => arg(req, "track").map(str::to_string),
     };
+    check_track(track.as_deref().unwrap_or(""))?;
     // Python: form.get("pad") or req.q("pad", "1"), not in ("0", "false", "")
     let pad_value = match form.get("pad").and_then(Field::text) {
         Some(t) if !t.is_empty() => t.to_string(),
@@ -153,11 +163,11 @@ pub fn post_install(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     fields.insert("track".into(), json!(track));
     let job = ctx.jobs.start("music-install", fields, move |job| {
         let run = || -> anyhow::Result<Value> {
-            let mut w = ctx_ptr.write();
             let mut progress =
                 |done: usize, total: usize| job.set_progress(done as u64, total as u64);
             let r = music::install(&src, &root, &track_name, Some(&mut progress), pad)?;
-            if let Some(st) = w.as_mut() {
+            // only now: encoding takes a while, and the page keeps reading the game
+            if let Some(st) = ctx_ptr.write().as_mut() {
                 st.refresh_disc_entries();
             }
             Ok(serde_json::to_value(r)?)

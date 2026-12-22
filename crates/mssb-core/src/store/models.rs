@@ -43,7 +43,7 @@ pub type Exported = (Model, Pngs, HashMap<usize, String>, Vec<Bone>);
 pub(crate) struct Cache {
     /// (entry id, section or -1 for a scene, extra key) -> GLB bytes (Python `_glb`, 8 items).
     pub(crate) glb: BlobCache,
-    /// Park number -> its detail (Python `_stadium_cache`). Not dropped by `forget`, as in Python.
+    /// Park number -> its detail (Python `_stadium_cache`).
     pub(crate) stadium: Mutex<HashMap<usize, Arc<stadiums::Detail>>>,
 }
 
@@ -57,9 +57,11 @@ impl Default for Cache {
 }
 
 impl Cache {
-    /// Drops cached items for the entries `drop` picks.
-    pub(crate) fn forget_where(&self, drop: impl Fn(u64) -> bool) {
-        lock(&self.glb).retain(|k| !drop(k.0));
+    /// Drops everything: a model draws on other files too (animation banks, a colour's
+    /// textures, a park's props), so any changed file can be part of any of these.
+    pub(crate) fn forget_all(&self) {
+        lock(&self.glb).retain(|_| false);
+        lock(&self.stadium).clear();
     }
 }
 
@@ -1070,7 +1072,8 @@ impl Store {
         }
         if !bones.is_empty() && !opts.parts.is_empty() {
             let want = Store::part_choices(&opts.parts);
-            let mut next_tex = texs.len();
+            // past the textures masked_layers made
+            let mut next_tex = texs.len().max(pngs.max_key().map_or(0, |k| k + 1));
             for p in self.parts(e)? {
                 let Some(&bat) = want.get(&p.name) else {
                     continue;

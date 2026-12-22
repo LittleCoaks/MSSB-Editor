@@ -40,13 +40,13 @@
 
 {#if app.game?.ok}
   {#if app.game.project}
-    <button class="pill act" disabled={building} onclick={build} title="run python build.py in the checkout">
+    <button disabled={building} onclick={build} title="run python build.py in the decomp folder">
       {building ? 'Building…' : 'Build'}
     </button>
   {/if}
-  <button class="pill act" onclick={play} title={app.game.project ? 'start the built ISO in Dolphin/Rio' : 'start the game in Dolphin/Rio'}>Play</button>
+  <button onclick={play} title={app.game.project ? 'start the built ISO in Dolphin/Rio' : 'start the game in Dolphin/Rio'}>Play</button>
   {#if job && !open}
-    <button class="pill {job.state === 'error' ? 'bad' : job.state === 'done' ? 'rw' : ''}" onclick={() => (open = true)}>
+    <button class:warn={job.state === 'error'} onclick={() => (open = true)}>
       {job.state === 'running' ? 'build log' : job.state === 'done' ? 'built' : 'build failed'}
     </button>
   {/if}
@@ -68,11 +68,6 @@
 {/if}
 
 <style>
-  .pill { border: 1px solid var(--line); border-radius: 12px; padding: 2px 10px; font-size: 12px; color: var(--dim); background: none; }
-  .pill.rw { color: var(--acc2); border-color: #3a5a48; }
-  .pill.bad { color: var(--warn); border-color: #6a3a3a; }
-  .act { cursor: pointer; color: var(--fg); background: none; }
-  .act:hover:not(:disabled) { border-color: var(--acc); }
   .msg { font-size: 12px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
   .buildlog { position: fixed; right: 16px; top: 52px; width: min(760px, calc(100vw - 32px)); max-height: 60vh; display: flex; flex-direction: column;
     background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 30px #0008; z-index: 50; white-space: normal; }

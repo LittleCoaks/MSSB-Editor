@@ -28,8 +28,8 @@ pub fn run(root: Option<PathBuf>, cmd: MusicCmd) -> Result<()> {
         cmd => {
             let Some(root) = root else {
                 exit_with_message(
-                    "no game dump found. Run `python -m zzzzdat dump --only snd/` (plus sys/) or \
-                     `python -m zzzzdat music --root <dump> ...`",
+                    "no extracted game found. Run `mssbtool editor dump --only snd/` or \
+                     `mssbtool editor music --root <folder> ...`",
                 );
             };
             match cmd {

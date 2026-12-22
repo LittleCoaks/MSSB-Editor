@@ -117,8 +117,11 @@ fn extract_image(image: &Path, out: &Path, code_only: bool) -> Result<()> {
             fs::create_dir_all(p)?;
         }
         part.seek(SeekFrom::Start(offset as u64))?;
+        // under another name until it is whole
+        let mut tmp = dst.clone().into_os_string();
+        tmp.push(".part");
         let mut f = io::BufWriter::new(
-            File::create(&dst).with_context(|| format!("creating {}", dst.display()))?,
+            File::create(&tmp).with_context(|| format!("creating {}", dst.display()))?,
         );
         let mut left = size as u64;
         while left > 0 {
@@ -129,6 +132,8 @@ fn extract_image(image: &Path, out: &Path, code_only: bool) -> Result<()> {
             left -= n as u64;
         }
         io::Write::flush(&mut f)?;
+        drop(f);
+        fs::rename(&tmp, &dst)?;
     }
     Ok(())
 }

@@ -1,9 +1,11 @@
 //! Replacing and restoring entries (Python routes/edit.py).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use mssb_core::copies::{copies_of, in_aram};
 use mssb_core::index::Entry;
-use mssb_core::project::editor_for;
+use mssb_core::project::{editor_for, Replaced};
 use mssb_core::store::Store;
 use mssb_core::texedit::replace_texture;
 use serde_json::{json, Value};
@@ -26,7 +28,7 @@ fn payload(form: &std::collections::HashMap<String, Field>) -> Result<Vec<u8>, A
     }
 }
 
-fn no_game(ctx: &Ctx) -> ApiError {
+pub(super) fn no_game(ctx: &Ctx) -> ApiError {
     ApiError::from(anyhow::Error::new(ctx.no_game()))
 }
 
@@ -38,8 +40,78 @@ fn store_entry(st: &mut Store, id: u64, changed: Entry) {
 }
 
 /// The numeric id of the entry the route names.
-fn id_of(st: &Store, id: &str) -> Result<u64, ApiError> {
+pub(super) fn id_of(st: &Store, id: &str) -> Result<u64, ApiError> {
     Ok(entry(st, id)?.id)
+}
+
+/// Writes `data` as one entry's file and refreshes what is cached of it.
+fn replace_one(st: &mut Store, id: u64, data: &[u8]) -> anyhow::Result<Replaced> {
+    let mut changed = st.get(&id.to_string())?.clone();
+    let r = editor_for(&st.game, st.paths.clone())?.replace(&mut changed, data)?;
+    store_entry(st, id, changed);
+    st.forget(id);
+    Ok(r)
+}
+
+fn restore_one(st: &mut Store, id: u64) -> anyhow::Result<()> {
+    let mut changed = st.get(&id.to_string())?.clone();
+    editor_for(&st.game, st.paths.clone())?.restore(&mut changed)?;
+    store_entry(st, id, changed);
+    st.forget(id);
+    Ok(())
+}
+
+/// Draws the changed files' pictures again. A file whose picture can't be drawn is still
+/// changed, so that is no failure of the change.
+fn new_thumbs(st: &Store, ids: &[u64]) {
+    for i in ids {
+        if let Ok(e) = st.get(&i.to_string()) {
+            let _ = st.thumb_png(e, true);
+        }
+    }
+}
+
+/// Replaces an entry together with its identical copies: all of them change, or none.
+pub(super) fn replace_all(
+    ctx: &Ctx,
+    st: &mut Store,
+    id: u64,
+    data: &[u8],
+) -> anyhow::Result<Replaced> {
+    let mut ids = vec![id];
+    ids.extend(copies_of(st, st.get(&id.to_string())?)?);
+    // the copy in ARAM can't grow, so it goes first and refuses before anything is written
+    ids.sort_by_key(|&i| !in_aram(st, i));
+    let modified = st.modified_ids()?;
+    let mut done: Vec<(u64, Arc<Vec<u8>>)> = Vec::new();
+    let mut result = None;
+    for &i in &ids {
+        let before = st.data(st.get(&i.to_string())?)?;
+        match replace_one(st, i, data) {
+            Ok(r) if i == id => result = Some(r),
+            Ok(_) => {}
+            Err(e) => {
+                // every one is put back, whatever happens to the others
+                let mut back = Ok(());
+                for (k, old) in done {
+                    let r = if modified.contains(&k) {
+                        replace_one(st, k, &old).map(|_| ())
+                    } else {
+                        restore_one(st, k)
+                    };
+                    back = back.and(r);
+                }
+                return Err(match back {
+                    Ok(()) => e,
+                    Err(b) => e.context(format!("a copy could not be put back: {b:#}")),
+                });
+            }
+        }
+        done.push((i, before));
+    }
+    new_thumbs(st, &ids);
+    ctx.invalidate();
+    result.ok_or_else(|| anyhow::anyhow!("entry {id} was not replaced"))
 }
 
 pub fn post_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
@@ -53,13 +125,7 @@ pub fn post_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let mut w = ctx.write();
     let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
     let id = id_of(st, p.str("id"))?;
-    let mut changed = st.get(&id.to_string())?.clone();
-    let mut editing = editor_for(&st.game, st.paths.clone())?;
-    let r = editing.replace(&mut changed, &data)?;
-    store_entry(st, id, changed.clone());
-    st.forget(id);
-    st.thumb_png(&changed, true)?;
-    ctx.invalidate();
+    let r = replace_all(ctx, st, id, &data)?;
     Resp::json(&serde_json::to_value(r)?)
 }
 
@@ -67,28 +133,25 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let mut w = ctx.write();
     let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
     let id = id_of(st, p.str("id"))?;
-    let mut changed = st.get(&id.to_string())?.clone();
-    let mut editing = editor_for(&st.game, st.paths.clone())?;
-    editing.restore(&mut changed)?;
-    store_entry(st, id, changed.clone());
-    st.forget(id);
-    st.thumb_png(&changed, true)?;
+    // the copies that were changed along with it go back along with it
+    let modified = st.modified_ids()?;
+    let mut ids = copies_of(st, st.get(&id.to_string())?)?;
+    ids.retain(|i| modified.contains(i));
+    ids.insert(0, id);
+    for &i in &ids {
+        restore_one(st, i)?;
+    }
+    new_thumbs(st, &ids);
     ctx.invalidate();
     Resp::json(&json!({ "ok": true }))
 }
 
-/// Python's `form.get("resize", (None, b""))[1] in (b"1", b"true", "1", "true")`.
-/// For a file part that is its bytes; for a text part Python indexes the text
-/// at 1, which raises IndexError on a single character.
-fn resize_field(form: &std::collections::HashMap<String, Field>) -> Result<bool, ApiError> {
+/// Whether the form's `resize` field is on.
+fn resize_field(form: &std::collections::HashMap<String, Field>) -> bool {
     match form.get("resize") {
-        None => Ok(false),
-        Some(Field::File { data, .. }) => Ok(data == b"1" || data == b"true"),
-        Some(Field::Text(s)) => match s.chars().nth(1) {
-            None => Err(ApiError::new(500, "IndexError: string index out of range")),
-            // a single character never equals "1" or "true" except the "1"
-            Some(c) => Ok(c == '1'),
-        },
+        None => false,
+        Some(Field::File { data, .. }) => data == b"1" || data == b"true",
+        Some(Field::Text(s)) => s == "1" || s == "true",
     }
 }
 
@@ -103,20 +166,14 @@ pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let mut w = ctx.write();
     let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
     let id = id_of(st, p.str("id"))?;
-    let resize = req.flag("resize") || resize_field(&form)?;
+    let resize = req.flag("resize") || resize_field(&form);
     let (data, info) = {
         let e = st.get(&id.to_string())?;
         let original = st.data(e)?;
         let fi = st.info(e)?;
         replace_texture(&original, &fi, n as i64, &image, resize)?
     };
-    let mut changed = st.get(&id.to_string())?.clone();
-    let mut editing = editor_for(&st.game, st.paths.clone())?;
-    let r = editing.replace(&mut changed, &data)?;
-    store_entry(st, id, changed.clone());
-    st.forget(id);
-    st.thumb_png(&changed, true)?;
-    ctx.invalidate();
+    let r = replace_all(ctx, st, id, &data)?;
     // Python: {**r, "texture": info.as_dict()}
     let mut out = match serde_json::to_value(r)? {
         Value::Object(m) => m,
@@ -133,9 +190,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resize_flag_reads_like_the_python() {
+    fn resize_flag() {
         let mut form = HashMap::new();
-        assert_eq!(resize_field(&form).ok(), Some(false));
+        assert!(!resize_field(&form));
         form.insert(
             "resize".to_string(),
             Field::File {
@@ -143,13 +200,10 @@ mod tests {
                 data: b"1".to_vec(),
             },
         );
-        assert_eq!(resize_field(&form).ok(), Some(true));
-        form.insert("resize".to_string(), Field::Text("1".into()));
-        // a one-character text value has no second character: Python raises IndexError
-        assert_eq!(resize_field(&form).map_err(|e| e.status).err(), Some(500));
-        form.insert("resize".to_string(), Field::Text("a1".into()));
-        assert_eq!(resize_field(&form).ok(), Some(true));
-        form.insert("resize".to_string(), Field::Text("true".into()));
-        assert_eq!(resize_field(&form).ok(), Some(false));
+        assert!(resize_field(&form));
+        for (text, on) in [("1", true), ("true", true), ("0", false), ("", false)] {
+            form.insert("resize".to_string(), Field::Text(text.into()));
+            assert_eq!(resize_field(&form), on, "{text:?}");
+        }
     }
 }

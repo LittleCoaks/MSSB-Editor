@@ -35,12 +35,18 @@ pub fn post_clone(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let st = w
         .as_mut()
         .ok_or_else(|| ApiError::from(anyhow::Error::new(ctx.no_game())))?;
+    let mut stale = st.clone_ids();
     let result = {
         let mut ed = Editor::new(&st.game)?;
         let mut cloner = Cloner::new(&mut ed)?;
         cloner.clone_slot(source, target, copy)?
     };
     ctx.load_into(&mut w);
+    if let Some(st) = w.as_ref() {
+        // these files are now other files under the same number
+        stale.extend(st.clone_ids());
+        stale.iter().for_each(|&id| st.forget(id));
+    }
     let mut out: Value = serde_json::to_value(&result)?;
     let source_name = SLOT_NAMES
         .get(source)
@@ -61,10 +67,14 @@ pub fn post_restore(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let st = w
         .as_mut()
         .ok_or_else(|| ApiError::from(anyhow::Error::new(ctx.no_game())))?;
+    let stale = st.clone_ids();
     {
         let mut ed = Editor::new(&st.game)?;
         Cloner::new(&mut ed)?.restore(target)?;
     }
     ctx.load_into(&mut w);
+    if let Some(st) = w.as_ref() {
+        stale.iter().for_each(|&id| st.forget(id));
+    }
     Resp::json(&json!({ "ok": true }))
 }

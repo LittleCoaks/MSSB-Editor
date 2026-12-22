@@ -40,7 +40,7 @@ pub const BACKUP_DIRNAME: &str = "editor_backup";
 /// The game DMAs from ZZZZ.dat in 32-byte units; the build pads packed files so.
 const ALIGN: u64 = 32;
 const SAVED_NOTE: &str =
-    "Saved to the checkout's assets/. Run `python build.py` there to put it in the ISO.";
+    "Saved to the decomp folder's assets/. Run `python build.py` there to put it in the ISO.";
 
 /// What Python raises as `ProjectError`: a message for the user. It is an `EditError` in Python too.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +60,7 @@ fn project_error<T>(msg: impl Into<String>) -> Result<T> {
 
 fn not_an_asset() -> anyhow::Error {
     ProjectError(
-        "this file isn't one of the checkout's assets: nothing in the game's code loads it by a record, \
+        "this file isn't one of the decomp folder's assets: nothing in the game's code loads it by a record, \
          so the build leaves it inside ZZZZ.dat"
             .to_string(),
     )
@@ -240,11 +240,12 @@ impl Project {
         if !kept {
             return project_error(format!(
                 "no original copy of {path} was kept. Delete assets/{path} and run \
-                 `python build.py --disc <your disc image>` in the checkout: it extracts it again"
+                 `python build.py --disc <your disc image>` in the decomp folder: it extracts it again"
             ));
         }
         let tmp = tmp_beside(&dst);
-        fs::copy(&b, &tmp)?;
+        // written, not copied: a copy keeps the old date, and a build may go by dates
+        fs::write(&tmp, fs::read(&b)?)?;
         fs::rename(&tmp, &dst)?;
         e.size = fs::metadata(&dst)?.len();
         Ok(())
@@ -256,7 +257,9 @@ impl Project {
         let Some(sha) = self.original.get(path) else {
             return Ok(());
         };
-        if b.exists() || !dst.exists() || sha1_file(dst)? != *sha {
+        // a copy that isn't the original was cut short, so it is made again
+        let kept = b.exists() && sha1_file(&b)? == *sha;
+        if kept || !dst.exists() || sha1_file(dst)? != *sha {
             return Ok(());
         }
         if let Some(parent) = b.parent() {

@@ -261,7 +261,7 @@ pub fn extract_all(
         dolphin_pack: false,
         sf2,
     };
-    let mut n = 0;
+    let (mut n, mut failed) = (0, 0);
     for e in ents {
         if e.size > max_size {
             println!("skip {} ({})", e.id, fmt_size(e.size));
@@ -269,10 +269,16 @@ pub fn extract_all(
         }
         match store.extract(e, &dest, &opts) {
             Ok(_) => n += 1,
-            Err(ex) => eprintln!("entry {}: {ex}", e.id),
+            Err(ex) => {
+                failed += 1;
+                eprintln!("entry {}: {ex:#}", e.id);
+            }
         }
     }
     println!("extracted {n} entries to {}", dest.display());
+    if failed > 0 {
+        anyhow::bail!("{failed} entries could not be extracted");
+    }
     Ok(())
 }
 

@@ -19,6 +19,7 @@ pub mod roster;
 pub mod sounds;
 pub mod stadiums;
 pub mod update;
+pub mod values;
 
 type Handler = fn(&Ctx, &Req, &Params) -> ApiResult;
 
@@ -63,6 +64,12 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/entry/{id}/roster", entries::get_roster),
     ("GET", "/api/entry/{id}/struct.json", entries::get_struct),
     ("GET", "/api/entry/{id}/struct", entries::get_struct),
+    ("GET", "/api/entry/{id}/uses", values::get_uses),
+    // the game's tables of values
+    ("GET", "/api/tables", values::get_tables),
+    ("GET", "/api/table", values::get_table),
+    ("POST", "/api/table", values::post_table),
+    ("POST", "/api/table/restore", values::post_restore),
     // decoded media
     ("GET", "/api/thumb/{id}.png", media::get_thumb),
     ("GET", "/api/thumb/{id}", media::get_thumb),
@@ -127,6 +134,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
         "/api/entry/{id}/tex/{n}/replace",
         edit::post_replace_texture,
     ),
+    ("POST", "/api/entry/{id}/roster", roster::post_stats),
     ("GET", "/api/characters", characters::get_characters),
     ("POST", "/api/characters/clone", characters::post_clone),
     ("POST", "/api/characters/restore", characters::post_restore),

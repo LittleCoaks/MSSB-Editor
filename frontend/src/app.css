@@ -37,3 +37,27 @@ h3 { font-size: 12px; margin: 0 0 6px; color: var(--dim); font-weight: 600; text
 table { border-collapse: collapse; }
 th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 th { color: var(--dim); font-weight: 600; font-size: 12px; }
+
+/* shared by every page */
+.small { font-size: 12px; }
+.pill { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; background: var(--panel2); border: 1px solid var(--line); color: var(--fg); white-space: nowrap; }
+.pill.rw { border-color: var(--acc2); color: var(--acc2); }
+.pill.bad { border-color: var(--warn); color: var(--warn); }
+.page { padding: 20px 24px 32px; }
+.page > header, .pagehead { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.crumb { font-size: 13px; color: var(--dim); margin-bottom: 4px; }
+/* a gallery of things to open: <div class="tiles"><a class="tile"><span class="pic checker"><img></span><span class="nm">…</span><span class="dim small">…</span></a></div> */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.tile { display: flex; flex-direction: column; gap: 2px; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); color: var(--fg); text-align: left; min-width: 0; }
+.tile:hover { border-color: var(--acc); text-decoration: none; }
+.tile .pic { height: 104px; border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; margin-bottom: 6px; }
+.tile .pic img { max-width: 100%; max-height: 100%; }
+.tile .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; flex-wrap: wrap; }
+.tabs > button { background: none; border: none; border-bottom: 2px solid transparent; color: var(--dim); border-radius: 0; padding: 8px 12px; }
+.tabs > button.on { color: var(--fg); border-bottom-color: var(--acc); }
+.chip { padding: 4px 10px; border-radius: 14px; font-size: 13px; }
+.chip.on { border-color: var(--acc); background: var(--sel); }
+section.block { margin-top: 24px; }
+section.block > h2 { margin-bottom: 8px; }
+:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }

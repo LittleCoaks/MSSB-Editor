@@ -118,9 +118,14 @@ fn configured_emulator(cfg: &Map<String, Value>) -> Option<PathBuf> {
     }
 }
 
-/// The configured emulator, else the first candidate that is a file.
+/// The configured emulator, else the first candidate that is a file. A configured one that
+/// has been moved is still named when nothing else is found.
 fn emulator_in(cfg: &Map<String, Value>, candidates: &[PathBuf]) -> Option<PathBuf> {
-    configured_emulator(cfg).or_else(|| candidates.iter().find(|p| p.is_file()).cloned())
+    let set = configured_emulator(cfg);
+    set.clone()
+        .filter(|p| p.is_file())
+        .or_else(|| candidates.iter().find(|p| p.is_file()).cloned())
+        .or(set)
 }
 
 /// The configured Dolphin/Rio, else the first one found where it usually is.
@@ -217,11 +222,11 @@ pub struct Started {
 pub fn play_target(game: &Game) -> Result<PathBuf> {
     if game.project() {
         let Some(root) = game.project_root() else {
-            bail!("this checkout has no folder");
+            bail!("this decomp folder has no folder");
         };
         let iso = root.join(PROJECT_ISO);
         if !iso.is_file() {
-            bail!("this checkout hasn't been built yet: press Build first");
+            bail!("this decomp folder hasn't been built yet: press Build first");
         }
         return Ok(iso);
     }
@@ -352,14 +357,14 @@ fn exit_code(status: &ExitStatus) -> i32 {
     -1
 }
 
-/// Runs `python build.py` in the checkout. `log` gets each line of output
+/// Runs `python build.py` in the decomp folder. `log` gets each line of output
 /// (stdout and stderr together, without the line break), as it arrives.
 pub fn build_project(game: &Game, log: impl FnMut(&str)) -> Result<Built> {
     if !game.project() {
         bail!("only a decomp folder can be built for now");
     }
     let Some(root) = game.project_root() else {
-        bail!("this checkout has no folder");
+        bail!("this decomp folder has no folder");
     };
     let py = python_command()?;
     let (reader, writer) = std::io::pipe().context("creating the build's output pipe")?;

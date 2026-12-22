@@ -11,7 +11,7 @@
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type BankInfo, type ModelInfo } from './api'
 
-  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean } = $props()
+  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable() }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number } = $props()
   // banks that animate the shown model: a prop pack's banks each belong to one of its models
   const shownBanks = $derived(banks.filter(b => b.model === undefined || b.model === null || b.model === section))
   let showLines = $state(false)   // the collision overlay hides the stadium; ask for it
@@ -23,7 +23,6 @@
   // the request: per-side mesh names joined by commas (L_hand,R_bat), '' for the body alone
   const part = $derived([left && `L_${left}`, right && `R_${right}`].filter(Boolean).join(','))
   const choices = (side: 'L' | 'R') => (['hand', 'glove', 'bat'] as const).filter(c => parts.includes(`${side}_${c}`))
-  let variant = $state<number | undefined>(undefined)  // colour variant slot
   // a variant is either a texture set on this model or, like red Dry Bones, a model of its own
   const variantModel = $derived(variants.find(v => v.slot === variant)?.model)
   const shownEntry = $derived(variantModel ?? entry)
@@ -113,7 +112,16 @@
       controls.update(); renderer.render(scene, camera); requestAnimationFrame(tick)
     }
     tick()
-    return () => { alive = false; renderer.dispose() }
+    return () => {
+      alive = false
+      scene.traverse(o => {
+        const m = o as THREE.Mesh
+        m.geometry?.dispose()
+        for (const mat of Object.values(m.userData?.mats ?? {}) as THREE.MeshBasicMaterial[]) { mat.map?.dispose(); mat.dispose() }
+      })
+      renderer.dispose()
+      renderer.forceContextLoss()   // a webview keeps only so many of these open
+    }
   })
 
   const LOOK: Record<string, string> = { arrowleft: 'left', arrowright: 'right', arrowup: 'up', arrowdown: 'down' }
@@ -202,9 +210,12 @@
   let lastParts = ''
   $effect(() => { const key = parts.join(','); if (entry !== lastEntry || key !== lastParts) { if (entry !== lastEntry) { bank = ''; variant = undefined; seq = []; seqOn = false } lastEntry = entry; lastParts = key; left = defaultPart('L'); right = defaultPart('R') } })
 
+  let loads = 0
   function load(e: number, s: number, b: string, p: string, v?: number, k?: number) {
+    const my = ++loads   // a slow answer to an earlier choice is dropped
     msg = 'loading…'
     new GLTFLoader().load(whole ? urls.scene(e) : urls.glb(e, s, b || undefined, p || undefined, v, k), g => {
+      if (my !== loads || !alive) return
       if (root) scene.remove(root)
       root = g.scene; scene.add(root)
       const tris = dress(root)
@@ -222,7 +233,7 @@
       else if (mixer) play(clip)
       reset()
       msg = `${Math.round(tris).toLocaleString()} triangles` + (g.animations.length ? ` · ${g.animations.length} animations` : '') + ' · drag to orbit, wheel to zoom, right-drag to pan · W/A/S/D flies (Q/E down/up), arrow keys turn, shift faster'
-    }, undefined, err => (msg = 'could not load model: ' + err))
+    }, undefined, err => { if (my === loads) msg = 'could not load model: ' + err })
   }
 
   // props drawn with the scene (a stadium's prop pack): each model loaded once, a copy stood at

@@ -1,33 +1,211 @@
 <script lang="ts">
-  // The character stat table and the preset line-ups.
+  // Character stats, chemistry and line-ups. Whole tables are text; only the row being edited becomes inputs.
+  // With `only`, one character as labelled groups.
   import { api, type RosterData, type StatRow } from './api'
+  import { app } from './state.svelte'
 
-  let { entry }: { entry: number } = $props()
+  let { entry, only }: { entry: number; only?: number } = $props()
+
   let d = $state<RosterData | null>(null)
-  let view = $state('stats')
+  let view = $state<'stats' | 'chem' | 'lineups'>('stats')
   let sel = $state<number | null>(null)
-  $effect(() => {
+  let editRow = $state<number | null>(null)   // the one character whose cells are inputs
+  let chemOpen = $state(false)                 // one-character view: the chemistry inputs
+  let drafts = $state<Record<string, string>>({})   // "row|field" -> text typed
+  let err = $state('')
+  let busy = $state(false)
+
+  async function load() {
     const cur = entry
-    d = null; sel = null
-    api.rosterData(cur).then(r => { if (cur === entry) d = r })
+    try {
+      const r = await api.rosterData(cur)
+      if (cur === entry) d = r
+    } catch (e: any) { if (cur === entry) err = e.message }
+  }
+  $effect(() => {
+    void entry
+    d = null; sel = null; editRow = null; chemOpen = false; drafts = {}; err = ''
+    load()
   })
+
+  // [field on the row, short heading, plain label]. class_name shows the class name and is saved as character_class.
   const COLS: [string, string, string][] = [
-    ['class_name', 'class', ''], ['captain', 'capt.', '1 = a team captain'],
-    ['batting_bar', 'bat', 'stat bar shown in the menus (0-10)'], ['pitching_bar', 'pitch', 'stat bar shown in the menus'],
-    ['running_bar', 'run', 'stat bar shown in the menus'], ['fielding_bar', 'field', 'stat bar shown in the menus'],
-    ['slap_contact', 'slap ct', 'slap hit contact size'], ['charge_contact', 'chg ct', 'charge hit contact size'],
-    ['slap_power', 'slap pw', 'slap hit power'], ['charge_power', 'chg pw', 'charge hit power'], ['bunting_contact', 'bunt', 'bunting contact size'],
-    ['trajectory_push_pull', 'push', 'hit trajectory: push / pull'], ['trajectory_high_low', 'high', 'hit trajectory: high / low'],
-    ['speed', 'speed', 'running speed'], ['throwing_arm', 'arm', 'throwing arm strength'], ['weight', 'wt', ''],
-    ['curve_ball_speed', 'curve spd', ''], ['fast_ball_speed', 'fast spd', ''], ['cursed_ball', 'cursed', 'cursed ball'], ['curve', 'curve', ''], ['curve_control', 'ctrl', 'curve control'],
-    ['batting_stance', 'bats', '0 right, 1 left'], ['fielding_arm', 'throws', '0 right, 1 left'],
-    ['captain_star_hit_pitch', 'capt★', 'captain star hit / pitch'], ['star_swing', '★swing', 'non-captain star swing'], ['star_pitch', '★pitch', 'non-captain star pitch'],
+    ['class_name', 'class', 'Class'], ['captain', 'capt.', 'Team captain'],
+    ['batting_bar', 'bat', 'Batting bar (menus, 0 to 10)'], ['pitching_bar', 'pitch', 'Pitching bar (menus, 0 to 10)'],
+    ['running_bar', 'run', 'Running bar (menus, 0 to 10)'], ['fielding_bar', 'field', 'Fielding bar (menus, 0 to 10)'],
+    ['slap_contact', 'slap ct', 'Slap hit contact size'], ['charge_contact', 'chg ct', 'Charge hit contact size'],
+    ['slap_power', 'slap pw', 'Slap hit power'], ['charge_power', 'chg pw', 'Charge hit power'], ['bunting_contact', 'bunt', 'Bunting contact size'],
+    ['trajectory_push_pull', 'push', 'Hit trajectory: push or pull'], ['trajectory_high_low', 'high', 'Hit trajectory: high or low'],
+    ['speed', 'speed', 'Running speed'], ['throwing_arm', 'arm', 'Throwing arm strength'], ['weight', 'wt', 'Weight'],
+    ['curve_ball_speed', 'curve spd', 'Curve ball speed'], ['fast_ball_speed', 'fast spd', 'Fast ball speed'],
+    ['cursed_ball', 'cursed', 'Cursed ball'], ['curve', 'curve', 'Curve'], ['curve_control', 'ctrl', 'Curve control'],
+    ['batting_stance', 'bats', 'Bats (0 right, 1 left)'], ['fielding_arm', 'throws', 'Throws (0 right, 1 left)'],
+    ['captain_star_hit_pitch', 'capt★', 'Captain star hit or pitch'], ['star_swing', '★swing', 'Star swing'], ['star_pitch', '★pitch', 'Star pitch'],
   ]
-  const chem = (v: number) => v >= 90 ? 'good' : v <= 20 ? 'bad' : ''   // 90+ positive chemistry, 20 and under anti-chemistry
+  const CLASSES = ['balance', 'power', 'speed', 'technique']
+  const BARS = new Set(['batting_bar', 'pitching_bar', 'running_bar', 'fielding_bar'])
+  const apiField = (k: string) => k === 'class_name' ? 'character_class' : k
+  const PLAIN: Record<string, string> = Object.fromEntries(COLS.map(([k, , p]) => [apiField(k), p]))
+  // the one-character groups
+  const GROUPS: [string, string[]][] = [
+    ['General', ['character_class', 'captain', 'weight', 'batting_stance', 'fielding_arm', 'captain_star_hit_pitch', 'star_swing', 'star_pitch']],
+    ['Batting', ['slap_contact', 'charge_contact', 'slap_power', 'charge_power', 'bunting_contact', 'trajectory_push_pull', 'trajectory_high_low']],
+    ['Pitching', ['curve_ball_speed', 'fast_ball_speed', 'cursed_ball', 'curve', 'curve_control']],
+    ['Running and fielding', ['speed', 'throwing_arm']],
+    ['Menu bars', ['batting_bar', 'pitching_bar', 'running_bar', 'fielding_bar']],
+  ]
+  const chem = (v: number) => v >= 90 ? 'good' : v <= 20 ? 'bad' : ''   // 90 and up: good chemistry; 20 and down: bad
+
+  const one = $derived(d && only !== undefined ? d.stats.find(s => s.char_id === only) ?? null : null)
+
+  // The number a field holds now, before any unsaved change.
+  function now(p: StatRow, f: string): number {
+    if (f === 'character_class') return CLASSES.indexOf(p.class_name)
+    if (f === 'fielding_flags') return p.fielding_flags
+    if (f.startsWith('chemistry.')) return p.chemistry[+f.slice(10)]
+    return p[f]
+  }
+  const dk = (row: number, f: string) => row + '|' + f
+  // the text an input shows: the draft if there is one, else the saved number
+  function shown(p: StatRow, f: string): string {
+    const k = dk(p.char_id, f)
+    return k in drafts ? drafts[k] : String(now(p, f))
+  }
+  // The whole number a draft means, or null when it is empty, not whole, or out of range.
+  function check(f: string, s: string): number | null {
+    if (s.trim() === '') return null
+    const n = Number(s)
+    if (!Number.isInteger(n)) return null
+    if (f === 'character_class') return n >= 0 && n <= 3 ? n : null
+    const max = BARS.has(f) ? 10 : f === 'fielding_flags' ? 65535 : 255
+    return n >= 0 && n <= max ? n : null
+  }
+  function setDraft(row: number, f: string, s: string) { drafts[dk(row, f)] = s }
+  // '' for a plain value, 'edited' for a changed draft, 'bad' for one that is not allowed
+  function mark(p: StatRow, f: string): '' | 'edited' | 'bad' {
+    const k = dk(p.char_id, f)
+    if (!(k in drafts)) return ''
+    const v = check(f, drafts[k])
+    if (v === null) return 'bad'
+    return v === now(p, f) ? '' : 'edited'
+  }
+
+  // Bit i of fielding_flags is ability i. Unassigned bits are left as they are.
+  function flagsNow(p: StatRow): number {
+    const k = dk(p.char_id, 'fielding_flags')
+    return k in drafts ? Number(drafts[k]) || 0 : p.fielding_flags
+  }
+  function toggleAbility(p: StatRow, bit: number) {
+    setDraft(p.char_id, 'fielding_flags', String(flagsNow(p) ^ (1 << bit)))
+  }
+
+  const edits = $derived.by(() => {
+    const out: { row: number; field: string; value: number | null }[] = []
+    if (!d) return out
+    for (const [k, s] of Object.entries(drafts)) {
+      const [r, f] = k.split('|')
+      const p = d.stats.find(x => x.char_id === +r)
+      if (!p) continue
+      const v = check(f, s)
+      if (v !== null && v === now(p, f)) continue
+      out.push({ row: +r, field: f, value: v })
+    }
+    return out
+  })
+  const bad = $derived(edits.filter(e => e.value === null).length)
+
+  async function save() {
+    if (!d || bad || !edits.length) return
+    busy = true; err = ''
+    try {
+      await api.saveStats(entry, edits.map(e => ({ row: e.row, field: e.field, value: e.value as number })))
+      drafts = {}
+      await app.edited()
+      await load()
+    } catch (e: any) { err = e.message } finally { busy = false }
+  }
+  function cancel() { drafts = {}; err = '' }
+
+  const teammates = $derived(one && d ? d.names.map((name, i) => ({ name, v: now(one, 'chemistry.' + i) })) : [])
 </script>
 
+{#snippet abilityBoxes(p: StatRow, names: string[])}
+  <div class="abilities">
+    {#each names as name, i}
+      {#if !name.startsWith('unassigned')}
+        <label class="ab">
+          <input type="checkbox" checked={!!((flagsNow(p) >> i) & 1)} disabled={!app.canEdit} onchange={() => toggleAbility(p, i)} />
+          {name}
+        </label>
+      {/if}
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet fieldInput(p: StatRow, f: string)}
+  {#if !app.canEdit}
+    <span>{f === 'character_class' ? p.class_name : now(p, f)}</span>
+  {:else if f === 'character_class'}
+    <select class:edited={mark(p, f) === 'edited'} value={shown(p, f)} aria-label={PLAIN[f]}
+      onchange={(e) => setDraft(p.char_id, f, e.currentTarget.value)}>
+      {#each CLASSES as c, i}<option value={String(i)}>{c}</option>{/each}
+    </select>
+  {:else}
+    <input type="number" class="num" class:edited={mark(p, f) === 'edited'} class:invalid={mark(p, f) === 'bad'}
+      min="0" max={BARS.has(f) ? 10 : 255} value={shown(p, f)} aria-label={PLAIN[f] ?? f}
+      oninput={(e) => setDraft(p.char_id, f, e.currentTarget.value)} />
+  {/if}
+{/snippet}
+
+<div class="stats-view">
 {#if !d}
-  <div class="dim">loading…</div>
+  {#if err}<p class="warn small">{err}</p>{:else}<div class="dim">Loading…</div>{/if}
+{:else if only !== undefined}
+  {#if one}
+    <div class="one">
+      <h2>{one.name}</h2>
+      {#each GROUPS as [title, fields]}
+        <section class="group">
+          <h3>{title}</h3>
+          {#each fields as f}
+            <div class="fld">
+              <span class="lab">{PLAIN[f]}</span>
+              {@render fieldInput(one, f)}
+            </div>
+          {/each}
+        </section>
+      {/each}
+
+      <section class="group">
+        <h3>Abilities</h3>
+        {@render abilityBoxes(one, d.abilities)}
+      </section>
+
+      <section class="group">
+        <h3>Chemistry</h3>
+        <p class="small">
+          <span class="good">Good with:</span> {teammates.filter(t => t.v >= 90).map(t => t.name).join(', ') || 'nobody'}<br />
+          <span class="bad">Bad with:</span> {teammates.filter(t => t.v <= 20).map(t => t.name).join(', ') || 'nobody'}
+        </p>
+        {#if app.canEdit}
+          <button onclick={() => (chemOpen = !chemOpen)}>{chemOpen ? 'Close chemistry' : 'Edit chemistry'}</button>
+        {/if}
+        {#if chemOpen && app.canEdit}
+          <div class="chemgrid">
+            {#each teammates as t, i}
+              <label class="fld">
+                <span class="lab">{t.name}</span>
+                <input type="number" class="num" class:edited={mark(one, 'chemistry.' + i) === 'edited'} class:invalid={mark(one, 'chemistry.' + i) === 'bad'}
+                  min="0" max="255" value={shown(one, 'chemistry.' + i)} oninput={(e) => setDraft(one.char_id, 'chemistry.' + i, e.currentTarget.value)} />
+              </label>
+            {/each}
+          </div>
+        {/if}
+      </section>
+    </div>
+  {:else}
+    <div class="dim">No character in this slot.</div>
+  {/if}
 {:else}
   <div class="row" style="margin-bottom:8px">
     <button class:on={view === 'stats'} onclick={() => (view = 'stats')}>Stats ({d.stats.length})</button>
@@ -35,20 +213,56 @@
     <button class:on={view === 'lineups'} onclick={() => (view = 'lineups')}>Line-ups ({d.lineups.length})</button>
   </div>
   {#if view === 'stats'}
-    <p class="dim" style="margin:0 0 8px">One 160-byte row per character in roster order, the layout of the decomp's CharacterStats (game.rel copies nine of these into the in-play roster). Numbers are the raw bytes; the four "bar" columns are what the menus draw. Click a row for its fielding abilities.</p>
+    <p class="dim" style="margin:0 0 8px">One row per character, in roster order. The four bar columns are the stat bars the menus draw, 0 to 10.{#if app.canEdit} Press Edit on a row to change it. Click a row for its fielding abilities.{:else} Click a row for its fielding abilities.{/if}</p>
+    <details class="block small">
+      <summary class="dim">Details</summary>
+      <p class="dim">Each row is 160 bytes, the layout of the decomp's CharacterStats. The numbers are the raw values.</p>
+    </details>
     <div style="overflow:auto">
       <table class="stats">
-        <thead><tr><th>#</th><th style="text-align:left">character</th>{#each COLS as [, h, tip]}<th title={tip}>{h}</th>{/each}</tr></thead>
+        <thead><tr><th>#</th><th class="l">character</th>{#each COLS as [, h, plain]}<th title={plain}>{h}</th>{/each}{#if app.canEdit}<th></th>{/if}</tr></thead>
         <tbody>
-          {#each d.stats as p}
-            <tr class:sel={sel === p.char_id} onclick={() => (sel = sel === p.char_id ? null : p.char_id)}>
-              <td class="dim">{p.char_id}</td><td style="text-align:left;white-space:nowrap">{p.name}</td>
-              {#each COLS as [k]}<td>{p[k]}</td>{/each}
+          {#each d.stats as p (p.char_id)}
+            <tr class:sel={sel === p.char_id} class:editing={editRow === p.char_id}
+              onclick={() => { if (editRow !== p.char_id) sel = sel === p.char_id ? null : p.char_id }}>
+              <td class="dim">{p.char_id}</td><td class="l nowrap">{p.name}</td>
+              {#each COLS as [k, , plain]}
+                {@const f = apiField(k)}
+                <td>
+                  {#if editRow === p.char_id}
+                    {#if k === 'class_name'}
+                      <select class:edited={mark(p, f) === 'edited'} value={shown(p, f)} aria-label={plain}
+                        onclick={(e) => e.stopPropagation()} onchange={(e) => setDraft(p.char_id, f, e.currentTarget.value)}>
+                        {#each CLASSES as c, i}<option value={String(i)}>{c}</option>{/each}
+                      </select>
+                    {:else}
+                      <input type="number" class="num" class:edited={mark(p, f) === 'edited'} class:invalid={mark(p, f) === 'bad'}
+                        min="0" max={BARS.has(f) ? 10 : 255} value={shown(p, f)} aria-label={plain}
+                        onclick={(e) => e.stopPropagation()} oninput={(e) => setDraft(p.char_id, f, e.currentTarget.value)} />
+                    {/if}
+                  {:else if k === 'class_name'}{p.class_name}{:else}{p[k]}{/if}
+                </td>
+              {/each}
+              {#if app.canEdit}
+                <td>
+                  <button class="small" onclick={(e) => { e.stopPropagation(); editRow = editRow === p.char_id ? null : p.char_id; sel = p.char_id }}>
+                    {editRow === p.char_id ? 'Done' : 'Edit'}
+                  </button>
+                </td>
+              {/if}
             </tr>
             {#if sel === p.char_id}
-              <tr class="detail"><td colspan={COLS.length + 2}>
-                <b>{p.name}</b> · fielding abilities: {p.fielding_abilities.length ? p.fielding_abilities.join(', ') : 'none'} (flags 0x{p.fielding_flags.toString(16)})
-                {#if p.spare.replace(/0/g, '')} · spare bytes: <code>{p.spare}</code>{/if}
+              <tr class="detail"><td colspan={COLS.length + (app.canEdit ? 3 : 2)}>
+                <b>{p.name}</b> · fielding abilities:
+                {#if editRow === p.char_id}
+                  {@render abilityBoxes(p, d.abilities)}
+                {:else}
+                  {p.fielding_abilities.length ? p.fielding_abilities.join(', ') : 'none'}
+                {/if}
+                <details class="small">
+                  <summary class="dim">Details</summary>
+                  Fielding flags 0x{flagsNow(p).toString(16)}{#if p.spare.replace(/0/g, '')} · spare bytes: <code>{p.spare}</code>{/if}
+                </details>
               </td></tr>
             {/if}
           {/each}
@@ -56,41 +270,93 @@
       </table>
     </div>
   {:else if view === 'chem'}
-    <p class="dim" style="margin:0 0 8px">Each row's 54 chemistry bytes, one per teammate in roster order (row = the character, column = the teammate). 90 and up is positive chemistry (green), 20 and down is anti-chemistry (red).</p>
+    <p class="dim" style="margin:0 0 8px">Each character's chemistry with every teammate, in roster order. 90 and up is good chemistry (green), 20 and down is bad (red).{#if app.canEdit} Press Edit on a row to change it.{/if}</p>
     <div style="overflow:auto">
       <table class="chem">
         <thead><tr><th></th>{#each d.stats as q}<th title={q.name}><div class="rot">{q.name}</div></th>{/each}</tr></thead>
         <tbody>
-          {#each d.stats as p}
-            <tr><th style="text-align:left;white-space:nowrap">{p.name}</th>{#each p.chemistry as v, i}<td class={chem(v)} title="{p.name} with {d.names[i]}">{v}</td>{/each}</tr>
+          {#each d.stats as p (p.char_id)}
+            <tr class:editing={editRow === p.char_id}>
+              <th class="l nowrap">
+                {p.name}
+                {#if app.canEdit}<button class="small" onclick={() => (editRow = editRow === p.char_id ? null : p.char_id)}>{editRow === p.char_id ? 'Done' : 'Edit'}</button>{/if}
+              </th>
+              {#each p.chemistry as v, i}
+                {#if editRow === p.char_id}
+                  {@const f = 'chemistry.' + i}
+                  <td>
+                    <input type="number" class="cellnum" class:edited={mark(p, f) === 'edited'} class:invalid={mark(p, f) === 'bad'}
+                      min="0" max="255" value={shown(p, f)} aria-label="{p.name} with {d.names[i]}"
+                      oninput={(e) => setDraft(p.char_id, f, e.currentTarget.value)} />
+                  </td>
+                {:else}
+                  <td class={chem(v)} title="{p.name} with {d.names[i]}">{v}</td>
+                {/if}
+              {/each}
+            </tr>
           {/each}
         </tbody>
       </table>
     </div>
   {:else}
-    <p class="dim" style="margin:0 0 8px">18-byte records after the stat rows: up to nine character ids, then nine bytes that are always 0x0A. 528 slots, of which these are filled; they come in groups of four per captain (the full nine, shorter squads, the captain alone) in the challenge-mode captain order. Which menu reads them has not been traced in the code.</p>
+    <p class="dim" style="margin:0 0 8px">Preset line-ups: the characters in each group, in the order the game reads them. Line-ups are not editable here.</p>
+    <details class="block small">
+      <summary class="dim">Details</summary>
+      <p class="dim">Each record is 18 bytes: up to nine character numbers, then nine bytes that are always 0x0A. Which menu reads them has not been traced in the code.</p>
+    </details>
     <table class="lineups">
-      <thead><tr><th>#</th><th style="text-align:left">members</th><th>tail</th></tr></thead>
+      <thead><tr><th>#</th><th class="l">members</th><th>tail</th></tr></thead>
       <tbody>
         {#each d.lineups as l}
-          <tr><td class="dim">{l.n}</td><td style="text-align:left">{l.members.map(m => d!.names[m] ?? m).join(', ')}{#if !l.members.length}<span class="dim">(empty)</span>{/if}</td><td class="dim"><code>{l.tail}</code></td></tr>
+          <tr><td class="dim">{l.n}</td><td class="l">{l.members.map(m => d!.names[m] ?? m).join(', ')}{#if !l.members.length}<span class="dim">(empty)</span>{/if}</td><td class="dim"><code>{l.tail}</code></td></tr>
         {/each}
       </tbody>
     </table>
   {/if}
 {/if}
 
+{#if edits.length}
+  <div class="savebar">
+    <span>{edits.length} {edits.length === 1 ? 'edit' : 'edits'} not saved</span>
+    {#if bad}<span class="warn">{bad} {bad === 1 ? 'value is' : 'values are'} not a whole number in range</span>{/if}
+    <button class="primary" onclick={save} disabled={busy || bad > 0}>Save</button>
+    <button onclick={cancel} disabled={busy}>Cancel</button>
+  </div>
+{/if}
+{#if err && d}<p class="warn small">{err}</p>{/if}
+</div>
+
 <style>
   table { border-collapse: collapse; font-size: 12px; }
   th, td { padding: 2px 5px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
   th { color: var(--dim); font-weight: normal; white-space: nowrap; }
+  .l { text-align: left; }
+  .nowrap { white-space: nowrap; }
   .stats tbody tr { cursor: pointer; }
   .stats tbody tr:hover td { background: var(--panel); }
   .stats tr.sel td { background: var(--panel); }
+  .stats tr.editing td { background: var(--panel2); cursor: default; }
   .stats tr.detail td { text-align: left; }
   .chem td { font-size: 10px; padding: 1px 3px; }
   .chem td.good { color: #7ccf7c; }
   .chem td.bad { color: #e07070; }
   .rot { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10px; white-space: nowrap; }
   button.on { border-color: var(--acc); color: var(--fg); }
+  button.small { padding: 1px 7px; font-size: 11px; }
+  .num { width: 56px; text-align: right; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 3px; }
+  .cellnum { width: 40px; font-size: 10px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 3px; padding: 0 2px; }
+  select { font-size: 12px; padding: 1px 3px; }
+  .edited { background: var(--sel) !important; border-color: var(--acc) !important; }
+  .invalid { border-color: var(--warn) !important; background: #3a2226 !important; }
+  .one { display: grid; gap: 14px; max-width: 520px; }
+  .group h3 { margin-top: 4px; }
+  .fld { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 0; border-bottom: 1px solid var(--line); }
+  .lab { color: var(--dim); }
+  .abilities { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; }
+  .ab { display: flex; align-items: center; gap: 6px; }
+  .chemgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 12px; margin-top: 8px; }
+  .good { color: #7ccf7c; }
+  .savebar { position: sticky; bottom: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); }
+  .warn { color: var(--warn); }
+  .small { font-size: 12px; }
 </style>

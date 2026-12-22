@@ -444,11 +444,14 @@ fn normalise(lst: &[(u16, f64)]) -> Vec<(u16, f64)> {
             None => merged.push((b, 0.0 + w)),
         }
     }
+    if merged.len() > 4 {
+        merged.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
+        merged.truncate(4);
+    }
     let tot = py_sum(merged.iter().map(|m| m.1));
     let tot = if tot == 0.0 { 1.0 } else { tot };
     let mut out: Vec<(u16, f64)> = merged.into_iter().map(|(b, w)| (b, w / tot)).collect();
     out.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
-    out.truncate(4);
     out
 }
 

@@ -125,7 +125,12 @@ pub fn to_obj(model: &Model, mtl_name: Option<&str>) -> String {
             for tri in &d.tris {
                 let mut parts: Vec<String> = Vec::new();
                 for &(p, n, t, _col) in tri {
-                    let Some(p) = p else { break };
+                    // an index past the end would make the whole file unreadable
+                    let Some(p) = p.filter(|&p| p < m.positions.len()) else {
+                        break;
+                    };
+                    let n = n.filter(|&n| n < m.normals.len());
+                    let t = t.filter(|&t| t < m.uvs.len());
                     let mut s = (p + 1 + vbase).to_string();
                     if t.is_some() || n.is_some() {
                         s.push('/');

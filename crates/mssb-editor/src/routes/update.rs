@@ -52,6 +52,8 @@ pub fn post_settings(_ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     Resp::json(&json!({ "check_updates": check, "repo": repo }))
 }
 
+static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Downloads the release asset for this platform on a job, then launches it.
 pub fn post_install(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
     let (_, repo) = settings();
@@ -66,6 +68,11 @@ pub fn post_install(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
             ))
         }
     };
+    // two downloads would write the same file
+    let _one = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(job) = ctx.jobs.find("update").filter(|j| j.running()) {
+        return Resp::json(&json!({ "job": job.id }));
+    }
     let mut fields = Map::new();
     fields.insert("asset".into(), json!(asset.name));
     let job = ctx.jobs.start("update", fields, move |job| {

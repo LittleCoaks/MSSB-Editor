@@ -23,6 +23,7 @@ export interface EntryDetail extends EntrySummary {
   file_kind: string; hvqm4: Record<string, string | number> | null; sections: Section[]; textures: Texture[];
   audio: AudioStream[]; sfx: SfxInfo[]; songs: SongInfo[]; group: GroupInfo | null; text: { count: number } | null; roster: { rows: number; lineups: number } | null; models: ModelInfo[]; banks: BankInfo[]; parts: string[]; variants: { slot: number; name: string; entry: number }[]; file_name: string;
   dolphin_names: string[];
+  copies?: number[];   // identical files, replaced and restored together with this one
 }
 export interface IndexDoc { meta: Record<string, any>; archive: string | null; archive_size: number; entries: EntrySummary[]; error?: string }
 export interface GameInfo {
@@ -70,6 +71,20 @@ export interface RosterDetail extends Omit<RosterEntry, 'variants'> {
   models: RosterModel[]; variants: RosterVariant[]; parts: RosterModel[]; banks: RosterBank[]; sounds: RosterSounds | null; files: RosterFile[]; viewer_parts: string[]
 }
 
+// Where the game's source uses a table of data, from the public decompilation.
+export interface CodeUse { file: string; line: number; fn: string | null }
+export interface FileUse { table: string; module: string; offset: number; file: string | null; line: number | null; debug: boolean; by: CodeUse[]; by_total: number }
+export interface TableInfo {
+  key: string; name: string; title: string | null; group: string; module: string; file: string | null; line: number | null; type: string;
+  dims: number[]; count: number; note: string | null; help: string; curated: boolean; about: 'stadium' | 'character' | null; changed: boolean
+}
+export interface TableData {
+  table: TableInfo; rows: string[]; cols: string[]; unit: string | null; help: string | null; values: (number | null)[]; original: (number | null)[];
+  locked: number[]; editable: boolean; why_not: string | null; by: CodeUse[]; by_total: number
+}
+export interface StatChange { row: number; field: string; value: number }
+const send = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
 async function j<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init)
   const d = await r.json()
@@ -103,7 +118,13 @@ export const api = {
   musicRestore: (track: string) => j<{ ok: boolean }>('/api/music/restore?track=' + encodeURIComponent(track), { method: 'POST' }),
   musicRoot: (path: string) => j<{ root: string }>('/api/music/root?path=' + encodeURIComponent(path), { method: 'POST' }),
   musicInstall: (fd: FormData) => j<{ job: string }>('/api/music/install', { method: 'POST', body: fd }),
-  modified: () => j<{ ids: number[] }>('/api/modified'),
+  modified: () => j<{ ids: number[]; edited: number[]; tables: string[]; clones: SlotInfo[] }>('/api/modified'),
+  uses: (id: number) => j<{ commit: string | null; uses: FileUse[] }>(`/api/entry/${id}/uses`),
+  tables: () => j<{ version_ok: boolean; commit: string | null; tables: TableInfo[] }>('/api/tables'),
+  table: (key: string) => j<TableData>('/api/table?key=' + encodeURIComponent(key)),
+  saveTable: (key: string, changes: Record<number, number>) => j<TableData>('/api/table?key=' + encodeURIComponent(key), send({ changes })),
+  restoreTable: (key: string) => j<TableData>('/api/table/restore?key=' + encodeURIComponent(key), { method: 'POST' }),
+  saveStats: (id: number, changes: StatChange[]) => j<{ ok: boolean }>(`/api/entry/${id}/roster`, send({ changes })),
   replace: (id: number, fd: FormData) => j<ReplaceResult>(`/api/entry/${id}/replace`, { method: 'POST', body: fd }),
   replaceTexture: (id: number, n: number, fd: FormData, resize = false) =>
     j<ReplaceResult & { texture: ReplacedTexture }>(`/api/entry/${id}/tex/${n}/replace${resize ? '?resize=1' : ''}`, { method: 'POST', body: fd }),
@@ -177,6 +198,10 @@ export function onDropPaths(f: (paths: string[]) => void, over?: (on: boolean) =
   }
 }
 
+/** A line of the public decompilation, pinned to the commit the editor's list was made from. */
+export const sourceUrl = (commit: string | null, file: string, line?: number | null) =>
+  `https://github.com/ProjectRio/mssb-dtk/blob/${commit || 'main'}/${file}${line ? '#L' + line : ''}`
+
 export const kb = (n: number) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B'
 export const hex = (n: number, w = 8) => '0x' + n.toString(16).padStart(w, '0')
 
@@ -188,9 +213,17 @@ export const KIND_LABEL: Record<string, string> = {
 export let catalogNames: Record<string, string> = {}
 export function setCatalogNames(n: Record<string, string>) { catalogNames = n }
 export function friendlyName(e: EntrySummary): string {
-  const n = catalogNames[String(e.id)]
-  if (n) return n
-  if (e.known) return e.known
+  // the decomp's file names say what these are better than the names left inside the files
+  const p = /^(prop|text|hand|movie)\/(?:.*\/)?([^/]+)\.dat$/.exec(e.path)
+  if (p) {
+    const words = p[2].replace(/_/g, ' ').replace(/([a-z])(\d+)$/, '$1 $2')
+    const name = words[0].toUpperCase() + words.slice(1)
+    if (p[1] === 'hand') return `${name.replace(/ [a-z]/g, m => m.toUpperCase())} hands` + (e.path.includes('debug') ? ' (debug viewer)' : '')
+    return e.path.includes('/skin_test/') ? `${name} (skin test)` : name
+  }
+  // some notes run on in brackets; the file's page shows them whole
+  const n = catalogNames[String(e.id)] || e.known
+  if (n) return n.length > 45 ? n.replace(/ \(.*$/, '') : n
   if (e.label) return e.label.replace(/\.(gpc|tpl)$/, '')
   return `${KIND_LABEL[e.kind] ?? e.kind} #${e.id}`
 }

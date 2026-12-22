@@ -3,11 +3,46 @@
 Ticked items are done; the rest is open, roughly in the order worth doing them.
 Details of what already works are in the README.
 
-## Overhaul (planned)
+## v1.0: everything can be edited
 
-Planned for the next major version, together with decomp folders (the
-decomp's C source rebuilt into an ISO, with the
-game's data extracted into an `assets/` folder).
+v1.0 is the release where music, characters, stadiums, sounds and the rest can
+all be changed from the editor. Any file can already be replaced with raw data,
+so this list is about editing it as what it is.
+
+| What | Today | Missing |
+|---|---|---|
+| Streamed music | replace with any audio file | |
+| Pictures and textures | replace with a PNG, any size | growing the ones in the ARAM chunk |
+| Character stats | edit | |
+| Character slots | clone one onto another | |
+| Game values | edit tables of plain numbers | tables of names or structs, other versions |
+| Text | view, search | editing |
+| Sound effects and voices | listen, export | replacing |
+| Stadiums, props, collision | view, export | importing |
+| Character models | view, export | importing |
+| Animations | play, export | importing |
+| Sequenced songs | listen, export MIDI | importing |
+| Movies | play, export | replacing (not planned for v1.0) |
+
+In this order:
+
+- [ ] **1. Text.** Write a text table from edited strings: the inverse of the
+      decoder in `text.rs`, with the control words as tags.
+- [ ] **2. Sound effects and voices.** A DSP-ADPCM encoder in `dsp.rs`, then
+      writing a sample back into its MusyX group with its loop and rate.
+- [ ] **3. Stadiums and objects.** glTF into the game's model format, with its
+      collision and props. A custom stadium importer is being prototyped
+      outside this repo; once it works in the game it is ported here as one job
+      with Model import below.
+- [ ] **4. Character models.** The same importer plus the skeleton and skin
+      weights. Needs the ARAM chunk rebuilder below, or models must stay small.
+- [ ] **5. Animations and sequenced songs.** Tracks from glTF, songs from MIDI.
+- [ ] **Game values that aren't plain numbers**, and the other versions' values.
+
+## Rust and decomp folders
+
+A decomp folder is the decomp's C source, rebuilt into an ISO, with the game's
+data extracted into an `assets/` folder.
 
 - [x] **Rewrite the backend in Rust.** The Python backend is gone. Disc
       reading, LZSS, the archive index, the format decoders and the editing
@@ -30,8 +65,8 @@ game's data extracted into an `assets/` folder).
 - [x] **Browse by the original source layout.** Names come from mssb-dtk's
       `config/GYQE01/assets.txt` (`crates/mssb-core/src/assetlist.rs`, a shipped copy
       refreshed by `mssbtool editor update-asset-list`), the same tree as a decomp folder's
-      `assets/`, and Browse assets has a folder tree beside the table. The
-      catalog groups stay as filters.
+      `assets/`, and All files has a folder tree beside the table. The
+      catalog groups became the sidebar.
 - [x] **Open a decomp folder as well as a disc.** The folder's root
       opens like a disc (`crates/mssb-core/src/project.rs`): files are read from `assets/`,
       replacements are written there with the original kept for Restore, and
@@ -39,11 +74,11 @@ game's data extracted into an `assets/` folder).
       `assets/snd/my_snd_h/` the same way (not tried yet with a real
       install). Still to do: listing the files no record points
       at when the disc image is a .ciso/.rvz.
-- [x] **Build and Play.** Build (a checkout only) runs its `python build.py`
+- [x] **Build and Play.** Build (a decomp folder only) runs its `python build.py`
       as a job and shows the log; Play starts Dolphin or Rio on the game: a
-      checkout's built ISO, a disc image, or an extracted folder through
+      decomp folder's built ISO, a disc image, or an extracted folder through
       `sys/main.dol`, so a disc can be tested without a build
-      (`crates/mssb-core/src/playtest.rs`). The emulator's path is set on the Game page;
+      (`crates/mssb-core/src/playtest.rs`). The emulator's path is set in Game and settings;
       Rio and Dolphin are found in their usual places until then.
 - [ ] **Make ISO for a disc.** Build for an extracted folder: pack it into an
       image for sharing or a console. Use mssbtool's `build-disc`, which is
@@ -51,61 +86,58 @@ game's data extracted into an `assets/` folder).
 - [ ] **Start a project from a disc.** Set up a decomp folder and run
       `build.py --disc` for someone who has only a disc. Needs the build's
       toolchain installed, so it comes after the rest.
-- [ ] **Decide how building works between the two.** Open questions:
-  - *Who packs.* Settled: in a decomp folder its build packs `assets/`
-    and the editor runs it (Build) rather than patching binaries the next
-    build would overwrite; the folder builds the same without the editor.
-  - *One implementation.* The packing (placement, ARAM-chunk limits, record
-    rewriting) should exist once, in the shared Rust crate, used by both the
-    editor's disc mode and mssbtool.
-  - *Names.* mssb-dtk owns the file names now (`config/GYQE01/assets.txt`,
-    `include/main/file/assets.h`). The editor reads names from that list
-    (`index/assets_GYQE01.txt`), and keeps its own index only for what the list
-    doesn't cover: unreferenced data and the other versions of the game.
-  - *File formats in `assets/`.* Keep the game's own formats there, or
-    store PNG / glTF / WAV and convert at build time (as the Zelda decomps
-    do)? The second needs encoders for every format (model import above) and
-    a converter the build can call.
-  - *Growing ARAM-chunk files.* The ARAM chunk rebuilder below moves many
-    records at once. In a checkout that is the build's job, so it belongs in
-    the shared packer.
-  - *Versions.* A decomp folder builds only the US disc (GYQE01); the editor reads
-    all five. Project mode is US-only until mssb-dtk covers the others.
 
-## Layout: one view (v0.6)
+### Building: the decomp and the editor (proposed)
 
-The goal: anyone can find every asset and view, download, replace or restore
-it, whether they mod the game or only want a model, texture or song. Today
-five top tabs sit side by side: Browse assets is a table of every file
-(offsets, symbols, a folder tree, and the catalog groups as a dropdown), and
-Characters, Stadiums and Audio are separate pages that link into it but are
-not linked back. The plan replaces them with one layout: the file tree and a
-panel for what is selected. This is the focus of v0.6; v0.5 ships the Rust
-rebuild with the current UI.
+People make a mod by forking [mssb-dtk](https://github.com/ProjectRio/mssb-dtk).
+The editor opens the fork and runs its build.
 
-- [ ] **One tree, readable names.** The tree uses the decomp's paths, with the
-      editor's name beside each one where the path doesn't say it
-      (`char/nin01 · Mario`). Search filters the tree by either name.
-- [ ] **A folder that is one thing shows an overview.** A character, stadium,
-      `audio/` or `movie/` folder shows what its page shows today: the model
-      with animations, colour variants, voices, songs, and "Download all".
-      The Characters, Stadiums and Audio tabs go away.
-- [ ] **A file shows the file.** The viewer, Download in a usual format (PNG,
-      glTF, WAV), Download raw, Replace and Restore. The offset, size,
-      symbol, hex and references sit in a Details section, closed by default.
-- [ ] **A small top bar.** What's open, search (also Ctrl+K), Play, Build (a
-      decomp folder only), a count of changed files that lists them, and
-      settings (the current Game page). The archive map and archive order move
-      into Details or a Tools menu.
-- [ ] **The same layout for a disc and a decomp folder.** Only where changes
-      go differs. On a disc image or extracted folder, Replace patches it and
-      keeps a backup for Restore; a .ciso or .rvz is read only, so Replace is
-      hidden. In a decomp folder, Replace writes the file into `assets/`,
-      Restore puts the extracted original back, and Build runs the folder's
-      build.
-- [ ] **Textures across files.** A texture gallery (thumbnails, filters by
-      character or stadium, multi-select export) and "export all music" as
-      WAV or MP3, for someone who wants many files at once.
+- The decomp's `main` always matches the original game. Mods live in forks.
+- The fork's own `python build.py` compiles and packs, with or without the
+  editor. The editor's Build runs it, and compiles nothing itself.
+- mssbtool packs the assets. It comes from this repo as a ready-built download
+  the build fetches, so the packing code exists once.
+- The decomp owns every file and symbol name. The editor keeps names only for
+  what the decomp's list doesn't cover: unreferenced data and other versions.
+- An extracted disc folder stays the way in for people who don't write code:
+  no compiler, and the change is patched into the game.
+
+What it takes, in order. The first four are work in the decomp:
+
+- [ ] Extract the disc's files into an ignored `assets/` folder, and move the
+      library lists out of `configure.py` into a module of their own.
+- [ ] Test that the game still runs when its code grows: add a function and a
+      table to main.dol and to each REL, then play it. Code that reads past the
+      end of a table on purpose could break here.
+- [ ] Add `build.py`, for the American version first, then the Japanese one.
+- [ ] A list for a modder's new source files, so a fork rarely edits a file
+      the decomp also changes.
+- [ ] mssbtool as a download with each release of this repo.
+- [ ] *Start a code mod* in the editor: fork or download the decomp, extract the
+      disc into it, open it.
+- [ ] Decide what `assets/` holds: the game's own formats, as now, or PNG, glTF
+      and WAV converted by the build. The second needs an encoder for every
+      format, so it follows the v1.0 list.
+
+## Layout: browse by what things are (v0.6)
+
+Anyone can find every asset and view, download, replace or restore it, whether
+they mod the game or only want a model, texture or song.
+
+- [x] A sidebar of kinds (characters, stadiums, objects, pictures, music,
+      sounds, text, movies, game values), with All files for the folder tree,
+      the table and the archive map.
+- [x] A page for every file: what it holds, Download, Replace, Restore, the
+      code that uses it, and a Details section.
+- [x] Search for anything (Ctrl+K), and a Changes page that restores one
+      change or all of them.
+- [x] View and edit the numbers in the game's code, and character stats.
+- [x] Pictures across files with multi-select download, and all music as WAV.
+- [ ] Titles and row names for more of the game value tables
+      (`crates/mssb-core/src/game_values.json`).
+- [ ] Game values for the other versions of the game.
+- [ ] Animations on the Objects page's models play only on a file's own page;
+      show which bank belongs to which object.
 
 ## Editing
 
@@ -147,8 +179,7 @@ rebuild with the current UI.
 - [x] Text control words, confirmed against the decomp's DrawText; strings
       render with the game's font pages and metrics. Editing text needs the
       table rewritten (a glyph encoder is the inverse of the decoder).
-- [ ] **Stat editing.** The stat table decodes; writing edited stats back
-      (the file is 18,144 bytes and uncompressed) is a small step from there.
+- [x] **Stat editing**, on each character's page.
 - [ ] **Line-up records.** Which menu reads the 48 filled 18-byte records
       after the stat rows, and what the nine 0x0A bytes per record are.
 - [ ] **Camera sets** (`cameraDataFileDescriptor`, 461 KB): the stride guess says

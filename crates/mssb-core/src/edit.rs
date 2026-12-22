@@ -38,6 +38,8 @@ use crate::lzss;
 pub const BACKUP_DIRNAME: &str = "_mssb_editor_backup";
 /// The disc's sector size: appended data starts on a sector boundary.
 pub const SECTOR: u64 = 0x800;
+/// The spacing of the files inside the ARAM chunk.
+const ARAM_ALIGN: u64 = 32;
 /// The order the RELs' descriptors sit in the DOL table.
 const REL_ORDER: [&str; 3] = ["menus", "game", "debug"];
 /// The descriptor writes of one module, in the order they were given.
@@ -118,7 +120,7 @@ impl Ref {
         )
     }
 
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         json!({"module": self.module, "section": self.section, "addr": self.addr})
     }
 
@@ -243,6 +245,16 @@ pub(crate) fn write_at(path: &Path, off: u64, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Writes a file through a temporary one beside it, so a write cut short leaves the old file.
+pub(crate) fn write_whole(path: &Path, data: &[u8]) -> Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let tmp = path.with_file_name(name);
+    fs::write(&tmp, data).with_context(|| format!("writing {}", tmp.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))?;
+    Ok(())
+}
+
 /// Where the editor's overrides file is, or `None` without an extracted folder.
 pub fn overrides_path(game: &Game) -> Option<PathBuf> {
     game.files_dir
@@ -273,6 +285,44 @@ pub fn load_journal(game: &Game) -> Result<Map<String, Value>> {
 /// The entry locations the editor recorded for the index, or an empty map.
 pub fn load_overrides(game: &Game) -> Result<Map<String, Value>> {
     read_object(overrides_path(game))
+}
+
+/// The room a file has where it is. Files start on a sector, except those in the ARAM chunk,
+/// which are packed 32 bytes apart: padding one to a sector would write over the next.
+fn slot_span(disc_size: u64, in_aram: bool) -> u64 {
+    let align = if in_aram { ARAM_ALIGN } else { SECTOR };
+    disc_size.div_ceil(align) * align
+}
+
+/// The bytes a REL holds now, straight from an extracted folder's aaaa.dat. Its size on disc
+/// comes from main.dol, because it changes when the editor packs the REL again.
+pub(crate) fn current_rel(
+    aaaa: &Path,
+    dol: &[u8],
+    layout: &Layout,
+    module: &str,
+) -> Result<Vec<u8>> {
+    let (off, stock, size) = layout
+        .rels
+        .get(module)
+        .copied()
+        .ok_or_else(|| anyhow!("no REL named {module:?} in the layout"))?;
+    let i = REL_ORDER
+        .iter()
+        .position(|m| *m == module)
+        .ok_or_else(|| anyhow!("{module:?} is not in list"))?;
+    let o = dol_offset_in(dol, layout.rel_table_va + i as u64 * 16)? as usize;
+    let want = be32_at(dol, o + 12)?.max(stock) as usize;
+    let comp = read_at(aaaa, off, want)?;
+    let (rel, _) = lzss::decompress_ex(
+        &comp,
+        REL_LOOKBACK_BITS,
+        REL_REPEAT_BITS,
+        Some(size as usize),
+        MAX_OUT,
+        false,
+    )?;
+    Ok(rel)
 }
 
 /// The disc editor: patches ZZZZ.dat, aaaa.dat and main.dol in an extracted game folder.
@@ -318,8 +368,7 @@ impl Editor {
         }
         if !missing.is_empty() {
             return edit_error(format!(
-                "editing needs {} in the game folder (run `python -m zzzzdat dump --only ZZZZ.dat,aaaa.dat` \
-                 or use Prepare for editing)",
+                "editing needs {} in the game folder (use Prepare for editing on the Game page)",
                 missing.join(", ")
             ));
         }
@@ -372,7 +421,7 @@ impl Editor {
     }
 
     pub(crate) fn save(&self) -> Result<()> {
-        fs::write(&self.journal_path, dump_indent1(&self.journal)?)?;
+        write_whole(&self.journal_path, dump_indent1(&self.journal)?.as_bytes())?;
         let mut ov = Map::new();
         for (k, v) in &self.journal {
             if k.starts_with('_') {
@@ -383,7 +432,7 @@ impl Editor {
             }
         }
         if let Some(p) = overrides_path(&self.game) {
-            fs::write(p, dump_indent1(&ov)?)?;
+            write_whole(&p, dump_indent1(&ov)?.as_bytes())?;
         }
         Ok(())
     }
@@ -409,8 +458,14 @@ impl Editor {
         Ok((rel, off))
     }
 
-    /// Offset of `addr` in a REL's section, after checking the address is inside it.
-    fn rel_section_offset(rel: &[u8], module: &str, section: &str, addr: u64) -> Result<usize> {
+    /// Offset of `addr` in a REL's section, after checking the `len` bytes there are inside it.
+    pub(crate) fn rel_section_offset(
+        rel: &[u8],
+        module: &str,
+        section: &str,
+        addr: u64,
+        len: usize,
+    ) -> Result<usize> {
         let sec_off = be32_at(rel, 16)? as usize;
         let i = REL_SECTION_INDEX
             .iter()
@@ -420,7 +475,7 @@ impl Editor {
         let base = sec_off + i * 8;
         let o = be32_at(rel, base)? & !3;
         let s = be32_at(rel, base + 4)?;
-        if addr.saturating_add(16) > s {
+        if addr.saturating_add(len as u64) > s {
             let file = REL_MODULES
                 .iter()
                 .find(|(m, _)| *m == module)
@@ -439,13 +494,8 @@ impl Editor {
             return Ok(slice16(&d, o));
         }
         let (rel, _) = self.rel_bytes(&r.module)?;
-        let o = Self::rel_section_offset(&rel, &r.module, &r.section, r.addr)?;
+        let o = Self::rel_section_offset(&rel, &r.module, &r.section, r.addr, 16)?;
         Ok(slice16(&rel, o))
-    }
-
-    /// Writes one 16-byte descriptor, repacking its REL when it is in one.
-    pub(crate) fn write_descriptor(&mut self, r: &Ref, record: &[u8]) -> Result<()> {
-        self.write_descriptors(&[(r.clone(), record.to_vec())])
     }
 
     /// Writes many descriptors, repacking each REL once.
@@ -471,7 +521,7 @@ impl Editor {
             self.backup_rel(&module)?;
             let (mut rel, off) = self.rel_bytes(&module)?;
             for (r, rec) in &items {
-                let o = Self::rel_section_offset(&rel, &module, &r.section, r.addr)?;
+                let o = Self::rel_section_offset(&rel, &module, &r.section, r.addr, rec.len())?;
                 put_at(&mut rel, o, rec)?;
             }
             let comp =
@@ -549,6 +599,13 @@ impl Editor {
                     })
                 });
         }
+        // a changed table of values in this REL would go with the stock slot too
+        still = still
+            || self
+                .journal
+                .get("_values")
+                .and_then(Value::as_object)
+                .is_some_and(|m| m.keys().any(|k| k.split(':').next() == Some(module)));
         if still {
             return Ok(());
         }
@@ -675,10 +732,21 @@ impl Editor {
         } else {
             new_data.to_vec()
         };
+        let in_aram = refs.iter().any(|r| {
+            r.module == "dol"
+                && self
+                    .layout
+                    .relative_tables()
+                    .iter()
+                    .any(|(tva, count, _)| *tva <= r.addr && r.addr < tva + count * 16)
+        });
         let key = e.id.to_string();
-        if !self.journal.contains_key(&key) {
-            // first edit: back up descriptors and the original bytes
-            let orig_raw = read_at(&self.archive, e.offset, e.disc_size as usize)?;
+        let journal_before = self.journal.get(&key).cloned();
+        if journal_before.is_none() {
+            // first edit: back up descriptors and the original bytes, with the room after
+            // them, which a longer file in the same place writes over
+            let span = slot_span(e.disc_size, in_aram);
+            let orig_raw = read_at(&self.archive, e.offset, span as usize)?;
             fs::write(self.backup_dir.join(format!("{}.bin", e.id)), &orig_raw)?;
             let mut descs = Map::new();
             for r in &refs {
@@ -699,16 +767,8 @@ impl Editor {
                 orig.get("disc_size").and_then(Value::as_u64).unwrap_or(0),
             )
         };
-        let span = orig_disc.div_ceil(SECTOR) * SECTOR;
         let blob_len = blob.len() as u64;
-        let in_aram = refs.iter().any(|r| {
-            r.module == "dol"
-                && self
-                    .layout
-                    .relative_tables()
-                    .iter()
-                    .any(|(tva, count, _)| *tva <= r.addr && r.addr < tva + count * 16)
-        });
+        let span = slot_span(orig_disc, in_aram);
         if blob_len > span && in_aram {
             return edit_error(format!(
                 "this file lives in the ARAM chunk the game loads whole, so it cannot grow: the replacement \
@@ -726,15 +786,40 @@ impl Editor {
             p.resize((blob_len.div_ceil(SECTOR) * SECTOR) as usize, 0);
             (offset, p)
         };
-        write_at(&self.archive, offset, &payload)?;
+        // what this write covers, to put back if it can't be finished
+        let bytes_before = read_at(&self.archive, offset, payload.len())?;
+        let mut writes = Vec::new();
+        let mut records_before = Vec::new();
         for r in &refs {
             let rec = self.record(e, r, offset, blob_len, new_data.len() as u64)?;
-            self.write_descriptor(r, &rec)?;
+            writes.push((r.clone(), rec.to_vec()));
+            records_before.push((r.clone(), self.read_descriptor(r)?));
         }
         let current = json!({"offset": offset, "disc_size": blob_len, "size": new_data.len()});
         if let Some(Value::Object(entry)) = self.journal.get_mut(&key) {
             entry.insert("current".to_string(), current);
         }
+        // the journal goes first, so the original is on record if the write is cut short
+        self.save()?;
+        let wrote = write_at(&self.archive, offset, &payload)
+            .and_then(|()| self.write_descriptors(&writes));
+        if let Err(err) = wrote {
+            let undone = write_at(&self.archive, offset, &bytes_before)
+                .and_then(|()| self.write_descriptors(&records_before));
+            // while anything is half written the journal keeps the entry, so Restore can finish
+            if undone.is_ok() {
+                match journal_before {
+                    Some(v) => self.journal.insert(key, v),
+                    None => self.journal.shift_remove(&key),
+                };
+                for r in refs.iter().filter(|r| r.module != "dol") {
+                    self.maybe_unbackup_rel(&r.module)?;
+                }
+            }
+            self.save()?;
+            return Err(err);
+        }
+        // a REL packed for the first time has its backup on record now
         self.save()?;
         e.offset = offset;
         e.disc_size = blob_len;
@@ -747,6 +832,49 @@ impl Editor {
             compressed: e.compressed(),
             descriptors: refs.len(),
         })
+    }
+
+    /// Writes the bytes of a table of values and remembers the original ones. `now` is what
+    /// the table holds at the moment; writing the original bytes back ends the change.
+    pub fn write_values(&mut self, table: &Ref, now: &[u8], new: &[u8]) -> Result<()> {
+        if now.len() != new.len() {
+            bail!("a table of values can't change size");
+        }
+        let key = format!("{}:{}:{:#x}", table.module, table.section, table.addr);
+        let values = self
+            .journal
+            .entry("_values".to_string())
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| anyhow!("journal _values is not an object"))?;
+        let original = values
+            .entry(key.clone())
+            .or_insert_with(|| Value::String(hex(now)))
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        // the journal goes first, so the original is on record if the write is cut short
+        self.save()?;
+        let wrote = self.write_descriptors(&[(table.clone(), new.to_vec())]);
+        // nothing was written when this fails, so the table may still be the original
+        let holds = if wrote.is_ok() { new } else { now };
+        if original == hex(holds) {
+            if let Some(m) = self
+                .journal
+                .get_mut("_values")
+                .and_then(Value::as_object_mut)
+            {
+                m.shift_remove(&key);
+                if m.is_empty() {
+                    self.journal.shift_remove("_values");
+                }
+            }
+            if table.module != "dol" {
+                self.maybe_unbackup_rel(&table.module)?;
+            }
+        }
+        self.save()?;
+        wrote
     }
 
     /// Puts back an entry's original bytes and descriptors.
@@ -768,6 +896,7 @@ impl Editor {
             .iter()
             .map(Ref::from_json)
             .collect::<Result<Vec<Ref>>>()?;
+        let mut writes = Vec::new();
         for r in &refs {
             let k = r.key();
             let desc = entry
@@ -775,8 +904,9 @@ impl Editor {
                 .and_then(|d| d.get(k.as_str()))
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow!("journal entry {key} has no descriptor for {k}"))?;
-            self.write_descriptor(r, &unhex(desc)?)?;
+            writes.push((r.clone(), unhex(desc)?));
         }
+        self.write_descriptors(&writes)?;
         self.journal.shift_remove(&key);
         for r in &refs {
             if r.module != "dol" {
@@ -854,6 +984,14 @@ mod tests {
         assert!(unhex("0").is_err());
         assert_eq!(slice16(&[1, 2, 3], 1), vec![2, 3]);
         assert_eq!(slice16(&[1, 2, 3], 9), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn a_file_in_the_aram_chunk_stops_at_the_next_one() {
+        // Mario's model there, and where Luigi's starts
+        assert_eq!(437643264 + slot_span(77284, true), 437720576);
+        assert_eq!(slot_span(77284, false), 77824);
+        assert_eq!(slot_span(64, true), 64);
     }
 
     #[test]

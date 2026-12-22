@@ -89,7 +89,20 @@ fn host(path: PathBuf, vanilla: bool) -> Result<Src> {
     })
 }
 
+fn is_inside(p: &Path, dir: &Path) -> bool {
+    fs::canonicalize(p).is_ok_and(|p| p.starts_with(dir))
+}
+
 impl Src {
+    /// The file on this computer the bytes come from, if they do.
+    fn host(&self) -> Option<&Path> {
+        match &self.data {
+            Data::Host(p) => Some(p),
+            Data::Patched(s, _) => s.host(),
+            _ => None,
+        }
+    }
+
     /// Copy `len` bytes from `start` of this source into `w`.
     fn copy_range(
         &self,
@@ -460,6 +473,18 @@ fn write_folder(p: &Plan, o: &Options) -> Result<()> {
                 "refusing to replace {}: it is (or contains) the original disc folder",
                 out.display()
             );
+        }
+    }
+    // the folder is replaced, so nothing that goes into it may come from it
+    if let Ok(c) = fs::canonicalize(out) {
+        let srcs = p.files.iter().map(|(_, s, _)| s);
+        for s in srcs.chain([&p.bi2, &p.apploader, &p.dol]) {
+            if let Some(src) = s.host().filter(|s| is_inside(s, &c)) {
+                bail!(
+                    "{} is in the output folder, which is replaced: keep it somewhere else",
+                    src.display()
+                );
+            }
         }
     }
     match fs::symlink_metadata(out) {

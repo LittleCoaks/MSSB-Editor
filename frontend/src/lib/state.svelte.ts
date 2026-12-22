@@ -1,50 +1,59 @@
-import { api, friendlyName, setCatalogNames, type Catalog, type EntrySummary, type GameInfo, type UpdateInfo } from './api'
+import { api, friendlyName, setCatalogNames, type SlotInfo, type Catalog, type EntrySummary, type GameInfo, type RosterEntry, type StadiumEntry, type TableInfo, type UpdateInfo } from './api'
+import { to } from './router.svelte'
 
-export type Page = 'files' | 'characters' | 'stadiums' | 'music' | 'game'
+/** What a file belongs to: a character, a stadium or a kind of thing, with its page. */
+export interface Owner { label: string; href: string }
 
 class AppState {
-  page = $state<Page>('files')
   game = $state<GameInfo | null>(null)
-  entries = $state<Map<number, EntrySummary>>(new Map())
+  entries = $state.raw<Map<number, EntrySummary>>(new Map())
   archiveSize = $state(0)   // bytes in ZZZZ.dat, for the archive map
-  catalog = $state<Catalog | null>(null)
-  loading = $state(false)
+  catalog = $state.raw<Catalog | null>(null)
+  roster = $state.raw<RosterEntry[]>([])
+  stadiums = $state.raw<StadiumEntry[]>([])
+  tables = $state.raw<TableInfo[]>([])
+  loading = $state(true)
   error = $state('')
-  // browse selection; no category means "everything", which is how Browse opens
-  category = $state<string>('')
-  group = $state<string>('')
-  selected = $state<number | null>(null)
-  search = $state('')
-  modified = $state<number[]>([])
-  update = $state<UpdateInfo | null>(null)   // version and the last release check
+  modified = $state<number[]>([])          // files that differ from the original, by an edit or a clone
+  editedFiles = $state<number[]>([])       // the ones edited, each restored on its own
+  clones = $state<SlotInfo[]>([])          // character slots that play as another character
+  modifiedTables = $state<string[]>([])    // changed tables of game values
+  version = $state(0)                      // goes up after an edit, so images reload
+  update = $state<UpdateInfo | null>(null) // version and the last release check
   updateDismissed = $state(false)
-
+  private owners = new Map<number, Owner>()
 
   async checkUpdates(force = false) {
     try {
       const info = await api.update(false)
       this.update = info
       if (info.check_updates || force) this.update = await api.update(true, force)
-    } catch { /* offline or no server: the banner just stays away */ }
+    } catch { /* offline: the banner just stays away */ }
   }
 
+  /** Reads the open game again. */
   async refresh() {
     this.loading = true
     this.error = ''
     try {
       this.game = await api.game()
       if (this.game.ok) {
-        const [idx, cat] = await Promise.all([api.index(), api.catalog()])
+        const [idx, cat, ros, sta, tab, mod] = await Promise.all([api.index(), api.catalog(),
+          api.roster().catch(() => ({ characters: [] })), api.stadiums().catch(() => ({ stadiums: [] })),
+          api.tables().catch(() => ({ tables: [] as TableInfo[] })), api.modified()])
+        if (idx.error) throw new Error(idx.error)
         this.entries = new Map(idx.entries.map(e => [e.id, e]))
         this.archiveSize = idx.archive_size
         this.catalog = cat
         setCatalogNames(cat.names ?? {})
-        this.modified = (await api.modified()).ids
-        if (this.category && !cat.categories.some(c => c.id === this.category)) this.category = ''
+        this.roster = ros.characters
+        this.stadiums = sta.stadiums
+        this.tables = tab.tables
+        this.setModified(mod)
+        this.findOwners()
       } else {
-        this.entries = new Map()
-        this.catalog = null
-        this.page = 'game'
+        this.entries = new Map(); this.catalog = null; this.roster = []; this.stadiums = []; this.tables = []
+        this.setModified({ ids: [], edited: [], tables: [], clones: [] })
       }
     } catch (e: any) {
       this.error = String(e.message ?? e)
@@ -53,13 +62,57 @@ class AppState {
     }
   }
 
-  nameOf(e: EntrySummary): string {
-    const n = this.catalog?.names?.[String(e.id)]
-    return n ?? friendlyName(e)
+  /** After an edit: reads what changed without closing the page the user is on. */
+  async edited() {
+    const [idx, mod] = await Promise.all([api.index(), api.modified()])
+    this.entries = new Map(idx.entries.map(e => [e.id, e]))
+    this.setModified(mod)
+    this.version++
   }
 
-  go(page: Page) { this.page = page; location.hash = page }
-  open(id: number) { this.selected = id; this.page = 'files' }
+  /** After a clone is made or undone: files changed hands, so the characters are read again too. */
+  async cloned() {
+    const [cat, ros] = await Promise.all([api.catalog(), api.roster()])
+    this.catalog = cat
+    this.roster = ros.characters
+    await this.edited()
+    this.findOwners()
+  }
+
+  private setModified(m: { ids: number[]; edited: number[]; tables: string[]; clones: SlotInfo[] }) {
+    this.modified = m.ids
+    this.editedFiles = m.edited
+    this.modifiedTables = m.tables
+    this.clones = m.clones
+  }
+
+  private findOwners() {
+    this.owners.clear()
+    const character = new Map<string, RosterEntry>()
+    for (const c of this.roster) { character.set(c.name, c); for (const s of c.slots) character.set(s.name, c) }
+    for (const cat of this.catalog?.categories ?? []) {
+      if (cat.id !== 'characters') continue
+      for (const g of cat.groups) {
+        const c = character.get(g.name)
+        if (c) for (const id of g.items) this.owners.set(id, { label: c.name, href: to('characters', c.id) })
+      }
+    }
+    const plain = (s: string) => s.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '_')
+    const parks = this.stadiums.map(s => ({ s, key: plain(s.name) }))
+    for (const e of this.entries.values()) {
+      const m = /^stadium\/(?:props\/)?([a-z_]+)/.exec(e.path)
+      const p = m && parks.find(x => m[1].startsWith(x.key))
+      if (p) this.owners.set(e.id, { label: p.s.name, href: to('stadiums', p.s.id) })
+    }
+    for (const s of this.stadiums) for (const f of s.files) this.owners.set(f.entry, { label: s.name, href: to('stadiums', s.id) })
+  }
+
+  /** The character or stadium a file belongs to, if it has one. */
+  ownerOf(e: EntrySummary): Owner | null { return this.owners.get(e.id) ?? null }
+  nameOf(e: EntrySummary): string { return friendlyName(e) }
+  get changes() { return this.editedFiles.length + this.modifiedTables.length + this.clones.length }
+  /** Whether files can be replaced in the open game as it is now. */
+  get canEdit() { return !!this.game?.edit_ready }
 }
 
 export const app = new AppState()

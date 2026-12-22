@@ -21,22 +21,23 @@
     try { info = await api.movie(entry) } catch (e: any) { msg = e.message }
     if (info?.job) watch(info.job)
     else if (info?.mp4_job) { encoding = true; pollJob(info.mp4_job, api.job, j => (progress = j.progress))
-      .then(async () => { info = await api.movie(entry) }).finally(() => (encoding = false)) }
+      .then(async () => { info = await api.movie(entry) }).catch((e: any) => { msg = e.message }).finally(() => (encoding = false)) }
   }
   async function prepare() {
     busy = true; msg = 'decoding…'
     try {
       const r = await api.prepareMovie(entry)
       if (r.job) await watch(r.job)
-      else { info = await api.movie(entry) }
-    } catch (e: any) { msg = e.message; busy = false }
+      else { info = await api.movie(entry); msg = '' }
+    } catch (e: any) { msg = e.message } finally { busy = false }
   }
   async function watch(id: string) {
     busy = true
-    const jb = await pollJob(id, api.job, j => (progress = j.progress))
-    busy = false
-    if (jb.state === 'error') { msg = jb.error ?? 'failed'; return }
-    msg = ''; info = await api.movie(entry)
+    try {
+      const jb = await pollJob(id, api.job, j => (progress = j.progress))
+      if (jb.state === 'error') { msg = jb.error ?? 'failed'; return }
+      msg = ''; info = await api.movie(entry)
+    } catch (e: any) { msg = e.message } finally { busy = false }
   }
   async function exportFrames() {
     msg = 'exporting…'
@@ -78,12 +79,12 @@
       ctx.drawImage(bmp, 0, 0)
     }
   }
-  onMount(() => { load(); tick(); return () => { alive = false; for (const b of cache.values()) b.close() } })
-  $effect(() => { entry; cache.clear(); frame = -1; info = null; load() })
+  onMount(() => { tick(); return () => { alive = false; for (const b of cache.values()) b.close() } })
+  $effect(() => { entry; cache.clear(); frame = -1; info = null; msg = ''; load() })
 </script>
 
 {#if !info}
-  <div class="dim">loading…</div>
+  {#if msg}<p class="warn">{msg}</p>{:else}<div class="dim">loading…</div>{/if}
 {:else if !info.ready}
   <div class="card">
       <p class="dim" style="margin:0 0 8px">Movies are decoded once into the cache (a few seconds even for the intro), then play here.</p>
