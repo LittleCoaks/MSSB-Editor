@@ -250,6 +250,21 @@ impl Project {
         Ok(())
     }
 
+    /// The entry's file as extracted, or `None` when it wasn't changed.
+    pub fn original(&self, e: &Entry) -> Result<Option<Vec<u8>>> {
+        let Some(path) = self.path_of(e).filter(|p| self.original.contains_key(p)) else {
+            return Ok(None);
+        };
+        if !self.is_changed(&path)? {
+            return Ok(None);
+        }
+        let b = self.backup_dir.join(&path);
+        if !b.exists() || sha1_file(&b)? != self.original[&path] {
+            return project_error(format!("no original copy of {path} was kept"));
+        }
+        Ok(Some(fs::read(&b)?))
+    }
+
     /// Keeps the original before the first change (only if it still is the original).
     fn backup(&self, path: &str, dst: &Path) -> Result<()> {
         let b = self.backup_dir.join(path);
@@ -329,6 +344,14 @@ impl Editing {
         match self {
             Editing::Project(p) => Ok(Replaced::Project(p.replace(e, data)?)),
             Editing::Disc(d) => Ok(Replaced::Disc(d.replace(e, data)?)),
+        }
+    }
+
+    /// The entry's file before the first change, or `None` when it wasn't changed.
+    pub fn original(&self, e: &Entry) -> Result<Option<Vec<u8>>> {
+        match self {
+            Editing::Project(p) => p.original(e),
+            Editing::Disc(d) => d.original(e),
         }
     }
 

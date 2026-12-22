@@ -200,7 +200,7 @@
       {:else if current === 'textures'}
         <FileTextures {d} onchanged={reload} />
       {:else if current === 'audio'}
-        <FileAudio {d} />
+        <FileAudio {d} onchanged={reload} />
       {:else if current === 'songs'}
         <FileSongs {d} />
       {:else if current === 'movie'}

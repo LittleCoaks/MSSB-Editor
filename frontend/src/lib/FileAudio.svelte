@@ -2,11 +2,11 @@
   import { urls, type EntryDetail } from './api'
   import SoundList from './SoundList.svelte'
 
-  let { d }: { d: EntryDetail } = $props()
+  let { d, onchanged }: { d: EntryDetail; onchanged: () => Promise<void> } = $props()
 </script>
 
 {#if d.group}
-  <SoundList entry={d.id} audio={d.audio} sfx={d.sfx} group={d.group} />
+  <SoundList entry={d.id} audio={d.audio} sfx={d.sfx} group={d.group} {onchanged} />
 {:else}
   {#each d.audio as s, n}
     <!-- A musyx pair (left + right, same length and rate) plays as one stereo sample. -->

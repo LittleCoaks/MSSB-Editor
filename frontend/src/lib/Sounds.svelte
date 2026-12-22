@@ -1,6 +1,7 @@
 <script lang="ts">
   // Every sound-effect group of the game: the groups down the side, one group's sounds as a compact
   // list with a single player (SoundList). The open group is the page's id, so Back works.
+  import { untrack } from 'svelte'
   import { api, type EntryDetail, type SoundGroup } from './api'
   import { app } from './state.svelte'
   import { router, to } from './router.svelte'
@@ -14,7 +15,7 @@
   async function load() {
     try { groups = (await api.sounds()).groups; err = '' } catch (e: any) { err = e.message }
   }
-  $effect(() => { app.game; load() })
+  $effect(() => { app.game; app.version; load() })
 
   const wanted = $derived(router.id ? +router.id : null)
   // the open group, else the first game group
@@ -26,7 +27,9 @@
     const id = current
     if (id === null) return
     let alive = true
-    d = null; err = ''
+    void app.version   // Restore on the Changes page changes the sounds too
+    if (untrack(() => d?.id) !== id) d = null
+    err = ''
     api.entry(id).then(x => { if (alive) d = x }).catch((e: any) => { if (alive) err = e.message })
     return () => { alive = false }
   })
@@ -68,7 +71,7 @@
           <h2>{cur.name}</h2>
           <span class="dim">{cur.sfx} sound effects · {cur.samples} samples · {cur.seconds} s of audio · <a href={to('file', cur.entry)}>open file</a>{#if character} · <a href={to('characters', character.id)}>{character.name}’s page</a>{/if}</span>
         </header>
-        <SoundList entry={d.id} audio={d.audio} sfx={d.sfx} group={d.group} />
+        <SoundList entry={d.id} audio={d.audio} sfx={d.sfx} group={d.group} onchanged={() => app.edited()} />
       {/if}
     </section>
   </div>

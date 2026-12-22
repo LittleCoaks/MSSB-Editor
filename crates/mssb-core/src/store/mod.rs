@@ -26,6 +26,7 @@ use crate::{catalog, chars, edit, formats, lzss, names, presets, project::Projec
 
 pub mod media;
 pub mod models;
+pub mod sounds;
 
 /// File extension for an entry kind (Python's EXT_BY_KIND).
 pub fn ext_by_kind(kind: &str) -> &'static str {

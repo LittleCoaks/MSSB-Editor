@@ -18,7 +18,9 @@ use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
 
 /// The payload of an upload: the `file` part, else the bytes of the `path` file.
-fn payload(form: &std::collections::HashMap<String, Field>) -> Result<Vec<u8>, ApiError> {
+pub(super) fn payload(
+    form: &std::collections::HashMap<String, Field>,
+) -> Result<Vec<u8>, ApiError> {
     match form.get("file") {
         Some(Field::File { data, .. }) => Ok(data.clone()),
         _ => {
@@ -85,14 +87,40 @@ pub(super) fn replace_all(
     ids.extend(copies_of(st, st.get(&id.to_string())?)?);
     // the copy in ARAM can't grow, so it goes first and refuses before anything is written
     ids.sort_by_key(|&i| !in_aram(st, i));
+    let changes = ids.into_iter().map(|i| (i, Change::Write(data))).collect();
+    let mut result = None;
+    for (i, r) in change_all(ctx, st, changes)? {
+        if i == id {
+            result = r;
+        }
+    }
+    result.ok_or_else(|| anyhow::anyhow!("entry {id} was not replaced"))
+}
+
+/// One file of a change to several.
+pub(super) enum Change<'a> {
+    Write(&'a [u8]),
+    Restore,
+}
+
+/// Changes every file, or none when one of them can't be.
+pub(super) fn change_all(
+    ctx: &Ctx,
+    st: &mut Store,
+    changes: Vec<(u64, Change)>,
+) -> anyhow::Result<Vec<(u64, Option<Replaced>)>> {
     let modified = st.modified_ids()?;
     let mut done: Vec<(u64, Arc<Vec<u8>>)> = Vec::new();
-    let mut result = None;
-    for &i in &ids {
-        let before = st.data(st.get(&i.to_string())?)?;
-        match replace_one(st, i, data) {
-            Ok(r) if i == id => result = Some(r),
-            Ok(_) => {}
+    let mut results = Vec::new();
+    for (i, change) in &changes {
+        let i = *i;
+        let before = st.bytes(i)?;
+        let made = match change {
+            Change::Write(data) => replace_one(st, i, data).map(Some),
+            Change::Restore => restore_one(st, i).map(|()| None),
+        };
+        match made {
+            Ok(r) => results.push((i, r)),
             Err(e) => {
                 // every one is put back, whatever happens to the others
                 let mut back = Ok(());
@@ -112,9 +140,10 @@ pub(super) fn replace_all(
         }
         done.push((i, before));
     }
+    let ids: Vec<u64> = changes.iter().map(|(i, _)| *i).collect();
     new_thumbs(st, &ids);
     ctx.invalidate();
-    result.ok_or_else(|| anyhow::anyhow!("entry {id} was not replaced"))
+    Ok(results)
 }
 
 pub fn post_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {

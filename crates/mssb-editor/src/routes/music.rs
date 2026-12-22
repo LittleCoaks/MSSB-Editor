@@ -107,7 +107,7 @@ fn check_track(track: &str) -> Result<(), ApiError> {
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// A name for the uploaded file in the temp folder (Python: zzzzdat_<uuid>_<name>).
-fn temp_name(file: &str) -> PathBuf {
+pub(super) fn temp_name(file: &str) -> PathBuf {
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
