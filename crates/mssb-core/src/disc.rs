@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use sha1::{Digest, Sha1};
 
-use crate::{aaaa, fst};
+use crate::{aaaa, fst, layout};
 
 /// Known SHA-1s of the vanilla US (GYQE01) code files.
 pub const KNOWN_SHA1: [(&str, &str); 4] = [
@@ -139,7 +139,12 @@ fn extract_image(image: &Path, out: &Path, code_only: bool) -> Result<()> {
 }
 
 /// Warn (not error) for each known file whose SHA-1 differs. Returns the count of mismatches.
+/// Only the American release's files are known, so other versions are not checked.
 pub fn check_hashes(out: &Path) -> usize {
+    let other = |boot: Vec<u8>| !boot.starts_with(b"GYQE01");
+    if fs::read(out.join("sys/boot.bin")).is_ok_and(other) {
+        return 0;
+    }
     let mut bad = 0;
     for (rel, want) in KNOWN_SHA1 {
         match fs::read(out.join(rel)) {
@@ -163,7 +168,8 @@ pub fn check_hashes(out: &Path) -> usize {
 pub fn write_rels(out: &Path) -> Result<()> {
     let dol = fs::read(out.join("sys/main.dol")).context("reading sys/main.dol")?;
     let aaaa_dat = fs::read(out.join("files/aaaa.dat")).context("reading files/aaaa.dat")?;
-    let rels = aaaa::read_rels_at(&dol, &aaaa_dat, aaaa::REL_TABLE_VA)?;
+    let table = layout::rel_table_va(&dol).unwrap_or(aaaa::REL_TABLE_VA);
+    let rels = aaaa::read_rels_at(&dol, &aaaa_dat, table)?;
     for (name, data) in aaaa::REL_NAMES.iter().zip(rels) {
         let p = out.join(format!("files/{name}.rel"));
         fs::write(&p, data).with_context(|| format!("writing {}", p.display()))?;

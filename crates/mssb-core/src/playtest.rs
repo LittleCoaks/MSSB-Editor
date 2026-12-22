@@ -4,7 +4,7 @@
 //!
 //! - a decomp folder (a project) is built by its own build:
 //!   `python build.py` in its root packs `assets/`, compiles the C source and
-//!   writes `build/mssb-mod.iso`. The editor runs it and shows its output.
+//!   writes `build/GYQE01/mssb.iso`. The editor runs it and shows its output.
 //! - a disc (an image or an extracted folder) has no build yet.
 //!
 //! *Play* starts the emulator on the game: a project's built ISO, a disc image
@@ -32,8 +32,20 @@ use serde_json::{Map, Value};
 use crate::config;
 use crate::game::Game;
 
-/// The built ISO of a decomp folder, relative to its root.
-pub const PROJECT_ISO: &str = "build/mssb-mod.iso";
+/// Where a decomp folder's build puts its ISO, relative to the root: build.py's place,
+/// then the one older build scripts use.
+const PROJECT_ISOS: [&str; 2] = ["build/GYQE01/mssb.iso", "build/mssb-mod.iso"];
+
+/// The built ISO of the decomp folder at `root`: the newest when there are two, or the
+/// place it belongs when there is none.
+fn project_iso(root: &Path) -> PathBuf {
+    let built = PROJECT_ISOS.iter().map(|p| root.join(p));
+    let newest = built
+        .filter(|p| p.is_file())
+        .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok());
+    newest.unwrap_or_else(|| root.join(PROJECT_ISOS[0]))
+}
+
 /// What a build job keeps of its output (used by the UI's log).
 pub const LOG_LINES: usize = 400;
 
@@ -224,7 +236,7 @@ pub fn play_target(game: &Game) -> Result<PathBuf> {
         let Some(root) = game.project_root() else {
             bail!("this decomp folder has no folder");
         };
-        let iso = root.join(PROJECT_ISO);
+        let iso = project_iso(root);
         if !iso.is_file() {
             bail!("this decomp folder hasn't been built yet: press Build first");
         }
@@ -409,7 +421,7 @@ pub fn build_project(game: &Game, log: impl FnMut(&str)) -> Result<Built> {
     if code != 0 {
         bail!("the build failed (exit code {code}); its output says why");
     }
-    let iso = root.join(PROJECT_ISO);
+    let iso = project_iso(root);
     let size = fs::metadata(&iso)
         .ok()
         .filter(|m| m.is_file())
@@ -489,10 +501,22 @@ mod tests {
         let err = play_target(&g).unwrap_err().to_string();
         assert!(err.contains("Build first"), "{err}");
 
-        let iso = g.project_root().unwrap().join("build").join("mssb-mod.iso");
-        fs::create_dir_all(iso.parent().unwrap()).unwrap();
-        fs::write(&iso, b"GYQE01").unwrap();
-        assert_eq!(play_target(&g).unwrap(), iso);
+        // the newest of the two places a build can put it
+        let [new, old] = PROJECT_ISOS.map(|p| g.project_root().unwrap().join(p));
+        fs::create_dir_all(new.parent().unwrap()).unwrap();
+        fs::write(&old, b"GYQE01").unwrap();
+        assert_eq!(play_target(&g).unwrap(), old);
+        let written = |p: &Path, secs| {
+            let f = fs::File::options().append(true).open(p).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                .unwrap();
+        };
+        fs::write(&new, b"GYQE01").unwrap();
+        written(&old, 1_000_000_000);
+        written(&new, 1_000_000_100);
+        assert_eq!(play_target(&g).unwrap(), new);
+        written(&old, 1_000_000_200);
+        assert_eq!(play_target(&g).unwrap(), old);
 
         let disc = base.join("game.iso");
         assert_eq!(play_target(&disc_game(&disc)).unwrap(), disc);
@@ -603,13 +627,14 @@ mod tests {
         let g = checkout(
             &base,
             "import pathlib\nprint('[1/2] compiling')\n\
-             pathlib.Path('build').mkdir()\npathlib.Path('build/mssb-mod.iso').write_bytes(b'x' * 8)\n",
+             pathlib.Path('build/GYQE01').mkdir(parents=True)\n\
+             pathlib.Path('build/GYQE01/mssb.iso').write_bytes(b'x' * 8)\n",
         );
         let mut lines = Vec::new();
         let built = build_project(&g, |l| lines.push(l.to_string())).unwrap();
         assert_eq!(lines, vec!["[1/2] compiling".to_string()]);
         assert_eq!(built.size, Some(8));
-        assert_eq!(built.iso, g.project_root().unwrap().join(PROJECT_ISO));
+        assert_eq!(built.iso, g.project_root().unwrap().join(PROJECT_ISOS[0]));
         let _ = fs::remove_dir_all(&base);
     }
 
