@@ -324,8 +324,8 @@ fn every_kind_of_edit_can_be_undone() {
     huge.extend((0..3u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8));
     let (status, out) = upload(&format!("/api/entry/{copy}/replace"), &[], "f.dat", &huge);
     assert_eq!(status, 400, "{out}");
-    let (status, _) = upload(&format!("{tex}/replace"), &[], "g.png", b"not a picture");
-    assert_ne!(status, 200);
+    let (status, out) = upload(&format!("{tex}/replace"), &[], "g.png", b"not a picture");
+    assert_eq!(status, 400, "{out}");
     same_files(&game, &now, false, "after refused edits");
 
     let edited = modified()["edited"].clone();
