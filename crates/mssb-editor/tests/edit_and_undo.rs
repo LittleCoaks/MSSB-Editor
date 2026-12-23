@@ -430,8 +430,16 @@ fn every_kind_of_edit_can_be_undone() {
     assert_eq!(status, 400, "{out}");
     let why = out["error"].as_str().unwrap();
     assert!(why.contains("unpacked: 2,600,000 bytes"), "{why}");
-    // Mario's model is larger than it was, and shares the memory
-    assert!(why.contains("larger characters"), "{why}");
+    // a match sets memory aside by the largest character
+    let mut large = data(mario);
+    large.resize(400_000, 0);
+    let (status, out) = upload(&format!("/api/entry/{mario}/replace"), &[], "f.dat", &large);
+    assert_eq!(status, 400, "{out}");
+    let why = out["error"].as_str().unwrap();
+    assert!(
+        why.contains("char/mario/model.dat is too large for a match"),
+        "{why}"
+    );
     post(&format!("/api/entry/{park}/restore"), &json!({}));
 
     // what can't be done changes nothing
