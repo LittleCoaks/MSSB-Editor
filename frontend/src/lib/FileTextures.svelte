@@ -54,10 +54,11 @@
       if (!r.path && !r.in_place) facts.push('file rebuilt and appended to ZZZZ.dat')
       if (t.truncated) facts.push(`the last ${t.truncated} bytes of the encoding did not fit the room the file reserves and were dropped`)
       note = {
-        text: `Replaced.${size}${r.path ? ` Saved to ${r.path}.` : ''} The original file is backed up.${alsoChanged(r)}`,
+        text: `Replaced.${size}${r.path ? ` Saved to ${r.path}.` : ''} The original file is backed up.`,
         bad: false,
         detail: `Texture #${n}: ${facts.join(', ')}.${r.also.length ? `\nAlso changed: ${r.also.join(', ')}` : ''}`,
       }
+      note.text += alsoChanged(r)
       await onchanged()
     } catch (e: any) { note = { text: e.message, bad: true } } finally { busy = false }
   }

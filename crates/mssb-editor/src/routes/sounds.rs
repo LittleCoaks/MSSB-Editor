@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use mssb_core::music::audioin;
 use mssb_core::music::dtkadpcm::resample;
@@ -165,7 +164,7 @@ fn write_changes(ctx: &Ctx, st: &mut Store, made: &[(u64, FileChange)]) -> anyho
         .iter()
         .map(|(id, c)| {
             let c = match c {
-                FileChange::Write(d) => Change::Write(Arc::new(d.clone())),
+                FileChange::Write(d) => Change::Write(std::sync::Arc::new(d.clone())),
                 FileChange::Restore => Change::Restore,
             };
             (*id, c)
