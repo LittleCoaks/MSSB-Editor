@@ -41,7 +41,11 @@ pub fn build(key: &str) -> Option<&'static Build> {
 /// Which argument a macro picks for a version.
 fn picks(name: &str, version: i64) -> Option<usize> {
     match name {
-        "US_JP" => Some(usize::from(version < 3)),
+        // the demos have values of their own, which no release uses
+        "US_JP" | "LANG_US_JP" | "US_JP_DEMO" | "US_JP_DEMOS" => Some(usize::from(version < 3)),
+        "DEMO_VALUE" => Some(1),
+        // sounds are written with the number the releases have
+        "SOUND_ID" | "SOUND_GROUP_ID" | "VOICE_ID_BASE" => Some(0),
         "EU_VALUE" => Some(usize::from(version < 4)),
         "EU_US_JP" => Some((4 - version).clamp(0, 2) as usize),
         _ => None,
@@ -106,7 +110,9 @@ fn wipe(b: &mut [u8]) {
 
 /// `src` as `version` sees it: the same length, with the rest as spaces.
 pub fn active(src: &str, version: i64) -> String {
-    if !src.contains("VERSION") && !src.contains("US_JP") && !src.contains("EU_VALUE") {
+    // each macro of `picks` has one of these in its name
+    let words = ["VERSION", "US_JP", "_VALUE", "SOUND_", "VOICE_ID"];
+    if !words.iter().any(|w| src.contains(w)) {
         return src.to_string();
     }
     let mut out = src.as_bytes().to_vec();
@@ -175,7 +181,8 @@ fn pick(out: &mut [u8], code: &mut [u8], version: i64) {
             .find(|&k| !word(code[k]))
             .unwrap_or(code.len());
         let name = std::str::from_utf8(&code[i..end]).unwrap_or_default();
-        let n = picks(name, version).filter(|_| code.get(end) == Some(&b'('));
+        let defines = code[..i].trim_ascii_end().ends_with(b"#define");
+        let n = picks(name, version).filter(|_| !defines && code.get(end) == Some(&b'('));
         let args = n.and_then(|n| Some((n, arguments(code, end)?)));
         let Some((n, (args, close))) = args else {
             i = end;
@@ -273,5 +280,9 @@ mod tests {
             "x = \"a, (\" ; // US_JP(1, 2)"
         );
         assert_eq!(seen("MY_US_JP(1, 2) US_JP")[0], "MY_US_JP(1, 2) US_JP");
+        let demos = "DEMO_VALUE(1, 2) LANG_US_JP(3, 4) US_JP_DEMO(5, 6, 7) SOUND_ID(8)";
+        assert_eq!(seen(demos), ["2 4 6 8", "2 3 5 8", "2 3 5 8"]);
+        let define = "#define SOUND_ID(id) (id)";
+        assert_eq!(seen(define)[0], define);
     }
 }

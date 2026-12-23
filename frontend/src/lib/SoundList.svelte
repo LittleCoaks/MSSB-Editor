@@ -10,7 +10,7 @@
   let { entry, audio, sfx, group, onchanged }: { entry: number; audio: AudioStream[]; sfx: SfxInfo[]; group: GroupInfo | null; onchanged: () => Promise<void> } = $props()
 
   // a row that can be played: a sound effect (through its first sample) or a bare sample
-  interface Row { key: string; name: string; note: string; sample: number | null; stereo: boolean; seconds: number; rate: number }
+  interface Row { key: string; name: string; note: string; when?: string; probable?: boolean; sample: number | null; stereo: boolean; seconds: number; rate: number }
   // a long sample directly followed by one of the same length and rate is the left + right of one recording
   const own = $derived(app.entries.get(entry)?.tag === 'added:sounds')
   const pairs = (n: number) => { if (own) return false; const s = audio[n], t = audio[n + 1]; return !!(s && t && s.kind === 'musyx' && s.seconds >= 3 && t.seconds === s.seconds && t.rate === s.rate) }
@@ -24,7 +24,7 @@
   })
   const sfxRows = $derived<Row[]>(sfx.map((f, i) => {
     const n = f.streams.length ? f.streams[0] : null
-    return { key: 'f' + f.id, name: mine?.files[i] ?? f.name ?? 'sfx ' + hex(f.id, 4), sample: n, stereo: n !== null && pairs(n) && f.streams.includes(n + 1), seconds: n !== null ? audio[n]?.seconds ?? 0 : 0, rate: n !== null ? audio[n]?.rate ?? 0 : 0,
+    return { key: 'f' + f.id, name: mine?.files[i] ?? f.name ?? 'sfx ' + hex(f.id, 4), when: [f.symbol, f.note].filter(Boolean).join(': '), probable: f.probable, sample: n, stereo: n !== null && pairs(n) && f.streams.includes(n + 1), seconds: n !== null ? audio[n]?.seconds ?? 0 : 0, rate: n !== null ? audio[n]?.rate ?? 0 : 0,
              note: mine?.names[i] ? mine.names[i] + (n !== null && audio[n]?.loop ? ' · loops' : '') : (f.name ? `sfx ${hex(f.id, 4)} · ` : '') + `macro ${hex(f.macro, 4)}` + (n === null ? ' · plays through a layer, no direct sample' : ` · sample ${f.streams.map(x => x + 1).join(', ')}`) }
   }))
   const sampleRows = $derived<Row[]>(audio.flatMap((s, n) => n > 0 && pairs(n - 1) ? [] : [{
@@ -41,7 +41,7 @@
     view = sfx.length ? 'sfx' : 'samples'; now = null; q = ''; open = null; note = null
   })
   let q = $state('')
-  const rows = $derived((view === 'sfx' ? sfxRows : sampleRows).filter(r => !q || (r.name + ' ' + r.note).toLowerCase().includes(q.toLowerCase())))
+  const rows = $derived((view === 'sfx' ? sfxRows : sampleRows).filter(r => !q || (r.name + ' ' + r.note + ' ' + (r.when ?? '')).toLowerCase().includes(q.toLowerCase())))
 
   let now = $state<Row | null>(null)
   let player: HTMLAudioElement | undefined = $state()
@@ -141,7 +141,7 @@
     {#each rows as r (r.key)}
       <tr class:on={now?.key === r.key} class:off={r.sample === null} tabindex={r.sample === null ? -1 : 0} onclick={() => play(r)} onkeydown={e => e.key === 'Enter' && e.target === e.currentTarget && play(r)}>
         <td><span class="pl">{now?.key === r.key && !paused ? '⏸' : '▶'}</span></td>
-        <td class:mono={/^(sfx|sample|stream)/.test(r.name)}>{r.name}</td>
+        <td class:mono={/^(sfx|sample|stream)/.test(r.name)} title={r.when}>{r.name}{#if r.probable}<span class="dim small">{" (probable)"}</span>{/if}</td>
         <td class="dim small">{#if isChanged(r)}<span class="changed">changed</span> · {/if}{r.note}</td>
         <td class="num">{r.sample !== null ? secs(r.seconds) : ''}</td>
         <td class="num dim">{r.sample !== null ? (r.rate / 1000).toFixed(1) + ' kHz' : ''}</td>

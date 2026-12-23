@@ -35,10 +35,28 @@ fn round1(x: f64) -> f64 {
     format!("{x:.1}").parse().unwrap_or(x)
 }
 
+/// Whether the open game is a kiosk demo, which numbers its sounds differently.
+pub fn is_demo(st: &Store) -> bool {
+    st.version.as_ref().is_some_and(|v| v.demo)
+}
+
+/// Adds what the decomp calls each sound effect of a list.
+pub fn name_effects(sfx: &mut Value, demo: bool) {
+    for f in sfx.as_array_mut().into_iter().flatten() {
+        let id = f["id"].as_u64().and_then(|id| u16::try_from(id).ok());
+        let e = id.filter(|_| !demo).and_then(soundnames::effect);
+        f["name"] = json!(e.map(|e| e.label()));
+        f["symbol"] = json!(e.map(|e| &e.symbol));
+        f["note"] = json!(e.map_or("", |e| &e.note));
+        f["probable"] = json!(e.is_some_and(|e| e.probable));
+    }
+}
+
 pub fn get_sounds(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
     let r = ctx.read();
     let st = open(ctx, &r)?;
     let names = character_names();
+    let demo = is_demo(st);
     // Python: {gid: names[cid] for cid, gid in enumerate(ID_VOICE_GROUP) if cid in names}
     let mut voice: BTreeMap<u16, String> = BTreeMap::new();
     for (cid, &gid) in chars::ID_VOICE_GROUP.iter().enumerate() {
@@ -77,9 +95,9 @@ pub fn get_sounds(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
             "Instrument bank".to_string()
         } else if let Some(n) = gid.and_then(|id| {
             let practice = st.paths.get(&e.id).is_some_and(|p| p.contains("practice"));
-            soundnames::group(id, practice)
+            soundnames::group(id, practice).filter(|_| !demo)
         }) {
-            n.to_string()
+            n
         } else {
             format!(
                 "Group {}",

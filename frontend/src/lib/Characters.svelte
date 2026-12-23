@@ -123,6 +123,10 @@
     playing = n
     queueMicrotask(() => { if (player) { player.src = urls.audio(d!.sounds!.entry, n); player.load(); player.play().catch(() => {}) } })
   }
+  // what the game plays a clip for; a clip can have more than one use
+  const usesOf = (n: number) => (d?.sounds?.sfx ?? []).filter(f => f.name && f.streams.includes(n))
+  const clipName = (n: number) => [...new Set(usesOf(n).map(f => f.name))].join(' / ') || `Clip ${n + 1}`
+  const clipNote = (n: number) => usesOf(n).map(f => f.symbol + (f.note ? `: ${f.note}` : '') + (f.probable ? ' (probable)' : '')).join('\n')
   // a replace is done: the form closes and the character is read again
   async function clipDone(text: string) {
     replacing = null
@@ -134,7 +138,7 @@
     voiceNote = null
     try {
       await api.restoreSound(d!.sounds!.entry, n, false)
-      voiceNote = { text: `Restored Clip ${n + 1}`, bad: false }
+      voiceNote = { text: `Restored ${clipName(n)}`, bad: false }
       await app.edited()
       if (openId !== null) await load(openId, false)
     } catch (e: any) { voiceNote = { text: e.message, bad: true } }
@@ -289,7 +293,7 @@
             {#each d.sounds.samples as s}
               <div class="clip" class:on={playing === s.n}>
                 <button class="play" onclick={() => play(s.n)} title={s.label}>{playing === s.n ? '⏹' : '▶'}</button>
-                <span class="nm">Clip {s.n + 1}{#if clipChanged.includes(s.n)} <span class="dot" title="changed"></span>{/if}</span>
+                <span class="nm" title={clipNote(s.n)}>{clipName(s.n)}{#if clipChanged.includes(s.n)} <span class="dot" title="changed"></span>{/if}</span>
                 <span class="dim small">{secs(s.seconds)}</span>
                 <a class="small" href={urls.audioDownload(d.sounds.entry, s.n)}>WAV</a>
                 {#if app.canEdit}
@@ -302,7 +306,7 @@
           {#if replacing !== null}
             {@const s = d.sounds.samples.find(x => x.n === replacing)}
             {#if s}
-              {#key s.n}<ReplaceSound entry={d.sounds.entry} sample={s.n} stereo={false} rate={s.rate} name={`Clip ${s.n + 1}`} oncancel={() => (replacing = null)} ondone={clipDone} />{/key}
+              {#key s.n}<ReplaceSound entry={d.sounds.entry} sample={s.n} stereo={false} rate={s.rate} name={clipName(s.n)} oncancel={() => (replacing = null)} ondone={clipDone} />{/key}
             {/if}
           {/if}
           {#if voiceNote}<p class={voiceNote.bad ? 'warn small' : 'ok small'} style="margin:6px 0 0">{voiceNote.text}</p>{/if}

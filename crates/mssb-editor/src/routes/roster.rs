@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::edit::{id_of, no_game, replace_all};
+use super::sounds::{is_demo, name_effects};
 use super::{arg, entry, open};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Params, Req, Resp};
@@ -49,7 +50,10 @@ pub fn get_character(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let r = ctx.read();
     let st = open(ctx, &r)?;
     let cid = character_id(p.str("cid"))?;
-    let d = roster::detail(st, cid).map_err(key_error)?;
+    let mut d = json!(roster::detail(st, cid).map_err(key_error)?);
+    if let Some(sfx) = d.pointer_mut("/sounds/sfx") {
+        name_effects(sfx, is_demo(st));
+    }
     Resp::json(&d)
 }
 
