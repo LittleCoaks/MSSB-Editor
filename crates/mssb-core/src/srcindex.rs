@@ -50,7 +50,7 @@ pub struct Symbol {
     pub addr: u64,
     pub size: u64,
     pub name: String,
-    /// The file that defines it, such as "src/game/data_only/gameplay_tables.c".
+    /// The file that defines it, such as "src/game/match_setup/gameplay_tables.c".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1205,7 +1205,7 @@ mod tests {
     fn two_d_float_table_with_definition_note_and_uses() {
         let t = Tree::new("table");
         t.write(
-            "src/game/data_only/gameplay_tables.c",
+            "src/game/match_setup/gameplay_tables.c",
             "// Bounce factors, one row per stadium.\n\
              f32 ballBounceConstants[7][5] = {\n\
              \x20   { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f },\n\
@@ -1236,7 +1236,7 @@ mod tests {
         let s = find(&idx, "ballBounceConstants");
         assert_eq!(
             s.file.as_deref(),
-            Some("src/game/data_only/gameplay_tables.c")
+            Some("src/game/match_setup/gameplay_tables.c")
         );
         assert_eq!(s.line, Some(2));
         assert_eq!(s.ty.as_deref(), Some("f32"));
