@@ -116,7 +116,7 @@ export const api = {
   build: () => j<{ job: string }>('/api/build', { method: 'POST' }),
   setRelease: (key: string) => j<GameInfo>('/api/decomp/release?key=' + encodeURIComponent(key), { method: 'POST' }),
   extractDisc: (path: string) => j<{ job: string }>('/api/decomp/extract', { method: 'POST', body: path }),
-  play: () => j<{ pid: number; emulator: string; target: string }>('/api/play', { method: 'POST' }),
+  play: () => j<{ pid: number; emulator: string; target: string; stale: boolean }>('/api/play', { method: 'POST' }),
   catalog: () => j<Catalog>('/api/catalog'),
   entry: (id: number) => j<EntryDetail>('/api/entry/' + id),
   text: (id: number) => j<TextDoc>(`/api/entry/${id}/text`),
