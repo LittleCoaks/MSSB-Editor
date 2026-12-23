@@ -51,7 +51,8 @@ In this order:
       below). Hiding a park's own props needs a change to the game's code.
 - [x] **5. Character models.** The same importer plus the skeleton, the skin
       weights and the shapes of faces and hands (`rigged.rs`).
-- [ ] **6. Animations and sequenced songs.** Songs from MIDI are done. Tracks from
+- [ ] **6. Animations and sequenced songs.** Songs from MIDI work, but a file from
+      a real music program hasn't been tried. Tracks from
       glTF are next.
 - [x] **Undo and Redo** for every kind of edit, for as long as the editor is open.
 - [x] **Game values the source writes as names** are picked from a list.
@@ -196,7 +197,8 @@ they mod the game or only want a model, texture or song.
       goes wrong only in a match (`park_collision.rs`). Characters keep their bones, and
       the shapes of their faces and hands (`rigged.rs`, `skin.rs`, `morph.rs`).
 - [x] **ARAM chunk rebuilder.** Character files can grow (`crates/mssb-core/src/aram.rs`).
-- [x] **Song import** for the sequenced songs, from MIDI (`songimport.rs`).
+- [ ] **Song import** for the sequenced songs, from MIDI (`songimport.rs`). It works;
+      a file exported from Ableton Live still has to be tried in the game.
 - [ ] **Faster REL replacements.** Anything referenced from menus.rel takes
       about a minute because the module is recompressed each time; cache it.
 - [x] Texture replacement at any size (re-basing writer).
