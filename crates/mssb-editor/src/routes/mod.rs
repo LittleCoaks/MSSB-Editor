@@ -198,13 +198,13 @@ pub fn open<'a>(ctx: &Ctx, r: &'a StoreRead<'_>) -> Result<&'a Store, ApiError> 
         .ok_or_else(|| ApiError::from(anyhow::Error::new(ctx.no_game())))
 }
 
-/// The entry an id names (Python `st.get`): a missing id is a 404, as the KeyError was.
+/// The entry an id names (Python `st.get`): a missing id is a 404.
 pub fn entry<'a>(st: &'a Store, id: &str) -> Result<&'a Entry, ApiError> {
+    let missing = || ApiError::not_found(format!("the game has no file \"{id}\""));
     if !is_digits(id) {
-        return Err(ApiError::not_found(format!("'{id}'")));
+        return Err(missing());
     }
-    st.get(id)
-        .map_err(|_| ApiError::not_found(format!("'{id}'")))
+    st.get(id).map_err(|_| missing())
 }
 
 /// A query value; Python's parse_qs drops blank values, so blank counts as absent.
@@ -264,12 +264,8 @@ pub fn py_int(s: &str, base: u32) -> Option<i64> {
 /// the ValueError Python raises, which the server answered as a 500.
 pub fn int_arg(req: &Req, key: &str, default: &str, base: u32) -> Result<i64, ApiError> {
     let v = arg(req, key).unwrap_or(default);
-    py_int(v, base).ok_or_else(|| {
-        ApiError::new(
-            500,
-            format!("ValueError: invalid literal for int() with base {base}: '{v}'"),
-        )
-    })
+    py_int(v, base)
+        .ok_or_else(|| ApiError::bad(format!("{key} must be a whole number, not \"{v}\"")))
 }
 
 /// The index range Python's `seq[start:stop]` takes from a sequence of `len`.

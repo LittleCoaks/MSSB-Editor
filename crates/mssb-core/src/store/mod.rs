@@ -23,8 +23,8 @@ use crate::index::{self, index_path_for, load_index, load_meta, Entry};
 use crate::layout::{self, Layout};
 use crate::versions::{Version, US_KEY};
 use crate::{
-    aram, catalog, chars, edit, formats, lzss, modtoml, names, places, presets, project::Project,
-    thumbs,
+    aram, catalog, chars, edit, formats, lzss, modtoml, music, names, places, presets,
+    project::Project, thumbs,
 };
 
 pub mod media;
@@ -563,6 +563,22 @@ impl Store {
         let mut clones: Vec<u64> = self.clone_ids.iter().filter(new).copied().collect();
         clones.sort_unstable();
         out.extend(clones);
+        out.extend(self.changed_music()?);
+        Ok(out)
+    }
+
+    /// The disc's music files that were replaced in an extracted game.
+    fn changed_music(&self) -> Result<Vec<u64>> {
+        let Some(root) = self.game.files_dir.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for e in self.entries.iter().filter(|e| e.archive == "disc") {
+            let name = e.name.rsplit('/').next().unwrap_or("");
+            if music::changed(root, name)? {
+                out.push(e.id);
+            }
+        }
         Ok(out)
     }
 
@@ -580,7 +596,7 @@ impl Store {
         let ov = edit::load_overrides(&self.game)?;
         Ok(ids
             .into_iter()
-            .filter(|id| ov.contains_key(&id.to_string()))
+            .filter(|id| *id >= DISC_ID_BASE || ov.contains_key(&id.to_string()))
             .collect())
     }
 
@@ -609,8 +625,20 @@ impl Store {
     /// The streamed .adp music files on the disc, as synthetic entries (archive "disc").
     pub fn disc_entries(&self) -> Vec<Entry> {
         let files = self.game.list_files("snd/").unwrap_or_default();
-        files
+        // An entry goes by its number, so a file that was added takes none of the disc's own:
+        // originals kept beside the music don't count, and custom tracks come last.
+        let own = |p: &str| {
+            !p.rsplit('/')
+                .next()
+                .is_some_and(|n| n.starts_with("custom_"))
+        };
+        let mut files: Vec<_> = files
             .iter()
+            .filter(|(p, _)| !p.split('/').any(|d| d == music::tracks::BACKUP_DIRNAME))
+            .collect();
+        files.sort_by_key(|(p, _)| !own(p));
+        files
+            .into_iter()
             .enumerate()
             .filter(|(_, (path, _))| path.ends_with(".adp"))
             .map(|(i, (path, &size))| {
@@ -751,11 +779,12 @@ impl Store {
 
 /// main.dol's bytes, from the game folder or out of the image (descriptors.read_dol).
 pub fn read_dol(game: &Game) -> Vec<u8> {
-    index::load_binaries(game, &Layout::us())
-        .ok()
-        .and_then(|bins| bins.into_iter().find(|b| b.module == "dol"))
-        .map(|b| b.data)
-        .unwrap_or_default()
+    let dol = match (game.dol_path(), &game.iso) {
+        (Some(p), _) => index::load_dol(&p),
+        (None, Some(iso)) => index::load_dol_from_image(iso),
+        (None, None) => return Vec::new(),
+    };
+    dol.map(|b| b.data).unwrap_or_default()
 }
 
 fn read_range(p: &std::path::Path, at: u64, len: u64) -> Result<Vec<u8>> {
