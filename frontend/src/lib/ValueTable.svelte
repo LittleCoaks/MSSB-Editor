@@ -23,6 +23,15 @@
     api.table(k).then(r => { if (k === key_) d = r }).catch((e: any) => { if (k === key_) err = e.message })
   })
 
+  // Undo changed something: the values again, with the page left as it is
+  let undos = app.undos
+  $effect(() => {
+    if (app.undos === undos) return
+    undos = app.undos
+    const k = key_
+    api.table(k).then(r => { if (k === key_) d = r }).catch((e: any) => { if (k === key_) err = e.message })
+  })
+
   // a struct can hold numbers and strings side by side
   const isText = (i: number) => typeof d?.original[i] === 'string'
   const anyText = $derived(!!d?.room.length)

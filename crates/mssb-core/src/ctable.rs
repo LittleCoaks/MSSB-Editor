@@ -142,10 +142,17 @@ fn declared(code: &[u8], line: usize, eq: usize) -> Option<(String, usize)> {
         while end > line && code[end - 1].is_ascii_whitespace() {
             end -= 1;
         }
-        if end == line || code[end - 1] != b']' {
+        if end == line {
             break;
         }
-        end = (line..end).rev().find(|&k| code[k] == b'[')?;
+        end = match code[end - 1] {
+            b']' => (line..end).rev().find(|&k| code[k] == b'[')?,
+            // `name[4] __attribute__((aligned(32))) =`
+            b')' => (line..end)
+                .rev()
+                .find(|&k| code[k..end].starts_with(b"__attribute__"))?,
+            _ => break,
+        };
     }
     let start = (line..end).rev().take_while(|&k| is_word(code[k])).last()?;
     let name = std::str::from_utf8(&code[start..end]).ok()?;
@@ -398,6 +405,16 @@ impl Source {
 
     /// What is written at a place.
     fn cell(&self, r: &Range<usize>) -> Cell {
+        let mut r = r.clone();
+        // a macro puts brackets around what it is given: `(5)`
+        while let Some(t) = self.text[r.clone()]
+            .strip_prefix('(')
+            .and_then(|t| t.strip_suffix(')'))
+        {
+            let from = r.start + 1 + (t.len() - t.trim_start().len());
+            r = from..from + t.trim().len();
+        }
+        let r = &r;
         let text = &self.text[r.clone()];
         match number(text) {
             Some(value) => Cell::Number(Literal {
@@ -698,6 +715,28 @@ u8 twice[1] = { 2 };
     #[test]
     fn a_table_defined_twice_is_left_alone() {
         assert!(source(SRC, 3).read("twice", &[1]).is_err());
+    }
+
+    #[test]
+    fn an_attribute_is_no_part_of_the_name() {
+        let s = source("u8 a[2] __attribute__((aligned(32))) = { 1, 2 };\n", 3);
+        assert_eq!(s.read("a", &[2]).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_number_in_brackets_is_a_number() {
+        let s = source(
+            "#define ANIM(n) 7, (n)\nu8 a[3] = { ANIM(4), (1) + (2) };\n",
+            3,
+        );
+        let cells = s.read("a", &[3]).unwrap();
+        let Cell::Number(l) = &cells[1] else {
+            panic!("{:?}", cells[1]);
+        };
+        assert_eq!((l.value, l.text.as_str()), (4.0, "4"));
+        assert!(matches!(cells[2], Cell::Other));
+        let new = s.write("a", &[3], (false, false), &[(1, 9.0)]);
+        assert!(new.unwrap().contains("ANIM(9), (1)"));
     }
 
     #[test]

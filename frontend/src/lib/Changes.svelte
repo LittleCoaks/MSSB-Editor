@@ -7,6 +7,7 @@
   let busy = $state(false)
   let err = $state('')
   let confirming = $state(false)
+  $effect(() => { if (app.undos) err = '' })   // it was about what Undo changed
 
   const files = $derived(app.editedFiles.map(id => {
     const e = app.entries.get(id) ?? null
@@ -40,6 +41,13 @@
   // Restores everything. One that fails is left in the list, and the rest still run.
   async function restoreAll() {
     busy = true; err = ''
+    try { await app.together('Restore everything', restoreEach) } catch (e: any) { err = e.message }
+    // the edits are one step only now
+    await app.edited().catch(() => {})
+    busy = false
+    confirming = false
+  }
+  async function restoreEach() {
     const hadClones = app.clones.length > 0
     let why = ''
     const attempt = async (fn: () => Promise<unknown>) => { try { await fn() } catch (e: any) { why = e.message } }
@@ -59,8 +67,6 @@
       slots = left
     }
     await attempt(() => (hadClones ? app.cloned() : app.edited()))
-    busy = false
-    confirming = false
     if (app.changes) err = `${plural(app.changes, 'change', 'changes')} could not be restored. ${why}`
   }
 </script>
@@ -74,7 +80,7 @@
     {#if any}
       <div class="row">
         {#if confirming}
-          <span>Your changes are lost. Replace them again if you want them back.</span>
+          <span>Every file and value goes back to the original. Undo brings your changes back until you close the editor.</span>
           <button class="danger" onclick={restoreAll} disabled={busy}>Restore everything</button>
           <button onclick={() => (confirming = false)} disabled={busy}>Cancel</button>
         {:else}

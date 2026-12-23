@@ -10,7 +10,7 @@ export interface Texture { n: number; section: number | null; index: number; wid
 export interface Section { index: number; offset: number; size: number; kind: string; magic: number; ntex: number }
 export interface AudioStream { pos: number; kind: string; rate: number; channels: number; seconds: number; samples: number; loop: boolean; label?: string; note?: number }
 /** `name`: what the decomp says the effect is, when it does. */
-export interface SfxInfo { id: number; name: string | null; macro: number; priority: number; streams: number[] }
+export interface SfxInfo { id: number; name: string | null; symbol: string | null; note: string; probable: boolean; macro: number; priority: number; streams: number[] }
 export interface SongInfo { n: number; offset: number; bpm: number; tracks: number; notes: number; seconds: number; tempo: number; channels: number[] }
 export interface TextSize { width: number; lines: number }
 /** `japanese`: letters are full-width characters. `edit` is each string as text to edit, `locked` the strings that aren't text, `why_not` why none can be edited. */
@@ -109,6 +109,7 @@ export interface AddedFile {
   sounds: { group: string; names: string[]; files: string[]; memory: number; free: number; scene: string } | null
   copy: string | null; copy_id: number | null
   pictures: [number, string][]      // of a copy: the textures with a PNG of the mod's own
+  made_by_build: { path: string; there: boolean } | null
   files: string[]; used_in: string[]; built: number | null
 }
 interface Changed { ok: boolean; id: number | null }
@@ -126,7 +127,15 @@ async function j<T>(url: string, init?: RequestInit): Promise<T> {
 /** How far the edits move the game's code in memory. */
 export interface Moved { total: number; files: { id: number; path: string; bytes: number }[]; letters: number | null }
 
+/** An edit that Undo or Redo would change: `Replace texture 3 in`, and the file or thing it was. */
+export interface Done { what: string; entry: number | null; name: string }
+
 export const api = {
+  undoState: () => j<{ undo: Done | null; redo: Done | null }>('/api/undo'),
+  undo: () => j<{ done: Done }>('/api/undo', { method: 'POST' }),
+  redo: () => j<{ done: Done }>('/api/redo', { method: 'POST' }),
+  undoJoin: (what: string) => j<{ ok: boolean }>('/api/undo/join?what=' + encodeURIComponent(what), { method: 'POST' }),
+  undoEnd: () => j<{ ok: boolean }>('/api/undo/end', { method: 'POST' }),
   index: () => j<IndexDoc>('/api/index'),
   game: () => j<GameInfo>('/api/game'),
   setGame: (path: string) => j<GameInfo>('/api/game?path=' + encodeURIComponent(path), { method: 'POST' }),
@@ -187,6 +196,7 @@ export const api = {
   added: (id: number) => j<AddedFile>(`/api/added/${id}`),
   addFile: (fd: FormData) => j<Changed>('/api/added', { method: 'POST', body: fd }),
   copyFile: (of: number, name: string) => j<Changed>('/api/added/copy', { method: 'POST', body: JSON.stringify({ of, name }) }),
+  refreshAdded: () => j<Changed>('/api/added/refresh', { method: 'POST' }),
   renameAdded: (id: number, name: string) => j<Changed>(`/api/added/${id}/rename`, { method: 'POST', body: JSON.stringify({ name }) }),
   restorePicture: (id: number, n: number) => j<Changed>(`/api/added/${id}/pictures/${n}/restore`, { method: 'POST' }),
   addSound: (id: number, fd: FormData) => j<Changed>(`/api/added/${id}/sounds`, { method: 'POST', body: fd }),

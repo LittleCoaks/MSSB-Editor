@@ -332,7 +332,8 @@ impl Macros {
     }
 }
 
-/// Whether a macro stands for `{ .. }` or several of them, and not for statements.
+/// Whether a macro stands for `{ .. }`, for several of them or for several values, and not for
+/// statements.
 fn is_lists(p: &[Piece]) -> bool {
     let mut text = String::new();
     for p in p {
@@ -342,7 +343,19 @@ fn is_lists(p: &[Piece]) -> bool {
         }
     }
     let code = blank(text.trim());
-    code.first() == Some(&b'{') && code.last() == Some(&b'}') && !code.contains(&b';')
+    if code.contains(&b';') {
+        return false;
+    }
+    let mut depth = 0;
+    let several = code.iter().any(|c| {
+        match c {
+            b'(' | b'{' | b'[' => depth += 1,
+            b')' | b'}' | b']' => depth -= 1,
+            _ => {}
+        }
+        *c == b',' && depth == 0
+    });
+    several || (code.first() == Some(&b'{') && code.last() == Some(&b'}'))
 }
 
 impl Unrolled {
@@ -425,6 +438,10 @@ mod tests {
         );
         assert_eq!(u.text.len(), u.code.len());
         assert!(unroll("int a = NUM(3);\nvoid f(void) { STOP(); }\n").is_none());
+        // a macro that is some of the values of a row
+        let src = "#define SONG(n) 29, n\nu8 a[] = { SONG(3), 4 };\n";
+        let u = unroll(src).unwrap();
+        assert_eq!(u.text, "#define SONG(n) 29, n\nu8 a[] = { 29, 3, 4 };\n");
         // called with the wrong number of arguments
         assert!(unroll("T a = ROW(1);\n").is_none());
         // the file's own macro goes before a header's

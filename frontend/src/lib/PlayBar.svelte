@@ -24,6 +24,10 @@
     } catch (e: any) {
       job = { id: '', state: 'error', progress: 0, error: e.message, log: job?.log }
     }
+    // added files the build makes are new now, also when it failed after making them
+    if ([...app.entries.values()].some(e => e.tag === 'added:built')) {
+      await api.refreshAdded().then(() => app.edited()).catch(() => {})
+    }
   }
 
   async function play() {

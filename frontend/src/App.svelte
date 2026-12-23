@@ -5,6 +5,7 @@
   import { PLACES, kindOf } from './lib/places'
   import Search from './lib/Search.svelte'
   import PlayBar from './lib/PlayBar.svelte'
+  import UndoBar from './lib/UndoBar.svelte'
   import Home from './lib/Home.svelte'
   import Characters from './lib/Characters.svelte'
   import Stadiums from './lib/Stadiums.svelte'
@@ -70,6 +71,7 @@
   <button class="nav" onclick={() => history.forward()} title="Forward (Alt+Right)" aria-label="Forward">→</button>
   <Search />
   <div class="status">
+    {#if ok}<UndoBar />{/if}
     {#if app.changes}<a class="pill rw" href={to('changes')}>{app.changes} changed</a>{/if}
     {#if ok}<PlayBar />{/if}
   </div>

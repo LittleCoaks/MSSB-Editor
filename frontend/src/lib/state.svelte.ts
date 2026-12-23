@@ -1,4 +1,4 @@
-import { api, friendlyName, setCatalogNames, type SlotInfo, type Catalog, type EntrySummary, type GameInfo, type RosterEntry, type StadiumEntry, type TableInfo, type UpdateInfo } from './api'
+import { api, friendlyName, setCatalogNames, type SlotInfo, type Catalog, type Done, type EntrySummary, type GameInfo, type RosterEntry, type StadiumEntry, type TableInfo, type UpdateInfo } from './api'
 import { to } from './router.svelte'
 
 /** What a file belongs to: a character, a stadium or a kind of thing, with its page. */
@@ -22,6 +22,8 @@ class AppState {
   modifiedTables = $state<string[]>([])    // changed tables of game values
   // goes up after an edit, so images reload; starts at the time, as the browser keeps images from the last run for an hour
   version = $state(Date.now())
+  undo = $state.raw<{ undo: Done | null; redo: Done | null }>({ undo: null, redo: null })
+  undos = $state(0)                        // goes up after Undo and Redo, so the open page reads its data again
   update = $state<UpdateInfo | null>(null) // version and the last release check
   updateDismissed = $state(false)
   private owners = new Map<number, Owner>()
@@ -53,12 +55,13 @@ class AppState {
         this.stadiums = sta.stadiums
         this.tables = tab.tables
         this.setModified(mod)
-        await this.readAdded()
+        await Promise.all([this.readAdded(), this.readUndo()])
         this.findOwners()
       } else {
         this.entries = new Map(); this.catalog = null; this.roster = []; this.stadiums = []; this.tables = []
         this.setModified({ ids: [], edited: [], tables: [], clones: [] })
         this.canAdd = false; this.addedProblems = []
+        this.undo = { undo: null, redo: null }
       }
     } catch (e: any) {
       this.error = String(e.message ?? e)
@@ -77,7 +80,7 @@ class AppState {
 
   /** After an edit: reads what changed without closing the page the user is on. */
   async edited() {
-    const [idx, mod] = await Promise.all([api.index(), api.modified(), this.readAdded()])
+    const [idx, mod] = await Promise.all([api.index(), api.modified(), this.readAdded(), this.readUndo()])
     this.entries = new Map(idx.entries.map(e => [e.id, e]))
     this.setModified(mod)
     this.version++
@@ -90,6 +93,22 @@ class AppState {
     this.roster = ros.characters
     await this.edited()
     this.findOwners()
+  }
+
+  /** After Undo or Redo, which can have changed any of these. */
+  async undone() {
+    await this.cloned()
+    this.undos++
+  }
+
+  /** Runs several edits that Undo takes back together. */
+  async together<T>(what: string, edits: () => Promise<T>): Promise<T> {
+    await api.undoJoin(what)
+    try { return await edits() } finally { await api.undoEnd().catch(() => { /* the next edit ends it */ }) }
+  }
+
+  private async readUndo() {
+    this.undo = await api.undoState().catch(() => ({ undo: null, redo: null }))
   }
 
   private async readAdded() {
@@ -133,7 +152,7 @@ class AppState {
   /** Whether files can be replaced in the open game as it is now. */
   get canEdit() { return !!this.game?.edit_ready }
   /** The same for one file: an added copy holds what the disc has. */
-  canEditFile(id: number) { return this.canEdit && !['added:copy', 'added:pictures'].includes(this.entries.get(id)?.tag ?? '') }
+  canEditFile(id: number) { return this.canEdit && !['added:copy', 'added:pictures', 'added:built'].includes(this.entries.get(id)?.tag ?? '') }
 }
 
 export const app = new AppState()

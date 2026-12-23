@@ -8,13 +8,13 @@ use mssb_core::copies::copies_of;
 use mssb_core::edit::Editor;
 use mssb_core::index::Entry;
 use mssb_core::presets;
-use mssb_core::soundnames;
 use mssb_core::store::media::ExtractOpts;
 use mssb_core::store::Store;
 use mssb_core::values::Values;
 use mssb_core::{structview, text};
 use serde_json::{json, Map, Value};
 
+use super::sounds::{is_demo, name_effects};
 use super::{arg, entry, hex, int_arg, open, py_range, stem};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Params, Req, Resp};
@@ -94,10 +94,7 @@ pub fn entry_detail(st: &Store, e: &Entry) -> anyhow::Result<Value> {
     d.insert("textures".into(), json!(textures));
     d.insert("audio".into(), json!(fi.audio));
     let mut sfx = json!(fi.sfx);
-    for f in sfx.as_array_mut().into_iter().flatten() {
-        let id = f["id"].as_u64().and_then(|id| u16::try_from(id).ok());
-        f["name"] = json!(id.and_then(soundnames::effect));
-    }
+    name_effects(&mut sfx, is_demo(st));
     d.insert("sfx".into(), sfx);
     d.insert("songs".into(), json!(fi.songs));
     d.insert("group".into(), json!(fi.group));
