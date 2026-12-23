@@ -32,10 +32,10 @@ pub fn get_added(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
 
 /// Reads added/ again: a build can have made files its descriptions name.
 pub fn post_refresh(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
-    change(ctx, |st| {
-        st.refresh_added();
-        Ok(None)
-    })
+    let mut w = ctx.write();
+    w.as_mut().ok_or_else(|| no_game(ctx))?.refresh_added();
+    ctx.invalidate();
+    Resp::json(&json!({ "ok": true, "id": null }))
 }
 
 /// How C code uses an added file, and where it already does.
