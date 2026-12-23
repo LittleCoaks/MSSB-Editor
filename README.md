@@ -599,7 +599,7 @@ mssbtool editor dump                  # or the whole disc (1.4 GB), the folder D
 mssbtool editor music list
 mssbtool editor music install song.mp3 --track mario_01_h.adp
 mssbtool editor music restore --track mario_01_h.adp
-mssbtool editor music --root "D:\dumps\GYQE01\files" list   # another dump (also sets the game)
+mssbtool editor music --root "D:\dumps\GYQE01\files" list   # another dump, for this command only
 ```
 
 Any audio the built-in decoder (symphonia) can open is conformed to 48 kHz
