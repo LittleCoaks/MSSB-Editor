@@ -8,6 +8,8 @@ use mssb_core::copies::{copies_of, in_aram};
 use mssb_core::gx::to_png;
 use mssb_core::image::{read_png, resize as resize_image};
 use mssb_core::index::Entry;
+use mssb_core::model_import;
+use mssb_core::park_size;
 use mssb_core::project::{editor_for, Replaced};
 use mssb_core::resident;
 use mssb_core::store::Store;
@@ -119,6 +121,11 @@ pub(super) fn change_all(
     // a file in ARAM can only grow so far, so those go first and refuse before the others
     // are written
     changes.sort_by_key(|(i, _)| !in_aram(st, *i));
+    let written = changes.iter().filter_map(|(i, c)| match c {
+        Change::Write(data) => Some((*i, data.clone())),
+        Change::Restore => None,
+    });
+    park_size::check(st, &written.collect())?;
     let modified = st.modified_ids()?;
     let mut done: Vec<(u64, Arc<Vec<u8>>)> = Vec::new();
     let mut results = Vec::new();
@@ -235,6 +242,41 @@ fn resize_field(form: &std::collections::HashMap<String, Field>) -> bool {
         Some(Field::File { data, .. }) => data == b"1" || data == b"true",
         Some(Field::Text(s)) => s == "1" || s == "true",
     }
+}
+
+/// Whether a model can be replaced: `why` holds the reason when it can't.
+pub fn get_model_replace(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let section = digits_param(p, "sec")?;
+    let r = ctx.read();
+    let st = open(ctx, &r)?;
+    let e = entry(st, p.str("id"))?;
+    let path = st.paths.get(&e.id).map(String::as_str);
+    Resp::json(&json!({
+        "why": model_import::refusal(st, e, section),
+        "stadium": path.is_some_and(park_size::is_stadium),
+    }))
+}
+
+/// Puts a glTF file in place of one of the entry's models.
+pub fn post_model_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let section = digits_param(p, "sec")?;
+    let form = req.form()?;
+    let file = payload(&form)?;
+    let mut w = ctx.write();
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
+    let id = id_of(st, p.str("id"))?;
+    let made = model_import::import(st, st.get(&id.to_string())?, section, &file)
+        .map_err(|e| ApiError::bad(format!("{e:#}")))?;
+    let r = replace_all(ctx, st, id, &made.data)?;
+    let mut out = match serde_json::to_value(r)? {
+        Value::Object(m) => m,
+        _ => serde_json::Map::new(),
+    };
+    out.insert(
+        "model".into(),
+        json!({ "triangles": made.triangles, "textures": made.textures, "notes": made.notes }),
+    );
+    Resp::json(&Value::Object(out))
 }
 
 pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {

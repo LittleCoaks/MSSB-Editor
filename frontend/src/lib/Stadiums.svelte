@@ -158,6 +158,7 @@
           {/key}
           <p class="dim small" style="margin:8px 0 0" title={shownFile ? 'Every model section of the file drawn together' : "The pack's objects one at a time; the animation list holds only the shown object's own."}>
             {shownFile ? 'Whole stadium' : 'Prop'}{shown.models ? ` · ${shown.models.length} models` : ''}
+            · <a href={to('file', entry)}>Replace a model with your own</a>
           </p>
         {/if}
       </section>

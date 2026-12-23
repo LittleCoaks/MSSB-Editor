@@ -165,7 +165,7 @@ type MaterialKey = (
     u32,
     Option<(usize, usize)>,
     Option<OverlayKey>,
-    (usize, usize),
+    (u32, usize),
 );
 
 /// The glTF buffer, views, accessors, images, textures, materials and samplers
@@ -290,8 +290,8 @@ impl<'a> Writer<'a> {
     /// in one, each as a glTF texture: a viewer that knows them can draw the picture at its
     /// own size. `over` is the same for what the draw lays over that (`extras.overlay`).
     /// Draws with another `look` (`Draw::look` and their pass, see `passes`) get a material of
-    /// their own, and every material has a name of its own: an import finds the console's
-    /// settings and the drawing order by it.
+    /// their own, and every material has a name of its own. The code of the look is in the name,
+    /// so an import finds the console's settings by it, whichever export the name is from.
     #[allow(clippy::too_many_arguments)]
     fn material(
         &mut self,
@@ -302,7 +302,7 @@ impl<'a> Writer<'a> {
         wrap: u32,
         masked: Option<(usize, usize)>,
         over: Option<OverlayKey>,
-        look: (usize, usize),
+        look: (u32, usize),
     ) -> usize {
         let key = (tex, decal, see_through, glow, wrap, masked, over, look);
         if let Some(&i) = self.mat_for.get(&key) {
@@ -317,6 +317,9 @@ impl<'a> Writer<'a> {
             Some(t) => format!("tex{t}"),
             None => "untextured".to_string(),
         };
+        if look.0 != 0 {
+            name.push_str(&format!("_{:06x}", look.0));
+        }
         if decal != 0 {
             name.push_str(&format!("_decal{decal}"));
         }
@@ -667,7 +670,7 @@ fn passes(m: &Mesh, levels: &[usize], clear: &[bool]) -> Vec<usize> {
         (ordered(a) || ordered(b)) && boxes[a].iter().zip(&boxes[b]).all(|(a, b)| near(a, b))
     };
     // the draws of each pass, in the order the passes begin
-    let mut all: Vec<(usize, usize, Vec<usize>)> = Vec::new();
+    let mut all: Vec<(u32, usize, Vec<usize>)> = Vec::new();
     let mut out = Vec::with_capacity(m.draws.len());
     for (i, d) in m.draws.iter().enumerate() {
         let after = all.iter().rposition(|p| p.2.iter().any(|&j| touch(i, j)));

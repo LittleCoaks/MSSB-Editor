@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 
 use crate::formats::{span, Section, Texture};
 use crate::gx;
@@ -144,6 +144,59 @@ fn level_dims(t: &Texture) -> Vec<(usize, usize)> {
     dims
 }
 
+/// A texture that a table doesn't have yet, without smaller levels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewTexture {
+    pub width: usize,
+    pub height: usize,
+    /// one without a palette
+    pub format: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// The bytes of a texture table with the textures `texs`, which are the table's own or only the
+/// first of them, and then `new`.
+pub fn append_textures(
+    data: &[u8],
+    base: usize,
+    texs: &[Texture],
+    new: &[NewTexture],
+    end: Option<usize>,
+) -> Result<Vec<u8>> {
+    let old = rebuild_texture_table(data, base, texs, &HashMap::new(), end)?;
+    let mut out = old[..texs.len() * RECORD].to_vec();
+    let had = be_u16_at(data, base).context("the texture table is cut short")?;
+    let start = (usize::from(had) * RECORD).next_multiple_of(ALIGN);
+    let count = texs.len() + new.len();
+    out.resize((count * RECORD).next_multiple_of(ALIGN), 0);
+    let pixels_at = out.len();
+    out[..2].copy_from_slice(&u16::try_from(count)?.to_be_bytes());
+    out.extend(&old[start..]);
+    for i in 0..texs.len() {
+        // the offsets of the pixels and of the palette, which not every texture has
+        for at in [i * RECORD + 4, i * RECORD + 8] {
+            let v = be_u32_at(&out, at).context("a texture record is cut short")?;
+            if v != 0 {
+                let v = u32::try_from(v as usize - start + pixels_at)?;
+                out[at..at + 4].copy_from_slice(&v.to_be_bytes());
+            }
+        }
+    }
+    for (i, t) in new.iter().enumerate() {
+        let r = (texs.len() + i) * RECORD;
+        let pixels = u32::try_from(out.len())?;
+        out[r + 4..r + 8].copy_from_slice(&pixels.to_be_bytes());
+        out[r + 12..r + 14].copy_from_slice(&u16::try_from(t.height)?.to_be_bytes());
+        out[r + 14..r + 16].copy_from_slice(&u16::try_from(t.width)?.to_be_bytes());
+        // repeats both ways, and is smoothed near and far, as the game's own
+        out[r + 16..r + 20].copy_from_slice(&[1; 4]);
+        out[r + 27] = u8::try_from(t.format)?;
+        out.extend(&t.pixels);
+        pad(&mut out);
+    }
+    Ok(out)
+}
+
 /// The bytes of a texture table (records + data) with `changes` applied,
 /// keyed by record index. Unchanged textures keep their pixels; records that
 /// shared pixel data or a palette keep sharing it.
@@ -222,6 +275,38 @@ pub fn rebuild_texture_table(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn textures_are_added_at_the_end() {
+        // one texture of 4 by 4 pixels
+        let mut data = vec![0u8; 64];
+        data[1] = 1;
+        data[7] = 32;
+        (data[13], data[15], data[27]) = (4, 4, 5);
+        data[32..].fill(7);
+        let texs = crate::formats::parse_texture_table(&data, 0);
+        let new = NewTexture {
+            width: 8,
+            height: 16,
+            format: 14,
+            pixels: vec![9; 64],
+        };
+        let out = append_textures(&data, 0, &texs, &[new.clone(), new], None).unwrap();
+        let all = crate::formats::parse_texture_table(&out, 0);
+        assert_eq!(all.len(), 3);
+        assert_eq!((all[0].data_offset, all[0].width, all[0].fmt), (96, 4, 5));
+        assert_eq!(out[96..128], [7; 32]);
+        let last = &all[2];
+        assert_eq!(
+            (last.width, last.height, last.fmt, last.mips),
+            (8, 16, 14, 0)
+        );
+        assert_eq!(out[last.data_offset..], [9; 64]);
+
+        // and taken away again
+        let less = append_textures(&out, 0, &all[..1], &[], None).unwrap();
+        assert_eq!(less, data);
+    }
 
     #[test]
     fn a_section_listed_twice_stays_one() {

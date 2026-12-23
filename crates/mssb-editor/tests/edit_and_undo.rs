@@ -409,6 +409,31 @@ fn every_kind_of_edit_can_be_undone() {
     };
     assert_ne!(named(&files(&game)), named(&before));
 
+    // a model from its own export, twice: the file must not grow each time
+    let park = id_of("stadium/mario_stadium.dat");
+    let field = format!("/api/entry/{park}/model/3");
+    assert_eq!(get_json(&format!("{field}/replace"))["why"], Value::Null);
+    let glb = get(&format!("{field}.glb"));
+    let out = uploaded(&format!("{field}/replace"), &[], "park.glb", &glb);
+    assert_eq!(out["model"]["notes"], json!([]), "{out}");
+    let once = data(park);
+    uploaded(&format!("{field}/replace"), &[], "park.glb", &glb);
+    assert_eq!(data(park), once);
+    // and from the export of the new model
+    let glb = get(&format!("{field}.glb"));
+    let out = uploaded(&format!("{field}/replace"), &[], "park.glb", &glb);
+    assert_eq!(out["model"]["notes"], json!([]), "{out}");
+    // a park that is too large for the game's memory
+    let mut large = once.clone();
+    large.resize(2_600_000, 0);
+    let (status, out) = upload(&format!("/api/entry/{park}/replace"), &[], "f.dat", &large);
+    assert_eq!(status, 400, "{out}");
+    let why = out["error"].as_str().unwrap();
+    assert!(why.contains("unpacked: 2,600,000 bytes"), "{why}");
+    // Mario's model is larger than it was, and shares the memory
+    assert!(why.contains("larger characters"), "{why}");
+    post(&format!("/api/entry/{park}/restore"), &json!({}));
+
     // what can't be done changes nothing
     let now = files(&game);
     let mut huge = data(copy);

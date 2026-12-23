@@ -78,6 +78,14 @@ impl std::fmt::Display for EditError {
 
 impl std::error::Error for EditError {}
 
+/// `data` as the game's archive holds the entry's file.
+pub fn packed(e: &Entry, data: &[u8]) -> Vec<u8> {
+    match e.compressed() {
+        true => lzss::compress_lazy(data, e.lookback_bits, e.repeat_bits, COMPRESS_ALIGN),
+        false => data.to_vec(),
+    }
+}
+
 /// An `EditError` as an error result.
 pub fn edit_error<T>(msg: impl Into<String>) -> Result<T> {
     Err(EditError(msg.into()).into())
@@ -773,11 +781,7 @@ impl Editor {
                  a replacement must be the same size to be written in place",
             );
         }
-        let blob = if e.compressed() {
-            lzss::compress_lazy(new_data, e.lookback_bits, e.repeat_bits, COMPRESS_ALIGN)
-        } else {
-            new_data.to_vec()
-        };
+        let blob = packed(e, new_data);
         let in_aram = refs.iter().any(|r| {
             r.module == "dol"
                 && self

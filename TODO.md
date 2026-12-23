@@ -47,9 +47,8 @@ In this order:
 - [x] **Open a built ISO with files that moved.** `places.rs` reads where each
       file is from the ISO's own records, also when added code moved them.
 - [ ] **4. Stadiums and objects.** glTF into the game's model format, with its
-      collision and props. A custom stadium importer is being prototyped
-      outside this repo; once it works in the game it is ported here as one job
-      with Model import below.
+      collision and props. The models are done (Model import below). Collision is
+      next. Hiding a park's own props needs a change to the game's code.
 - [ ] **5. Character models.** The same importer plus the skeleton and skin
       weights.
 - [ ] **6. Animations and sequenced songs.** Tracks from glTF, songs from MIDI.
@@ -188,8 +187,10 @@ they mod the game or only want a model, texture or song.
       lists, the texture table, and hand-pose vertex sets for hands. The
       section re-basing writer (`crates/mssb-core/src/rebase.rs`) already slides the rest
       of the container to fit. Done in the core (`geo.rs`, `surface.rs`, `glb.rs`,
-      `remodel.rs`): reading a glTF file and writing the section. Still to do: the page,
-      the size checks, collision, and the skin weights of characters.
+      `remodel.rs`): reading a glTF file and writing the section. Objects and stadiums
+      are replaced on the file's page (`model_import.rs`), and a stadium that is too
+      large for the game is refused (`park_size.rs`). Still to do: collision, and the
+      skin weights of characters.
 - [x] **ARAM chunk rebuilder.** Character files can grow (`crates/mssb-core/src/aram.rs`).
 - [ ] **Song import** for the sequenced menu music (export to MIDI exists).
 - [ ] **Faster REL replacements.** Anything referenced from menus.rel takes

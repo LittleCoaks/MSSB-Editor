@@ -14,6 +14,8 @@ use mssb_core::edit::Editor;
 use mssb_core::formats;
 use mssb_core::game::dump_iso;
 use mssb_core::index;
+use mssb_core::model_import;
+use mssb_core::park_size;
 use mssb_core::project::{editor_for, Replaced};
 use mssb_core::store::Store;
 use mssb_core::texedit::replace_texture as replace_texture_png;
@@ -118,7 +120,9 @@ fn where_text(r: &Replaced) -> String {
 
 /// Refuses data the game would load into too little memory.
 fn fits(store: &Store, id: u64, data: &[u8]) -> Result<()> {
-    buffers::check(store, &BTreeMap::from([(id, Arc::new(data.to_vec()))]))
+    let new = BTreeMap::from([(id, Arc::new(data.to_vec()))]);
+    buffers::check(store, &new)?;
+    park_size::check(store, &new)
 }
 
 /// Python's `replace` command.
@@ -144,6 +148,26 @@ pub fn replace(entry: &str, file: &Path) -> Result<()> {
             },
             d.descriptors
         ),
+    }
+    Ok(())
+}
+
+/// Puts a glTF file in place of a model.
+pub fn replace_model(entry: &str, section: usize, glb: &Path) -> Result<()> {
+    let store = open()?;
+    let mut e = store.get(entry)?.clone();
+    let made = model_import::import(&store, &e, section, &fs::read(glb)?)?;
+    fits(&store, e.id, &made.data)?;
+    let r = editor_for(&store.game, store.paths.clone())?.replace(&mut e, &made.data)?;
+    println!(
+        "model {section} of entry {}: {} triangles, {} new texture(s); {}",
+        e.id,
+        commas(made.triangles as u64),
+        made.textures,
+        where_text(&r)
+    );
+    for n in made.notes {
+        println!("  {n}");
     }
     Ok(())
 }

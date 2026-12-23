@@ -8,6 +8,7 @@
   import TextView from './TextView.svelte'
   import StatsView from './StatsView.svelte'
   import DataView from './DataView.svelte'
+  import ReplaceModel from './ReplaceModel.svelte'
   import FileTextures from './FileTextures.svelte'
   import FileAudio from './FileAudio.svelte'
   import FileSongs from './FileSongs.svelte'
@@ -25,6 +26,8 @@
   let uses = $state<FileUse[]>([])
   let commit = $state<string | null>(null)
   let tab = $state(router.tab)
+  let section = $state(0)   // the model that the viewer shows
+  let loads = $state(0)     // counts the changes, so that the viewer reads the model again
   let busy = $state(false)
   let rawNote = $state<Note | null>(null)
   let restoreNote = $state<Note | null>(null)
@@ -37,7 +40,7 @@
     rawNote = null; restoreNote = null; exportNote = null
     // an id that is not a whole number (file/79/text) is no file at all
     if (!Number.isInteger(cur)) { missing = true; return }
-    api.entry(cur).then(x => { if (cur === id) d = x }).catch(() => { if (cur === id) missing = true })
+    api.entry(cur).then(x => { if (cur === id) { section = x.models[0]?.section ?? 0; d = x } }).catch(() => { if (cur === id) missing = true })
     api.uses(cur).then(r => { if (cur === id) { uses = r.uses ?? []; commit = r.commit } }).catch(() => {})
   })
 
@@ -111,6 +114,7 @@
   async function reload() {
     await app.edited()
     d = await api.entry(id)
+    loads++
   }
 
   async function replaceRaw(f: File | null) {
@@ -222,7 +226,12 @@
         </div>
       {/if}
       {#if current === 'model'}
-        <ModelViewer entry={d.id} models={d.models} banks={d.banks} parts={d.parts} variants={d.variants} />
+        {#key loads}
+          <ModelViewer entry={d.id} models={d.models} banks={d.banks} parts={d.parts} variants={d.variants} bind:section />
+        {/key}
+        {#if canReplace}
+          <div class="swap"><ReplaceModel id={d.id} {section} copies={d.copies ?? []} onchanged={reload} /></div>
+        {/if}
       {:else if current === 'textures'}
         <FileTextures {d} onchanged={reload} />
       {:else if current === 'audio'}
@@ -259,4 +268,5 @@
   .more > summary, .details > summary { cursor: pointer; margin-top: 10px; }
   .details > summary { color: var(--dim); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
   .viewer { margin-top: 16px; }
+  .swap { margin-top: 10px; }
 </style>

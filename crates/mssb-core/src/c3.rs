@@ -76,8 +76,9 @@ pub struct Draw {
     pub picture: Option<Picture>,
     /// what the game lays over the texture (or over the masked picture)
     pub overlay: Option<Overlay>,
-    /// Draws with the same number have the same textures and settings on the console.
-    pub look: usize,
+    /// A short code of the textures and settings it has on the console, the same in every model
+    /// (`look_code`). 0 for a draw that has none.
+    pub look: u32,
 }
 
 /// The second texture of a draw whose first is a mask.
@@ -462,6 +463,15 @@ fn read_idx(v: &[u8], spec: (usize, usize)) -> Option<usize> {
     }
 }
 
+/// 24 bits that stand for a draw's textures and settings (FNV-1a), never 0.
+fn look_code(settings: &[u32]) -> u32 {
+    let bytes = settings.iter().flat_map(|v| v.to_be_bytes());
+    let all = bytes.fold(0x811C_9DC5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    ((all >> 24) ^ (all & 0xFF_FFFF)).max(1)
+}
+
 /// The drawing registers that a display list sets before it draws.
 fn registers(data: &[u8], off: usize, length: usize) -> Result<Vec<u32>> {
     let mut out = Vec::new();
@@ -557,7 +567,6 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
         return Ok(None);
     }
     let mut meshes = Vec::new();
-    let mut looks: Vec<Vec<u32>> = Vec::new();
     for i in 0..ndesc as usize {
         let rec = base + pdesc as usize + i * 8;
         let pobj = n_u32(data, rec)? as usize;
@@ -631,7 +640,9 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
             // the texture, wrap modes and way of blending bound to the first three channels
             let mut bound: [Option<(usize, u32, TexBlend)>; 3] = [None; 3];
             let mut tev = 0;
-            // what `look` tells apart: every texture and the stages, as the states have them
+            // every texture and the stages, as the states have them, and how many of the
+            // textures the corners have coordinates for
+            let mut channels = 0;
             let mut settings = [0; 18];
             for s in 0..nstates {
                 let rec = dol + pstates + s * 16;
@@ -655,6 +666,7 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
                     }
                 } else if sid == 2 {
                     layout = Some(vertex_layout(setting));
+                    channels = (5..13).filter(|c| setting >> (2 * c) & 3 != 0).count();
                 } else if sid == 3 {
                     settings[16..].copy_from_slice(&[flags, setting]);
                     tev = setting;
@@ -711,13 +723,11 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
                             }
                         }
                     }
-                    let mut look = settings.to_vec();
+                    // the other channels hold what earlier surfaces left there
+                    let mut look = settings[..2 * channels].to_vec();
+                    look.extend(&settings[16..]);
                     look.extend(registers(data, dol + plist, blen)?);
-                    let known = looks.iter().position(|l| *l == look);
-                    let look = known.unwrap_or_else(|| {
-                        looks.push(look);
-                        looks.len() - 1
-                    });
+                    let look = look_code(&look);
                     draws.push(Draw {
                         texture: bound[0].map(|b| b.0),
                         tris,
@@ -974,6 +984,8 @@ pub struct Bone {
     pub children: u32,
     /// offset of the next sibling, 0 = none
     pub next: u32,
+    /// the game draws shadows on its mesh (`ACT_BONE_SHADOW_MASK`)
+    pub shadows: bool,
 }
 
 /// NUL-terminated name at `off`, at most 128 bytes, as c3.py's `_cstr`: ASCII,
@@ -1103,6 +1115,7 @@ pub fn parse_actor(data: &[u8], base: usize) -> Option<Vec<Bone>> {
             world: None,
             children: child,
             next: nxt,
+            shadows: u8_at(data, base + off + 27)? & 0x18 != 0,
         });
     }
     compute_world(&mut bones);
@@ -1352,6 +1365,7 @@ pub(crate) mod tests {
             trans,
             world: None,
             children: 0,
+            shadows: false,
             next: 0,
         }
     }
