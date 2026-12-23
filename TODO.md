@@ -57,7 +57,9 @@ In this order:
 - [ ] **New assets in a decomp folder.** A mod adds a file to the game under a
       name, its C code loads it by that name, and Build packs it. Nothing the
       game already has moves.
-  - [ ] Stage 1: files already in the game's format, and copies of the game's files.
+  - [x] Stage 1: files already in the game's format, and copies of the game's files
+        ([docs/added-assets.md](docs/added-assets.md)).
+  - [ ] Pages for added files in the editor. Until then they are described by hand.
   - [ ] Stage 2: pictures, sounds, songs and animations from PNG, WAV, MIDI and
         glTF, and new streamed music.
 

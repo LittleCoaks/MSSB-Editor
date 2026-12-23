@@ -55,7 +55,7 @@ index ebf64f93..274b0621 100644
          }
 +        /* The disc loads one file at a time, so this one starts when the last has ended. */
 +        if (myLogo == NULL) {
-+            myLogo = allocateAlignedMemoryBlock(0x20, myLogoFile._4 & 0x0FFFFFFF);
++            myLogo = allocateAlignedMemoryBlock(0x20, myLogoFile.flagsAndSize & 0x0FFFFFFF);
 +            ARAMTransfer(&myLogoFile, (s32)myLogo, 0, 0);
 +            break;
 +        }

@@ -47,7 +47,7 @@ wherever they do.
 To load the file into memory:
 
 ```c
-void* data = allocateAlignedMemoryBlock(0x20, myLogoFile._4 & 0x0FFFFFFF);
+void* data = allocateAlignedMemoryBlock(0x20, myLogoFile.flagsAndSize & 0x0FFFFFFF);
 ARAMTransfer(&myLogoFile, (s32)data, 0, 0);
 ```
 
@@ -94,4 +94,6 @@ find added files. Build with the editor or `mssbtool decomp build`.
 - **Stage 2:** make added files from PNG, WAV, MIDI and glTF, change pictures in a
   copy, and add streamed music, which is separate files on the disc.
 - **Stage 3, after v1.0:** new stadiums and characters. They need new rows in many
-  of the code's tables, and a new character changes the save's layout.
+  of the code's tables, and a new character changes the save's layout. mssb-dtk's
+  [Getting started](https://github.com/ProjectRio/mssb-dtk/blob/main/docs/getting_started.md#adding-a-character-or-a-stadium-what-the-compiler-will-point-to)
+  explains how the compiler finds the tables that miss a row.

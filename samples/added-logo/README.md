@@ -15,5 +15,5 @@ To try it, in a decomp folder with your disc extracted:
 2. Run `git apply <path to>/boot_scenes.patch` there.
 3. Press **Build**, then **Play**. Press A at the health warning.
 
-The patch was made for mssb-dtk at `8255fb45`. If it no longer applies, make the
+The patch was made for mssb-dtk at `30f58699`. If it no longer applies, make the
 same changes by hand.
