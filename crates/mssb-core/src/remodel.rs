@@ -907,6 +907,7 @@ mod tests {
         let mut like = old.objects[0].clone();
         (like.interleaved, like.positions.width) = (true, 6);
         like.normals = None;
+        (like.positions.stride, like.positions.data) = (12, vec![0; 12]);
         old.objects[0] = build(&like, &surfaces(&old.objects[0]).unwrap()).unwrap();
         let mut scene = Scene::read(&export(&old).1).unwrap();
         let joint = |name: &str, above: &[&str], up: f64| {

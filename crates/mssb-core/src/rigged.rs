@@ -28,6 +28,11 @@ pub struct Rig {
 /// The bones of a point with their weights, the largest first.
 type Weights = Vec<(u16, u16)>;
 
+/// A shape that adds no more than this to a point or to its normal leaves it where it is. The finest
+/// steps of a point's numbers are 0.00006, and two rounded normals can be 0.003 apart.
+const STILL_POINT: f32 = 0.00003;
+const STILL_NORMAL: f32 = 0.003;
+
 /// How one point moves.
 #[derive(Debug, Clone, Default)]
 struct Motion {
@@ -173,6 +178,19 @@ impl Motions {
                         let a = to_unit(n.map(f64::from));
                         let b = to_unit([0, 1, 2].map(|k| f64::from(n[k]) + f64::from(d[k])));
                         (0..3).for_each(|k| to[3 + k] = (b[k] - a[k]) as f32);
+                    }
+                }
+            }
+            // what is left of rounding in other programs
+            for s in shapes
+                .as_flattened_mut()
+                .as_chunks_mut::<3>()
+                .0
+                .chunks_mut(2)
+            {
+                for (part, still) in s.iter_mut().zip([STILL_POINT, STILL_NORMAL]) {
+                    if part.iter().all(|v| v.abs() <= still) {
+                        *part = [0.0; 3];
                     }
                 }
             }

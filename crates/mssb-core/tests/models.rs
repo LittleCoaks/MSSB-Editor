@@ -486,6 +486,7 @@ fn characters_come_back_with_their_bones_and_faces() {
             let count = morph.as_ref().map_or(1, |m| m.shapes);
             let old = Rig { skin, morph };
             for (n, (a, b)) in was.objects.iter().zip(&is.objects).enumerate() {
+                let scale = f32::from(1u16 << (a.positions.format & 0xF));
                 let (a, b) = (moving(a, n, &old), moving(b, n, &made));
                 assert_eq!(a.len(), b.len(), "{at} part {n}");
                 // two of an original's points can differ in how they move and in nothing else
@@ -497,16 +498,26 @@ fn characters_come_back_with_their_bones_and_faces() {
                             .all(|(a, b)| a.0 == b.0 && a.1.abs_diff(b.1) <= 2);
                     // a glTF file has four bones for a point
                     let near = near || a.1.len() > 4 && b.1.len() == 4;
-                    let shapes = |a: &[i16], b: &[i16]| {
+                    // The import drops what a shape adds to a normal when it is 0.003 or less.
+                    let dropped = (0.003 * scale) as u16 + 2;
+                    let shapes = |a: &[i16], b: &[i16], normals: bool| {
+                        let width = a.len().max(b.len()) / count;
+                        let close = |i: usize, a: i16, b: i16| {
+                            let normal = normals && width == 6 && i % 6 >= 3;
+                            a.abs_diff(b) <= if normal { dropped } else { 2 }
+                        };
+                        let all = |a: &[i16], b: &[i16]| {
+                            (a.iter().zip(b).enumerate()).all(|(i, (a, b))| close(i, *a, *b))
+                        };
                         // one that is the same in each shape doesn't move
-                        let still = |v: &[i16]| v.chunks(v.len() / count).all(|c| v.starts_with(c));
+                        let still = |v: &[i16]| v.chunks(width).all(|c| all(&v[..width], c));
                         match (a, b) {
                             ([], []) => true,
                             (v, []) | ([], v) => still(v),
-                            _ => a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 2),
+                            _ => all(a, b),
                         }
                     };
-                    let same = near && shapes(&a.2, &b.2) && shapes(&a.3, &b.3);
+                    let same = near && shapes(&a.2, &b.2, true) && shapes(&a.3, &b.3, false);
                     other += usize::from(!same);
                 }
                 assert!(

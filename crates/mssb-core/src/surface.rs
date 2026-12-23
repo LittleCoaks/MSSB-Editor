@@ -350,6 +350,66 @@ pub fn emptied(like: &Object) -> Object {
     o
 }
 
+/// The original's normals. Programs round normals in their own way when they save a model, and each
+/// one that is a little off would be stored beside the others that were the same.
+struct Normals {
+    /// by place: the point for normals that are stored with it, and a cell of space for others
+    known: HashMap<[i32; 3], Vec<[f32; 3]>>,
+    with_points: bool,
+}
+
+impl Normals {
+    /// How far off a rounded normal can be. After a trip through Blender each of its three numbers
+    /// was off by 0.0015 at most.
+    const NEAR: f32 = 0.003;
+
+    fn new(like: &Object) -> Result<Self> {
+        let mut out = Normals {
+            known: HashMap::new(),
+            with_points: like.interleaved,
+        };
+        if like.interleaved {
+            for i in 0..like.positions.len() {
+                let v: [f32; 6] = values(&like.positions, i)?;
+                out.keep([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
+            }
+        } else if let Some(normals) = &like.normals {
+            for i in 0..normals.len() {
+                let n = values(normals, i)?;
+                out.keep(n, n);
+            }
+        }
+        Ok(out)
+    }
+
+    fn place(&self, at: [f32; 3]) -> [i32; 3] {
+        let cell = if self.with_points {
+            0.001
+        } else {
+            2.0 * Self::NEAR
+        };
+        at.map(|v| (v / cell).round() as i32)
+    }
+
+    fn keep(&mut self, at: [f32; 3], normal: [f32; 3]) {
+        self.known.entry(self.place(at)).or_default().push(normal);
+    }
+
+    /// The nearest of the original's normals if it is almost `n`, or `n`.
+    fn nearest(&self, point: [f32; 3], n: [f32; 3]) -> [f32; 3] {
+        let place = self.place(if self.with_points { point } else { n });
+        let off = |o: &[f32; 3]| (0..3).map(|i| (o[i] - n[i]).powi(2)).sum::<f32>();
+        let around = (0..27).map(|i| [i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1]);
+        around
+            .filter_map(|d| self.known.get(&std::array::from_fn(|i| place[i] + d[i])))
+            .flatten()
+            .filter(|o| off(o) <= Self::NEAR.powi(2))
+            .min_by(|a, b| off(a).total_cmp(&off(b)))
+            .copied()
+            .unwrap_or(n)
+    }
+}
+
 /// What to do with the numbers of an object's points, which its skin decides.
 type Arrange<'a> = &'a mut dyn FnMut(&Object, &[usize]) -> Result<Vec<Option<usize>>>;
 
@@ -420,13 +480,17 @@ pub fn build_tagged(
         coords.push(Pool::<2>::new(fitting(format, far)?));
     }
 
+    let known = Normals::new(like)?;
     // each corner as its indices, by attribute
     let mut indexed: Vec<Vec<[[usize; ATTRIBUTES]; 3]>> = Vec::new();
     for s in surfaces {
         let sets = s.look.sets();
         let mut corner = |c: &Corner| -> Result<[usize; ATTRIBUTES]> {
             let mut out = [0; ATTRIBUTES];
-            let normal = || c.normal.context("a surface has no normals");
+            let normal = || {
+                let n = c.normal.context("a surface has no normals")?;
+                anyhow::Ok(known.nearest(c.position, n))
+            };
             if like.interleaved {
                 let (p, n) = (c.position, normal()?);
                 out[POSITION] = skinned.add([p[0], p[1], p[2], n[0], n[1], n[2]], c.tags[0]);
@@ -735,6 +799,20 @@ mod tests {
             all
         };
         assert_eq!(turned(got), turned(all));
+    }
+
+    #[test]
+    fn rounded_normals_are_the_original_ones() {
+        let mut known = Normals {
+            known: HashMap::new(),
+            with_points: false,
+        };
+        known.keep([0.0, 0.6, 0.8], [0.0, 0.6, 0.8]);
+        known.keep([0.001, 0.6, 0.8], [0.001, 0.6, 0.8]);
+        let near = |n| known.nearest([5.0; 3], n);
+        assert_eq!(near([0.0, 0.6, 0.8]), [0.0, 0.6, 0.8]);
+        assert_eq!(near([0.0009, 0.6011, 0.7992]), [0.001, 0.6, 0.8]);
+        assert_eq!(near([0.0, 0.61, 0.79]), [0.0, 0.61, 0.79]);
     }
 
     #[test]
