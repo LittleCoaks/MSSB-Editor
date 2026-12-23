@@ -97,6 +97,15 @@ enum DecompCmd {
         /// The decomp folder
         folder: PathBuf,
     },
+    /// Write build/<ID>/include/added_assets.h, which names the files in added/ for C code.
+    /// `build` does this itself; use it to compile with ninja or for an editor's completion.
+    Header {
+        /// The release to work on: GYQE01 (American) or GYQJ01 (Japanese)
+        #[arg(long, default_value = "GYQE01", value_name = "ID")]
+        version: String,
+        /// The decomp folder
+        folder: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -155,7 +164,9 @@ fn main() -> Result<()> {
             rels,
             out,
             records,
-        }),
+            added: Default::default(),
+        })
+        .map(|_| ()),
         Cmd::BuildDisc {
             orig_dir,
             out,
@@ -207,6 +218,17 @@ fn main() -> Result<()> {
         Cmd::Decomp(DecompCmd::Build { version, folder }) => decomp::release(&version)
             .and_then(|r| decomp::build(&folder, r, &mut |l| println!("{l}")))
             .map(|_| ()),
+        Cmd::Decomp(DecompCmd::Header { version, folder }) => {
+            let r = decomp::release(&version)?;
+            match decomp::write_header(&folder, r)? {
+                Some(p) => println!("Wrote {}", p.display()),
+                None => println!(
+                    "{} has no added/ folder, so it needs no header",
+                    folder.display()
+                ),
+            }
+            Ok(())
+        }
         Cmd::Editor(cmd) => editor::run(cmd),
     }
 }

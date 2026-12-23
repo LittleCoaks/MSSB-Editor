@@ -1,0 +1,99 @@
+# Adding files to the game
+
+A mod in a [decomp folder](../README.md#a-decomp-folder) can add files to the
+game. You give a file a name, your C code loads it by that name, and Build packs
+it. The game's own files keep their places.
+
+[samples/added-logo](../samples/added-logo) is a small mod that does this.
+
+## Add a file
+
+Put a description in the folder's `added/` and commit it. Its path is the file's
+name: `added/tex/my_logo.toml` adds `tex/my_logo`. It has one of these lines:
+
+```toml
+file = "my_logo.dat"                 # beside the description, already in the game's format
+```
+
+```toml
+copy = "stadium/mario_stadium.dat"   # one of the game's files, by its path in assets/
+```
+
+- A copy is taken from your disc image when you build, as the original has it.
+  Your changes in `assets/` are not in it. Use `copy` for the game's own files, so
+  that your mod doesn't hold the game's data. Build refuses a `file` that is the
+  same as one of them.
+- Names have letters, digits, `_` and `-`, with `/` between folders. Two names
+  that would be the same in C, such as `my-logo` and `my_logo`, are refused.
+- `compress = false` under a `file` stores it uncompressed, for code that streams
+  it from the disc.
+- Both releases of the game use the same lines. A table such as `[GYQJ01]` holds
+  different ones for that release.
+- Git doesn't keep empty folders. If your code always includes the header below,
+  put a README in `added/` so the folder, and with it the header, is always there.
+
+## Use it in C
+
+```c
+#include "added_assets.h"
+
+MatchFileDescriptor myLogoFile = { ADDED_ASSET_TEX_MY_LOGO };
+```
+
+The C name is `ADDED_ASSET_` and the file's name in capitals. It has the same four
+words as the `ASSET_` names in mssb-dtk's `include/main/file/assets.h`, so it goes
+wherever they do.
+
+To load the file into memory:
+
+```c
+void* data = allocateAlignedMemoryBlock(0x20, myLogoFile.flagsAndSize & 0x0FFFFFFF);
+ARAMTransfer(&myLogoFile, (s32)data, 0, 0);
+```
+
+The game loads one file at a time, and a second `ARAMTransfer` cancels the first.
+Wait until `g_DiskLoader.loadStatus.bytes[1] == DISK_LOAD_NONE_RUNNING` before you
+start a load, and again before you use the data.
+
+A file no code uses is packed too, and Build says so.
+
+## When something goes wrong
+
+**The file 'added_assets.h' cannot be opened.** The header is written into
+`build/<ID>/include/` by Build in the editor and by `mssbtool decomp build`. If you
+compile with ninja yourself, write it first:
+
+```
+mssbtool decomp header <folder>
+```
+
+There is no header when the folder has no `added/`. If the header is there and C
+still can't find it, your copy of mssb-dtk is too old: update it.
+
+**undefined identifier 'ADDED_ASSET_...'.** The file isn't in `added/`, or has
+another name.
+
+**The game crashes on a file you added.** ninja on its own makes code that can't
+find added files. Build with the editor or `mssbtool decomp build`.
+
+## How it works
+
+- `ZZZZ.dat` has no list of its files. The game finds each by a 16-byte record in
+  its code: how it is compressed, its size, its place, and its bytes on the disc.
+  So a new file needs a record in C and nothing else.
+- The macros in the header hold a marker made from the file's name. After linking,
+  Build writes the real record over every marker. Changing a file compiles nothing
+  again, and the header changes only when a file is added, removed or renamed.
+- Added files go after the end of `ZZZZ.dat`, each at a multiple of 2,048 bytes.
+  About 829 MB is free on the disc. One file can be up to 256 MB, but the
+  GameCube's memory is 24 MB.
+- The code is in `crates/mssb-core/src/added.rs`.
+
+## Planned
+
+- **Stage 2:** make added files from PNG, WAV, MIDI and glTF, change pictures in a
+  copy, and add streamed music, which is separate files on the disc.
+- **Stage 3, after v1.0:** new stadiums and characters. They need new rows in many
+  of the code's tables, and a new character changes the save's layout. mssb-dtk's
+  [Getting started](https://github.com/ProjectRio/mssb-dtk/blob/main/docs/getting_started.md#adding-a-character-or-a-stadium-what-the-compiler-will-point-to)
+  explains how the compiler finds the tables that miss a row.

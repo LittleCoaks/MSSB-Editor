@@ -1,5 +1,6 @@
 //! `pack`: write aaaa.dat (LZSS-compressed RELs) and a main.dol with a patched relFileTable.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,14 +16,18 @@ pub struct Options {
     pub out: PathBuf,
     /// Asset records to rewrite in main.dol and the RELs (`assets pack`'s records.txt)
     pub records: Option<PathBuf>,
+    /// The records of the files a mod adds
+    pub added: crate::added::Records,
 }
 
-pub fn pack(o: &Options) -> Result<()> {
+/// Returns how often the code uses each added file.
+pub fn pack(o: &Options) -> Result<BTreeMap<String, usize>> {
     let records = match &o.records {
         Some(p) => crate::assets::read_records(p)?,
         None => Default::default(),
     };
-    let mut counts = std::collections::BTreeMap::new();
+    let mut counts = BTreeMap::new();
+    let mut uses: BTreeMap<String, usize> = o.added.keys().map(|n| (n.clone(), 0)).collect();
     let mut paths: [Option<PathBuf>; aaaa::REL_COUNT] = [None, None, None];
     for r in &o.rels {
         let (name, path) = r
@@ -45,10 +50,12 @@ pub fn pack(o: &Options) -> Result<()> {
             .with_context(|| format!("missing --rel {}=<path>", aaaa::REL_NAMES[i]))?;
         let mut rel = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
         crate::assets::apply_records(&mut rel, &records, &mut counts);
+        crate::added::patch(&mut rel, &o.added, &mut uses)?;
         rels.push(rel);
     }
     let mut dol = fs::read(&o.dol).with_context(|| format!("reading {}", o.dol.display()))?;
     crate::assets::apply_records(&mut dol, &records, &mut counts);
+    crate::added::patch(&mut dol, &o.added, &mut uses)?;
     // a longer ARAM chunk also needs more memory, which the code asks for
     for (old, new) in records.get(crate::assets::CHUNK).into_iter().flatten() {
         let size = |r: &[u8; 12]| u32::from_be_bytes([r[0], r[1], r[2], r[3]]);
@@ -69,7 +76,7 @@ pub fn pack(o: &Options) -> Result<()> {
     write(&o.out.join("aaaa.dat"), &aaaa_dat)?;
     write(&o.out.join("main.dol"), &out_dol)?;
     println!("relFileTable at {va:#x}");
-    Ok(())
+    Ok(uses)
 }
 
 fn write(p: &Path, d: &[u8]) -> Result<()> {

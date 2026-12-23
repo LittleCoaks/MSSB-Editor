@@ -22,7 +22,7 @@ use sha1::{Digest, Sha1};
 
 use crate::assets::ArchiveReader;
 use crate::playtest::{find_on_path, python_command, run_logged, Built};
-use crate::{assets, builddisc, cver, disc, modtoml, pack};
+use crate::{added, assets, builddisc, cver, disc, modtoml, pack};
 
 /// A release of the game that a decomp folder can be opened as.
 #[derive(Debug, PartialEq, Eq)]
@@ -273,6 +273,32 @@ fn ninja_command(python: &dyn Fn() -> Command) -> Result<Command> {
     Ok(c)
 }
 
+/// Writes the header that gives C code the folder's added files, for a release, and returns
+/// its path. None without an `added/` folder.
+pub fn write_header(root: &Path, r: &Release) -> Result<Option<PathBuf>> {
+    let list = added::load(root, r.key)?;
+    added::write_header(&Paths::new(root, r).out, list.as_deref())
+}
+
+/// How often the code of the release's last build uses each added file it packed.
+pub fn added_uses(root: &Path, r: &Release) -> BTreeMap<String, usize> {
+    added::uses(&Paths::new(root, r).out)
+}
+
+/// Whether the ninja file lets all C code include what is in the release's own include folder.
+/// Some libraries' code can in any copy of mssb-dtk.
+fn finds_header(ninja: &str, r: &Release) -> bool {
+    let flag = format!("-i build/{}/include", r.key);
+    // a `$` at the end of a line continues it on the next
+    let text = ninja.replace('\\', "/").replace("$\r\n", "$\n");
+    let whole: Vec<_> = text.split("$\n").map(str::trim_start).collect();
+    let whole = whole.concat();
+    let mut flags = whole
+        .lines()
+        .filter(|l| l.trim_start().starts_with("cflags ="));
+    flags.all(|l| l.contains(&flag))
+}
+
 /// Compiles a release's code in `root`, packs it with the changed assets, and writes the ISO.
 pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Built> {
     let p = Paths::new(root, r);
@@ -294,6 +320,11 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
     };
     let mut ninja = ninja_command(&python)?;
 
+    let list = added::load(root, r.key)?;
+    let files = list.as_deref().unwrap_or_default();
+    assets::check_added(&p.manifest, &p.asset_hashes, files)?;
+    added::write_header(&p.out, list.as_deref())?;
+
     // A ninja file of its own, so a plain `ninja` still checks the build
     // against the original. configure.py runs every time: it finds new files.
     let ninja_file = format!("build/{}/mod.ninja", r.key);
@@ -303,6 +334,13 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
     let code = run_logged(c, log)?;
     if code != 0 {
         bail!("configure.py failed (exit code {code}); its output says why");
+    }
+    if list.is_some() && !finds_header(&fs::read_to_string(root.join(&ninja_file))?, r) {
+        bail!(
+            "this copy of mssb-dtk is too old for files in added/: its C code can't find {}. \
+             Update it from ProjectRio/mssb-dtk",
+            added::HEADER
+        );
     }
     ninja.args(["-f", &ninja_file]).current_dir(root);
     let mut said: Vec<String> = Vec::new();
@@ -338,15 +376,16 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
     let packed_assets = p.out.join("assets");
     let packed = p.out.join("packed");
     log("Packing the changed assets");
-    assets::pack(
+    assets::pack_with(
         &image,
         &p.manifest,
         &p.assets,
         &p.asset_hashes,
         &packed_assets,
+        files,
     )?;
     log("Packing the code");
-    pack::pack(&pack::Options {
+    let uses = pack::pack(&pack::Options {
         dol: p.out.join("main.dol"),
         elf: p.out.join("main.elf"),
         rels: RELS
@@ -355,7 +394,16 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
             .collect(),
         out: packed.clone(),
         records: Some(packed_assets.join("records.txt")),
+        added: added::read_records(&packed_assets)?,
     })?;
+    added::save_uses(&p.out, &uses)?;
+    for a in files.iter().filter(|a| uses.get(&a.name) == Some(&0)) {
+        log(&format!(
+            "Note: no code uses {} yet. In C it is {}.",
+            a.name,
+            a.macro_name()
+        ));
+    }
     log(&match &header {
         Some(h) => format!("Writing the ISO with the game ID {}", h.game_id),
         None => "Writing the ISO".to_string(),
@@ -509,6 +557,21 @@ mod tests {
             "{e}"
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn knows_whether_c_code_finds_the_header() {
+        let r = &RELEASES[0];
+        let ok = "  cflags = -i include -i $\n      build/GYQE01/include $\n      -O4\n";
+        assert!(finds_header(ok, r));
+        assert!(finds_header(
+            &ok.replace('\n', "\r\n").replace('/', "\\"),
+            r
+        ));
+        // the assembler's flag, another release's, and only some of the C code
+        assert!(!finds_header("  cflags = -I build/GYQE01/include", r));
+        assert!(!finds_header(&ok.replace("GYQE01", "GYQJ01"), r));
+        assert!(!finds_header(&format!("{ok}  cflags = -i include\n"), r));
     }
 
     #[test]

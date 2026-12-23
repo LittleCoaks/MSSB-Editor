@@ -1,0 +1,72 @@
+diff --git a/src/main/frontend/boot_scenes.c b/src/main/frontend/boot_scenes.c
+index ebf64f93..274b0621 100644
+--- a/src/main/frontend/boot_scenes.c
++++ b/src/main/frontend/boot_scenes.c
+@@ -20,6 +20,7 @@
+ #include "Dolphin/GX/GXPixel.h"
+ #include "main/file/dvd_cancel.h"
+ #include "main/movie/movie.h"
++#include "added_assets.h"
+ #include "main/file/assets.h"
+ #include "main/system/system_state.h"
+ #include "main/file/hand_item_queue.h"
+@@ -72,6 +73,10 @@ MatchFileDescriptor BootSequenceFiles[1] = {
+ /* The logo texture file (loaded by bootScenes_load). */
+ MatchFileDescriptor bootScreensFileDescriptor = { ASSET_TEX_BOOT_SCREENS_HEALTH_WARNING_NINTENDO_LOGO };
+ 
++/* The added picture, shown in place of the second logo. */
++MatchFileDescriptor myLogoFile = { ADDED_ASSET_TEX_MY_LOGO };
++TextureRecord* myLogo;
++
+ MatchFileDescriptor titleScreenTexturesFileDescriptor = { ASSET_TEX_TITLE_SCREEN_LOGO_AND_ARTWORK };
+ 
+ UIRecordDescriptor titleScreenUIRecords[4] = {
+@@ -694,6 +699,8 @@ void titleScreenUITask(void) {
+             case TITLE_STEP_START:
+                 popSoundGroupChecked();
+                 freeAudioFile(0x2F);
++                freeAlignedMemoryBlock(myLogo);
++                myLogo = NULL;
+                 freeAlignedMemoryBlock(scene->bootTextures);
+                 unregisterUIContainer(0x16);
+                 freeAlignedMemoryBlock(scene->titleTextures);
+@@ -708,6 +715,8 @@ void titleScreenUITask(void) {
+                 freeAudioFile(0x2F);
+                 popSoundGroupChecked();
+                 freeAudioFile(0x25);
++                freeAlignedMemoryBlock(myLogo);
++                myLogo = NULL;
+                 freeAlignedMemoryBlock(scene->bootTextures);
+                 unregisterUIContainer(0x16);
+                 freeAlignedMemoryBlock(scene->titleTextures);
+@@ -816,7 +825,8 @@ void bootScenes_updateLogos(void) {
+         case BOOT_LOGO_CENTER_IN:
+         case BOOT_LOGO_CENTER_HOLD:
+         case BOOT_LOGO_CENTER_OUT:
+-            QUEUE_LOGO(BOOT_DRAW_CENTERED_LOGO, 2);
++            QUEUE_LOGO(BOOT_DRAW_CENTERED_LOGO, 0);
++            DRAW_ITEM(scene)->textures = myLogo;
+             break;
+         case BOOT_LOGO_RED_IN:
+         case BOOT_LOGO_RED_HOLD:
+@@ -919,6 +929,12 @@ void bootScenes_load(void) {
+         if (g_DiskLoader.loadStatus.bytes[1] != DISK_LOAD_NONE_RUNNING) {
+             break;
+         }
++        /* The disc loads one file at a time, so this one starts when the last has ended. */
++        if (myLogo == NULL) {
++            myLogo = allocateAlignedMemoryBlock(0x20, myLogoFile.flagsAndSize & 0x0FFFFFFF);
++            ARAMTransfer(&myLogoFile, (s32)myLogo, 0, 0);
++            break;
++        }
+ #if VERSION < VERSION_EU
+         if (g_System.bootEntry == BOOT_ENTRY_COLD || g_System.bootEntry == BOOT_ENTRY_RESET) {
+             setBlackScreenCallback((void (*)(void))setBootVideoMode);
+@@ -929,6 +945,7 @@ void bootScenes_load(void) {
+         file = scene->bootTextures;
+         file->textures = (TextureRecord*)((u32)file->textures + (u32)file);
+         convertTextureHeader(scene->bootTextures->textures);
++        convertTextureHeader(myLogo);
+         scene->step = 0;
+         scene->fade = 0;
+         scene->promptFade = 0;
