@@ -122,9 +122,9 @@ pub fn to_obj(model: &Model, mtl_name: Option<&str>) -> String {
             if let Some(t) = d.texture {
                 lines.push(format!("usemtl tex{t}"));
             }
-            for tri in &d.tris {
+            for tri in d.outward() {
                 let mut parts: Vec<String> = Vec::new();
-                for &(p, n, t, _col) in tri {
+                for (p, n, t, _col) in tri {
                     // an index past the end would make the whole file unreadable
                     let Some(p) = p.filter(|&p| p < m.positions.len()) else {
                         break;
@@ -615,7 +615,7 @@ fn mesh_primitives(
         let has_n = !m.normals.is_empty() && any_key(|v| v.1.is_some());
         let has_t = !m.uvs.is_empty() && any_key(|v| v.2.is_some());
         let has_c = m.colors.len() > 1 && any_key(|v| v.3.is_some());
-        for key in d.tris.iter().flatten() {
+        for key in &d.outward().flatten().collect::<Vec<_>>() {
             let Some(p) = key.0.filter(|&p| p < m.positions.len()) else {
                 idx.push(0);
                 continue;
@@ -945,7 +945,7 @@ mod tests {
         };
         let obj = to_obj(&m, None);
         assert_eq!(obj.matches("\nv ").count(), 3);
-        assert!(obj.contains("f 1/1 2/2 3/3"), "{obj}");
+        assert!(obj.contains("f 1/1 3/3 2/2"), "{obj}");
         assert!(obj.contains("vt 0.0 1.0"), "{obj}");
         assert!(to_obj(&m, Some("m.mtl")).starts_with("mtllib m.mtl\n"));
     }

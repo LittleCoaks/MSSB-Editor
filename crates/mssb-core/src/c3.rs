@@ -76,6 +76,12 @@ pub struct Draw {
 }
 
 impl Draw {
+    /// The triangles as model files want them. The console draws a triangle whose corners run
+    /// clockwise, and glTF, COLLADA and OBJ take that as the back of the surface.
+    pub fn outward(&self) -> impl Iterator<Item = [Key; 3]> + '_ {
+        self.tris.iter().map(|&[a, b, c]| [a, c, b])
+    }
+
     /// A draw with the defaults c3.py gives: no matrix, repeat wrap, no overlay.
     pub fn new(texture: Option<usize>, tris: Vec<[Key; 3]>) -> Self {
         Draw {

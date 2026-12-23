@@ -554,7 +554,7 @@ fn geometry(d: &mut Doc, mi: usize, m: &Mesh) {
             ));
         }
         let mut p: Vec<String> = Vec::new();
-        for tri in &dr.tris {
+        for tri in dr.outward() {
             for v in tri {
                 p.push(clamp(v.0, m.positions.len()).to_string());
                 if has_n {
@@ -1203,7 +1203,7 @@ mod tests {
             tag_attrs(tris, "input", "semantic"),
             ["VERTEX", "NORMAL", "TEXCOORD", "COLOR"]
         );
-        assert!(x.contains("<p>0 0 0 0 1 1 1 1 2 2 2 2</p>"));
+        assert!(x.contains("<p>0 0 0 0 2 2 2 2 1 1 1 1</p>"));
         assert!(x.contains("<instance_geometry url=\"#geo0\">"));
     }
 
@@ -1226,7 +1226,7 @@ mod tests {
             )],
         );
         let x = to_dae(&Model { meshes: vec![m] }, &HashMap::new(), &[], None, &[]);
-        assert!(x.contains("<p>0 0 2</p>"));
+        assert!(x.contains("<p>0 2 0</p>"));
         let tris = &x[x.find("<triangles").expect("triangles")..];
         assert_eq!(tag_attrs(tris, "input", "semantic"), ["VERTEX"]);
         assert_eq!(x.matches("<material id=\"matuntextured\"").count(), 1);
