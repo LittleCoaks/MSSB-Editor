@@ -7,6 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mssb_core::added::{self, Added, Source};
+use mssb_core::game::Game;
+use mssb_core::store::Store;
 use mssb_core::{assets, lzss};
 
 fn sample() -> PathBuf {
@@ -152,4 +154,68 @@ fn added_files_go_after_the_games_own() {
     assert!(check(Source::Copy("no/such.dat".into())).is_err());
     assert!(check(file(&out.join("gone.dat"), true)).is_err());
     fs::remove_dir_all(&out).unwrap();
+}
+
+/// Adds, copies, replaces, renames and removes files through the open game, as the pages do.
+/// It leaves the folder as it was.
+#[test]
+fn added_files_are_entries_like_the_games_own() {
+    let Some(root) = std::env::var_os("MSSB_DECOMP").map(PathBuf::from) else {
+        eprintln!("skipped: set MSSB_DECOMP to a decomp folder with the disc extracted");
+        return;
+    };
+    let had_folder = root.join(added::FOLDER).is_dir();
+    let mut st = Store::open(None, None, Some(Game::open_project(&root, None))).unwrap();
+    let before = st.entries.len();
+    let logo = fs::read(sample().join("added/tex/my_logo.dat")).unwrap();
+
+    let id = st.add_file("zz_test/logo", &logo).unwrap();
+    let e = st.get(&id.to_string()).unwrap();
+    assert_eq!((e.archive.as_str(), e.ntex), ("added", 1));
+    assert_eq!(st.paths[&id], "added/zz_test/logo");
+    assert!(*st.data(e).unwrap() == logo);
+    let png = st.thumb_png(e, true).unwrap().unwrap();
+
+    // another picture, and the small one made of it is new too
+    let mut dark = logo.clone();
+    dark[0x20..].fill(0x80);
+    st.replace_added(id, &dark).unwrap();
+    let e = st.get(&id.to_string()).unwrap();
+    assert!(*st.data(e).unwrap() == dark);
+    assert!(st.thumb_png(e, true).unwrap().unwrap() != png);
+
+    let park = st.game_file("stadium/mario_stadium.dat").unwrap().clone();
+    let own = st.original(&park).unwrap();
+    let own = own.unwrap_or_else(|| st.data(&park).unwrap().to_vec());
+    assert!(st.add_file("zz_test/own", &own).is_err());
+    let copy = st.add_copy("zz_test/park", park.id).unwrap();
+    assert!(*st.data(st.get(&copy.to_string()).unwrap()).unwrap() == own);
+    assert!(st.replace_added(copy, &logo).is_err());
+    assert!(st.add_copy("zz_test/again", id).is_err());
+    let again = st.add_copy("zz_test/again", copy).unwrap();
+
+    let new = st.rename_added(id, "zz_test/other").unwrap();
+    assert!(new != id && st.by_id(id).is_none());
+    assert!(*st.data(st.get(&new.to_string()).unwrap()).unwrap() == dark);
+    // what the game has was never touched
+    assert!(st.modified_ids().unwrap().iter().all(|i| *i < 1_000_000));
+
+    // a description that can't be used is reported, and the game still opens
+    let broken = root.join("added/zz_test/broken.toml");
+    fs::write(&broken, "file = \"gone.dat\"").unwrap();
+    st.refresh_added();
+    assert_eq!(st.added_problems.len(), 1, "{:?}", st.added_problems);
+    assert!(st.added_problems[0].starts_with("added/zz_test/broken.toml"));
+    assert!(st.by_id(new).is_some());
+    fs::remove_file(&broken).unwrap();
+
+    for i in [new, copy, again] {
+        st.remove_added(i).unwrap();
+    }
+    assert_eq!(st.entries.len(), before);
+    assert!(!root.join("added/zz_test").exists());
+    if !had_folder {
+        fs::remove_dir(root.join(added::FOLDER)).unwrap();
+        mssb_core::decomp::write_header(&root, st.game.release).unwrap();
+    }
 }

@@ -1,0 +1,65 @@
+<script lang="ts">
+  // Asks for the name of an added file: a new one, a copy of one of the game's, or a new name.
+  import { cNameOf } from './api'
+
+  let { title, action, name = '', pick = false, onsave, onclose }: {
+    title: string; action: string; name?: string
+    pick?: boolean                                      // also asks for the file
+    onsave: (name: string, file: File | null) => Promise<void>; onclose: () => void
+  } = $props()
+
+  // svelte-ignore state_referenced_locally
+  let value = $state(name)
+  let file = $state<File | null>(null)
+  let error = $state('')
+  let busy = $state(false)
+  let box: HTMLInputElement | undefined = $state()
+  $effect(() => { box?.focus(); box?.select() })
+
+  const clean = $derived(value.trim())
+  function choose(f: File | null) {
+    file = f
+    // a name the user typed stays
+    if (f && !clean) value = f.name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '_')
+  }
+  async function save(e: Event) {
+    e.preventDefault()
+    busy = true; error = ''
+    try { await onsave(clean, file) } catch (x: any) { error = x.message } finally { busy = false }
+  }
+</script>
+
+<svelte:window onkeydown={e => { if (e.key === 'Escape' && !busy) { e.preventDefault(); onclose() } }} />
+
+<div class="scrim">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="added-title">
+  <form onsubmit={save}>
+    <h2 id="added-title">{title}</h2>
+    {#if pick}
+      <div class="row">
+        <label class="btn">Choose a file… <input type="file" hidden onchange={e => choose((e.target as HTMLInputElement).files?.[0] ?? null)}></label>
+        <span class="small" class:dim={!file}>{file ? file.name : "It has to be in the game's own format, like the files here."}</span>
+      </div>
+    {/if}
+    <label class="name">Name <input type="text" bind:this={box} bind:value placeholder="tex/my_logo" spellcheck="false" autocomplete="off"></label>
+    <p class="dim small">
+      {#if clean}In C it is <code>{cNameOf(clean)}</code>.{:else}Letters, digits, _ and -, with / between folders.{/if}
+    </p>
+    {#if error}<p class="warn small">{error}</p>{/if}
+    <div class="buttons">
+      <button class="primary" type="submit" disabled={busy || !clean || (pick && !file)}>{action}</button>
+      <button type="button" onclick={onclose} disabled={busy}>Cancel</button>
+    </div>
+  </form>
+  </div>
+</div>
+
+<style>
+  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; z-index: 100; }
+  .dialog { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; width: min(480px, calc(100vw - 40px)); }
+  h2 { margin: 0 0 14px; font-size: 16px; }
+  .name { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  .name input { flex: 1; }
+  p { margin: 8px 0 0; overflow-wrap: anywhere; }
+  .buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+</style>

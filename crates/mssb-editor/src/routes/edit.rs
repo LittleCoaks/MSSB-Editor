@@ -52,6 +52,9 @@ pub(super) fn id_of(st: &Store, id: &str) -> Result<u64, ApiError> {
 
 /// Writes `data` as one entry's file and refreshes what is cached of it.
 fn replace_one(st: &mut Store, id: u64, data: &[u8]) -> anyhow::Result<Replaced> {
+    if st.added.contains_key(&id) {
+        return st.replace_added(id, data).map(Replaced::Project);
+    }
     let mut changed = st.get(&id.to_string())?.clone();
     let r = editor_for(&st.game, st.paths.clone())?.replace(&mut changed, data);
     // even a refused change can have moved the files after the ARAM chunk

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, urls, kb, type EntryDetail, type FileUse } from './api'
   import { app } from './state.svelte'
-  import { router, to, setTab } from './router.svelte'
+  import { router, to, go, setTab } from './router.svelte'
   import { kindOf } from './places'
   import ModelViewer from './ModelViewer.svelte'
   import MoviePlayer from './MoviePlayer.svelte'
@@ -13,6 +13,8 @@
   import FileSongs from './FileSongs.svelte'
   import FileDetails from './FileDetails.svelte'
   import UsedBy from './UsedBy.svelte'
+  import AddedFile from './AddedFile.svelte'
+  import AddedDialog from './AddedDialog.svelte'
 
   let { id }: { id: number } = $props()
 
@@ -86,7 +88,16 @@
     return p.join(' · ')
   })
 
-  const canReplace = $derived(app.canEdit && d?.archive === 'ZZZZ.dat')
+  const isAdded = $derived(d?.archive === 'added')
+  const canReplace = $derived(app.canEditFile(id) && (d?.archive === 'ZZZZ.dat' || isAdded))
+
+  let copying = $state(false)
+  async function makeCopy(name: string) {
+    const r = await api.copyFile(id, name)
+    await app.edited()
+    copying = false
+    go('file', r.id!)
+  }
   // Data the game never loads is kept, but its files are shown with the rest.
   const showDataInDetails = $derived(viewers.length > 0 && d?.archive === 'ZZZZ.dat')
 
@@ -149,6 +160,9 @@
       {#if canReplace}
         <label class="btn">Replace… <input type="file" hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; replaceRaw(el.files?.[0] ?? null); el.value = '' }}></label>
       {/if}
+      {#if app.canAdd && d.archive === 'ZZZZ.dat'}
+        <button onclick={() => copying = true} title="Adds a second file like this one, for your C code to load">Make a copy…</button>
+      {/if}
       {#if app.modified.includes(id)}
         <button class="danger" onclick={restore} disabled={busy}>Restore original</button>
       {/if}
@@ -160,7 +174,9 @@
       {#if rawNote}<span class="small {rawNote.bad ? 'warn' : 'ok'}">{rawNote.text}</span>{/if}
       {#if restoreNote}<span class="small {restoreNote.bad ? 'warn' : 'ok'}">{restoreNote.text}</span>{/if}
     </div>
-    {#if canReplace}
+    {#if isAdded}
+      <AddedFile {id} />
+    {:else if canReplace}
       <p class="dim small" style="margin:6px 0 0">{app.game?.project ? "Saved to the decomp folder's assets. Build puts it in the game." : 'Changes the extracted game. The original is kept, so you can restore it.'}</p>
     {/if}
     {#if d.copies?.length}
@@ -214,7 +230,7 @@
       {/if}
     </section>
 
-    <UsedBy {uses} {commit} />
+    {#if !isAdded}<UsedBy {uses} {commit} />{/if}
 
     <details class="details block">
       <summary>Details</summary>
@@ -222,6 +238,9 @@
     </details>
   {/if}
 </div>
+{#if copying && d}
+  <AddedDialog title="Make a copy of {app.nameOf(d)}" action="Make the copy" name={d.path.replace(/\.[^./]*$/, '') + '_copy'} onsave={makeCopy} onclose={() => copying = false} />
+{/if}
 
 <style>
   .actions { margin-top: 12px; }

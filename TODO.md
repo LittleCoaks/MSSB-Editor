@@ -59,7 +59,7 @@ In this order:
       game already has moves.
   - [x] Stage 1: files already in the game's format, and copies of the game's files
         ([docs/added-assets.md](docs/added-assets.md)).
-  - [ ] Pages for added files in the editor. Until then they are described by hand.
+  - [x] Pages for added files in the editor.
   - [ ] Stage 2: pictures, sounds, songs and animations from PNG, WAV, MIDI and
         glTF, and new streamed music.
 

@@ -316,6 +316,247 @@ pub fn uses(build: &Path) -> BTreeMap<String, usize> {
         .collect()
 }
 
+// ------------------------------------------------------------- changes --
+
+/// Refuses a name that can't be used, or that a file already has, also only in C.
+fn check_free(root: &Path, name: &str, except: Option<&str>) -> Result<()> {
+    check_name(name)?;
+    let dir = root.join(FOLDER);
+    let mut found = Vec::new();
+    if dir.is_dir() {
+        descriptions(&dir, "", &mut found)?;
+    }
+    for (other, _) in found {
+        // on Windows and macOS, names that differ in capitals only are the same file
+        let same = other.eq_ignore_ascii_case(name);
+        if Some(other.as_str()) == except {
+            if same {
+                bail!("it already has that name");
+            }
+            continue;
+        }
+        if same {
+            bail!("there is already an added file {other}");
+        }
+        if macro_name(&other) == macro_name(name) {
+            bail!(
+                "{name} would have the same name in C as {other}, {}: choose another",
+                macro_name(name)
+            );
+        }
+    }
+    Ok(())
+}
+
+fn toml_of(root: &Path, name: &str) -> PathBuf {
+    root.join(FOLDER).join(format!("{name}.toml"))
+}
+
+/// Writes a file that isn't there yet.
+fn write_new(path: &Path, data: &[u8]) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+    }
+    let f = fs::File::options().write(true).create_new(true).open(path);
+    let mut f = f.with_context(|| format!("can't make {}", path.display()))?;
+    std::io::Write::write_all(&mut f, data)?;
+    Ok(())
+}
+
+/// Adds a file in the game's format under a new name.
+pub fn create(root: &Path, name: &str, data: &[u8]) -> Result<()> {
+    check_free(root, name, None)?;
+    if data.is_empty() {
+        bail!("the file is empty");
+    }
+    let toml = toml_of(root, name);
+    let file = toml.with_extension("dat");
+    write_new(&file, data)?;
+    let leaf = file.file_name().unwrap_or_default().to_string_lossy();
+    write_new(&toml, format!("file = \"{leaf}\"\n").as_bytes())
+}
+
+/// Adds a copy of one of the game's files, by its path in assets/.
+pub fn create_copy(root: &Path, name: &str, of: &str) -> Result<()> {
+    check_free(root, name, None)?;
+    write_new(
+        &toml_of(root, name),
+        format!("copy = \"{of}\"\n").as_bytes(),
+    )
+}
+
+/// The files a description names, for every release, as it names them.
+fn named_files(toml: &Path) -> Result<Vec<String>> {
+    let text = fs::read_to_string(toml).with_context(|| format!("reading {}", toml.display()))?;
+    let doc: toml::Table = text.trim_start_matches('\u{FEFF}').parse()?;
+    let tables = doc.values().filter_map(|v| v.as_table());
+    let mut out: Vec<String> = std::iter::once(&doc)
+        .chain(tables)
+        .filter_map(|t| Some(t.get("file")?.as_str()?.to_string()))
+        .collect();
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// The files only this description uses, which go where it goes.
+fn own_files(root: &Path, name: &str) -> Result<Vec<String>> {
+    let toml = toml_of(root, name);
+    let beside = |t: &Path, f: &str| t.parent().unwrap_or(root).join(f);
+    let mut all = Vec::new();
+    descriptions(&root.join(FOLDER), "", &mut all)?;
+    let mut others = Vec::new();
+    for (_, t) in all.iter().filter(|(n, _)| n != name) {
+        others.extend(named_files(t)?.iter().map(|f| beside(t, f)));
+    }
+    let mut mine = named_files(&toml)?;
+    mine.retain(|f| {
+        let p = beside(&toml, f);
+        p.is_file() && !others.contains(&p)
+    });
+    Ok(mine)
+}
+
+/// Gives an added file another name. Its data moves with it, under the new name when it had
+/// the old one.
+pub fn rename(root: &Path, name: &str, new: &str) -> Result<()> {
+    check_free(root, new, Some(name))?;
+    let (from, to) = (toml_of(root, name), toml_of(root, new));
+    if !from.is_file() {
+        bail!("there is no added file {name}");
+    }
+    let mut text = fs::read_to_string(&from)?;
+    let stem = |n: &str| n.rsplit('/').next().unwrap_or(n).to_string();
+    let same_folder = from.parent() == to.parent();
+    let mut moves = Vec::new();
+    for f in own_files(root, name)? {
+        let base = f.rsplit('/').next().unwrap_or(&f);
+        let renamed = match base.strip_prefix(&stem(name)) {
+            Some(rest) if rest.starts_with('.') => {
+                format!("{}{}{rest}", &f[..f.len() - base.len()], stem(new))
+            }
+            _ => f.clone(),
+        };
+        if same_folder && renamed == f {
+            continue;
+        }
+        if renamed != f {
+            let (old, new) = (format!("\"{f}\""), format!("\"{renamed}\""));
+            if !text.contains(&old) {
+                bail!("{FOLDER}/{name}.toml has to be renamed by hand: its file line isn't in plain quotes");
+            }
+            text = text.replace(&old, &new);
+        }
+        let at = |t: &Path, f: &str| t.parent().unwrap_or(root).join(f);
+        moves.push((at(&from, &f), at(&to, &renamed)));
+    }
+    if !same_folder {
+        // a file shared with another description stays, so this one couldn't find it
+        let moved = own_files(root, name)?;
+        if let Some(f) = named_files(&from)?.iter().find(|f| !moved.contains(f)) {
+            bail!(
+                "another added file uses {f} too, or it isn't there: keep the folder in the name"
+            );
+        }
+    }
+    for (_, to) in &moves {
+        if to.exists() {
+            bail!("{} is already there", to.display());
+        }
+    }
+    let mut done: Vec<&(PathBuf, PathBuf)> = Vec::new();
+    let mut go = || -> Result<()> {
+        for m in &moves {
+            if let Some(dir) = m.1.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            fs::rename(&m.0, &m.1).with_context(|| format!("moving {}", m.0.display()))?;
+            done.push(m);
+        }
+        write_new(&to, text.as_bytes())
+    };
+    if let Err(e) = go() {
+        for (from, to) in done {
+            let _ = fs::rename(to, from);
+        }
+        return Err(e);
+    }
+    fs::remove_file(&from).with_context(|| format!("removing {}", from.display()))?;
+    forget_empty(root, &from);
+    Ok(())
+}
+
+/// The files [`remove`] deletes, by their paths in the decomp folder.
+pub fn files_of(root: &Path, name: &str) -> Result<Vec<String>> {
+    let toml = format!("{FOLDER}/{name}.toml");
+    let dir = toml.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    let mut out = vec![toml];
+    let own = own_files(root, name)?;
+    out.extend(own.iter().map(|f| format!("{dir}/{f}")));
+    Ok(out)
+}
+
+/// Deletes an added file: its description, and the data no other description uses.
+pub fn remove(root: &Path, name: &str) -> Result<()> {
+    let files = files_of(root, name)?;
+    // the description last: without it nothing says what the rest is
+    for f in files.iter().rev() {
+        let p = root.join(f);
+        fs::remove_file(&p).with_context(|| format!("removing {}", p.display()))?;
+    }
+    forget_empty(root, &toml_of(root, name));
+    Ok(())
+}
+
+/// Removes the folders in added/ that a file left empty. added/ itself stays, so that C code
+/// that includes the header still finds one.
+fn forget_empty(root: &Path, file: &Path) {
+    let top = root.join(FOLDER);
+    let mut dir = file.parent();
+    while let Some(d) = dir.filter(|d| *d != top && d.starts_with(&top)) {
+        // fails when something is in it
+        if fs::remove_dir(d).is_err() {
+            break;
+        }
+        dir = d.parent();
+    }
+}
+
+/// Where the folder's own code uses a C name: `src/main/a.c:12`.
+pub fn used_in(root: &Path, c_name: &str) -> Vec<String> {
+    fn walk(dir: &Path, shown: &str, c_name: &str, out: &mut Vec<String>) {
+        let Ok(list) = fs::read_dir(dir) else { return };
+        let mut paths: Vec<_> = list.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for p in paths {
+            let shown = format!(
+                "{shown}/{}",
+                p.file_name().unwrap_or_default().to_string_lossy()
+            );
+            if p.is_dir() {
+                walk(&p, &shown, c_name, out);
+                continue;
+            }
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "c" | "h" | "cpp" | "hpp" | "inc") {
+                continue;
+            }
+            let Ok(data) = fs::read(&p) else { continue };
+            for (n, line) in String::from_utf8_lossy(&data).lines().enumerate() {
+                let mut words = line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+                if words.any(|w| w == c_name) {
+                    out.push(format!("{shown}:{}", n + 1));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for d in ["src", "include", "libs"] {
+        walk(&root.join(d), d, c_name, &mut out);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,5 +715,77 @@ mod tests {
         save_uses(&out, &[("tex/x".to_string(), 0)].into()).unwrap();
         assert_eq!(uses(&out)["tex/x"], 0);
         fs::remove_dir_all(&out).unwrap();
+    }
+
+    #[test]
+    fn a_file_is_added_renamed_and_removed() {
+        let root = folder(
+            "changes",
+            &[(
+                "src/a.c",
+                "x\nf = { ADDED_ASSET_TEX_LOGO };\ng = ADDED_ASSET_TEX_LOGO_2;",
+            )],
+        );
+        create(&root, "tex/logo", b"data").unwrap();
+        create_copy(&root, "park", "stadium/a.dat").unwrap();
+        assert!(create(&root, "tex/Logo", b"data").is_err());
+        assert!(create(&root, "tex-logo", b"data").is_err());
+        assert!(create(&root, "../x", b"data").is_err());
+        assert_eq!(used_in(&root, "ADDED_ASSET_TEX_LOGO"), ["src/a.c:2"]);
+
+        rename(&root, "tex/logo", "ui/new").unwrap();
+        assert!(!root.join("added/tex").exists());
+        let names = |r: &Path| -> Vec<(String, Source)> {
+            let list = load(r, "GYQE01").unwrap().unwrap();
+            list.into_iter().map(|a| (a.name, a.source)).collect()
+        };
+        let file = Source::File {
+            path: root.join("added/ui/new.dat"),
+            compress: true,
+        };
+        assert_eq!(
+            names(&root),
+            [
+                ("park".into(), Source::Copy("stadium/a.dat".into())),
+                ("ui/new".into(), file)
+            ]
+        );
+        assert_eq!(fs::read(root.join("added/ui/new.dat")).unwrap(), b"data");
+        assert!(rename(&root, "ui/new", "park").is_err());
+        assert!(rename(&root, "ui/new", "ui/new").is_err());
+
+        let gone = ["added/ui/new.toml", "added/ui/new.dat"];
+        assert_eq!(files_of(&root, "ui/new").unwrap(), gone);
+        remove(&root, "ui/new").unwrap();
+        remove(&root, "park").unwrap();
+        assert!(names(&root).is_empty() && !root.join("added/ui").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn data_two_descriptions_share_stays() {
+        let root = folder(
+            "shared",
+            &[
+                (
+                    "added/a.toml",
+                    "file = \"both.dat\"\n[GYQJ01]\nfile = \"a.jp.dat\"",
+                ),
+                ("added/b.toml", "file = \"both.dat\""),
+                ("added/both.dat", "1"),
+                ("added/a.jp.dat", "2"),
+            ],
+        );
+        assert!(rename(&root, "a", "x/a").is_err());
+        rename(&root, "a", "c").unwrap();
+        assert!(root.join("added/c.jp.dat").is_file());
+        assert_eq!(
+            files_of(&root, "c").unwrap(),
+            ["added/c.toml", "added/c.jp.dat"]
+        );
+        remove(&root, "c").unwrap();
+        assert!(root.join("added/both.dat").is_file());
+        assert!(load(&root, "GYQE01").unwrap().unwrap().len() == 1);
+        fs::remove_dir_all(&root).unwrap();
     }
 }

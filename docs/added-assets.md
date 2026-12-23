@@ -8,6 +8,16 @@ it. The game's own files keep their places.
 
 ## Add a file
 
+In the editor, **All files** has **Add a file…**, for a file already in the game's
+format. **Make a copy…** on the page of one of the game's files adds a second file
+like it. Added files are in the `added` folder there. Each has a page with its C
+name, the places your code uses it, and Replace, Rename and Remove. Commit the
+folder's `added/` with your code.
+
+The editor writes the files below, and you can also write them yourself.
+
+### By hand
+
 Put a description in the folder's `added/` and commit it. Its path is the file's
 name: `added/tex/my_logo.toml` adds `tex/my_logo`. It has one of these lines:
 

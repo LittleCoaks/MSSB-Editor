@@ -12,7 +12,7 @@
   let scrollBack = 0
 
   const cur = $derived(big === null ? null : d.textures.find(t => t.n === big) ?? null)
-  const canReplace = $derived(app.canEdit && d.archive === 'ZZZZ.dat')
+  const canReplace = $derived(app.canEditFile(d.id) && (d.archive === 'ZZZZ.dat' || d.archive === 'added'))
   // Thumbnails and the big view reload after a change, because the version goes up.
   const img = (n: number) => urls.tex(d.id, n) + '&v=' + app.version
 
@@ -27,7 +27,7 @@
       const r = await api.replaceTexture(d.id, n, fd, keepSize)
       const t = r.texture
       note = {
-        text: `Replaced texture #${n} (${t.width}×${t.height} ${t.fmt}${t.levels > 1 ? `, ${t.levels} mip levels` : ''}${t.resized ? `, resized from ${t.source_width}×${t.source_height}` : ''}${r.path ? `, saved to ${r.path}` : !r.in_place ? ', file rebuilt and appended to ZZZZ.dat' : ''}${t.palette ? `, ${t.palette}-colour palette` : ''}${t.truncated ? `; the last ${t.truncated} bytes of the encoding did not fit the room the file reserves and were dropped` : ''}). The original file is backed up.`,
+        text: `Replaced texture #${n} (${t.width}×${t.height} ${t.fmt}${t.levels > 1 ? `, ${t.levels} mip levels` : ''}${t.resized ? `, resized from ${t.source_width}×${t.source_height}` : ''}${r.path ? `, saved to ${r.path}` : !r.in_place ? ', file rebuilt and appended to ZZZZ.dat' : ''}${t.palette ? `, ${t.palette}-colour palette` : ''}${t.truncated ? `; the last ${t.truncated} bytes of the encoding did not fit the room the file reserves and were dropped` : ''}).${d.archive === 'added' ? '' : ' The original file is backed up.'}`,
         bad: false,
       }
       await onchanged()

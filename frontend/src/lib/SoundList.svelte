@@ -48,7 +48,7 @@
     const i = now ? ok.findIndex(r => r.key === now!.key) : -1
     play(ok[(i + d + ok.length) % ok.length])
   }
-  const canEdit = $derived(app.canEdit && !!group)
+  const canEdit = $derived(app.canEdit && !!group && app.entries.get(entry)?.archive !== 'added')
   let changed = $state<number[]>([])
   $effect(() => {
     const id = entry

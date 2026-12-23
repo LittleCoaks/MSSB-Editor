@@ -283,7 +283,8 @@ has its own files:
 The C source is shared, so a change there can reach both. The rest of this
 section names the American folders.
 
-A mod can also add files of its own to the game, for its C code to load by name:
+A mod can also add files of its own to the game, for its C code to load by name.
+**Add a file…** in All files does it, and **Make a copy…** on a file's page:
 see [Adding files to the game](docs/added-assets.md).
 
 By default the ISO keeps the original's game ID. To give a mod its own, put a
@@ -1169,6 +1170,7 @@ crates/mssb-core/src/
   edit.rs         replace / restore entries: LZSS encode, write, repoint descriptors, backups
   clone.rs        character cloning on top of edit.rs
   added.rs        the files a decomp folder adds to the game, and their C names
+  store/added.rs  the same files as entries beside the game's own
   modtoml.rs      a decomp folder's mod.toml: the built ISO's own game ID and title
   places.rs       where a built game keeps its files, from the records in its code
   aram.rs         makes the ARAM chunk longer for files that outgrow their places

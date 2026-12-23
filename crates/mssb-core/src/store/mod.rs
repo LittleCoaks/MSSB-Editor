@@ -27,6 +27,7 @@ use crate::{
     project::Project, thumbs,
 };
 
+pub mod added;
 pub mod media;
 pub mod models;
 pub mod sounds;
@@ -145,6 +146,10 @@ pub struct Store {
     /// Entry id -> path under assets/ (names.asset_paths).
     pub paths: BTreeMap<u64, String>,
     pub project: Option<Project>,
+    /// The files the decomp folder adds to the game, by entry id.
+    pub added: BTreeMap<u64, crate::added::Added>,
+    /// What is wrong with files in added/, each naming its file.
+    pub added_problems: Vec<String>,
     clone_ids: HashSet<u64>,
     /// The places the index gives the files after the ARAM chunk, which move when it grows.
     after_chunk: Vec<(u64, u64)>,
@@ -189,6 +194,8 @@ impl Store {
             by_id: HashMap::new(),
             paths: BTreeMap::new(),
             project: None,
+            added: BTreeMap::new(),
+            added_problems: Vec::new(),
             clone_ids: HashSet::new(),
             after_chunk: Vec::new(),
             data: Mutex::new(Lru::new(24)),
@@ -229,6 +236,7 @@ impl Store {
             st.project = Some(p);
         }
         st.refine_kinds();
+        st.refresh_added();
         Ok(st)
     }
 
@@ -693,6 +701,9 @@ impl Store {
                 .game
                 .read_file(&e.name)
                 .ok_or_else(|| anyhow!("{} is not in the game", e.name));
+        }
+        if let Some(a) = self.added.get(&e.id) {
+            return self.added_data(a);
         }
         if e.archive != "ZZZZ.dat" {
             let (p, off, _) = self

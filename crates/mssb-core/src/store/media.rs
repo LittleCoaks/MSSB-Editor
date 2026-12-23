@@ -801,14 +801,7 @@ impl Store {
                     }
                 };
                 let e = &mut ents[i];
-                e.kind = fi.kind.to_string();
-                let texs = fi.all_textures();
-                e.ntex = texs.len() as u64;
-                e.naud = fi.audio.len() as u64;
-                e.thumb = largest_index(texs.iter().map(|(_, t)| t.width * t.height)) as i64;
-                e.nsec = fi.sections.len() as u64;
-                e.label = fi.label();
-                e.names = fi.names.iter().take(16).cloned().collect();
+                describe(e, &fi);
                 let category = catalog::categorise(e, Some(&fi), None);
                 e.category = category;
                 if i % 100 == 0 {
@@ -988,6 +981,18 @@ fn identify_entry(archive: &Archive, e: &Entry) -> Result<FileInfo> {
 }
 
 /// The index of the largest value (the first one on a tie, as Python's `max`).
+/// Fills in what a file holds.
+pub(super) fn describe(e: &mut Entry, fi: &FileInfo) {
+    e.kind = fi.kind.to_string();
+    let texs = fi.all_textures();
+    e.ntex = texs.len() as u64;
+    e.naud = fi.audio.len() as u64;
+    e.thumb = largest_index(texs.iter().map(|(_, t)| t.width * t.height)) as i64;
+    e.nsec = fi.sections.len() as u64;
+    e.label = fi.label();
+    e.names = fi.names.iter().take(16).cloned().collect();
+}
+
 fn largest_index(sizes: impl Iterator<Item = usize>) -> usize {
     let mut best = (0usize, 0usize);
     for (i, px) in sizes.enumerate() {

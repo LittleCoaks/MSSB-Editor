@@ -47,7 +47,7 @@
     load(cur)
   })
 
-  const canEdit = $derived(app.canEdit && whyNot === null)
+  const canEdit = $derived(app.canEditFile(entry) && whyNot === null)
   /** The other strings of this file with the same text: most of the records come in pairs. */
   const copiesOf = (n: number) => edit[n] ? edit.flatMap((t, i) => i !== n && t === edit[n] ? [i] : []) : []
   const list = (ns: number[]) => ns.length > 6 ? ns.slice(0, 6).join(', ') + ` and ${ns.length - 6} more` : ns.join(', ')
