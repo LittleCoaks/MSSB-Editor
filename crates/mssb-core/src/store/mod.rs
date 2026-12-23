@@ -151,6 +151,8 @@ pub struct Store {
     /// What is wrong with files in added/, each naming its file.
     pub added_problems: Vec<String>,
     clone_ids: HashSet<u64>,
+    /// The slots that use another slot's model in audio memory, and which slot that is.
+    pub(crate) model_of: HashMap<usize, usize>,
     /// The places the index gives the files after the ARAM chunk, which move when it grows.
     after_chunk: Vec<(u64, u64)>,
     data: Mutex<Lru<u64, Arc<Vec<u8>>>>,
@@ -197,6 +199,7 @@ impl Store {
             added: BTreeMap::new(),
             added_problems: Vec::new(),
             clone_ids: HashSet::new(),
+            model_of: HashMap::new(),
             after_chunk: Vec::new(),
             data: Mutex::new(Lru::new(24)),
             info: Mutex::new(HashMap::new()),
@@ -396,6 +399,7 @@ impl Store {
         };
         self.follow_chunk()?;
         self.clone_ids.clear();
+        self.model_of.clear();
         self.apply_clones(&stock)?;
         // a clone's own files can be changed as well
         self.move_changed(&ov);
@@ -491,6 +495,12 @@ impl Store {
             let tgt: u64 = tgt
                 .parse()
                 .map_err(|_| anyhow!("clone journal key {tgt:?}"))?;
+            // a clone that didn't get a model of its own there
+            let own = crate::clone::slot_vas(tgt as usize)
+                .is_some_and(|t| rec["backup"].get(format!("{:#x}", t.body)).is_some());
+            if let Some(source) = rec.get("source").and_then(Value::as_u64).filter(|_| !own) {
+                self.model_of.insert(tgt as usize, source as usize);
+            }
             let copied = list(rec, "copied");
             let shared = list(rec, "shared");
             for x in copied.iter().chain(shared.iter()) {
@@ -604,7 +614,9 @@ impl Store {
         let ov = edit::load_overrides(&self.game)?;
         Ok(ids
             .into_iter()
-            .filter(|id| *id >= DISC_ID_BASE || ov.contains_key(&id.to_string()))
+            .filter(|id| {
+                (DISC_ID_BASE..CLONE_ID_BASE).contains(id) || ov.contains_key(&id.to_string())
+            })
             .collect())
     }
 
