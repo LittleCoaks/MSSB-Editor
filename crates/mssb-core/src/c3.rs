@@ -20,10 +20,11 @@
 //!
 //! quantize: high nibble = GX component type (0 = u8, 1 = s8, 2 = u16, 3 = s16,
 //! 4 = f32), low nibble = fixed-point fraction bits (ignored for f32). Display state ids: 1 = texture
-//! (setting & 0xFF is the texture index, byte 2 the stage, byte 1 the wrap modes),
+//! (bits 0-12 texture index, 13-15 the channel it is bound to, 16-19 and 20-23 the wrap modes
+//! across and down; a binding stays until the channel gets another),
 //! 2 = vertex descriptor (13 components x 2 bits, GX order: pos-matrix, pos,
 //! normal, color0, color1, tex0..tex7; 0 = absent, 2 = u8 index, 3 = u16 index),
-//! 3 = matrix load. Primitive lists are GX display lists: 0x61 = BP register
+//! 3 = texture stages, one mode per 4 bits from the lowest, 4 = matrix load. Primitive lists are GX display lists: 0x61 = BP register
 //! (skip 4), 0x00 = nop, 0x80 quads, 0x90 triangles, 0x98 strip, 0xA0 fan
 //! (each followed by u16 vertex count and packed index vertices).
 //!
@@ -67,13 +68,29 @@ pub struct Draw {
     pub texture: Option<usize>,
     /// index triples; None where absent
     pub tris: Vec<[Key; 3]>,
-    /// (setting >> 16, setting & 0xFFFF) of the last matrix load
-    pub matrix: Option<(u32, u32)>,
-    /// the base texture's wrap modes, S in the high nibble, T in the low: 1 repeat, 0 clamp, 2 mirror
+    /// the texture stages (display state 3)
+    pub tev: u32,
+    /// the base texture's wrap modes, S in the low nibble, T in the high: 1 repeat, 0 clamp, 2 mirror
     pub wrap: u32,
-    /// a second texture stage (setting byte 1 = 0x20): a reflection map or a decal laid over the base
-    pub overlay: Option<u32>,
+    /// the picture seen through `texture`, when that is only a mask
+    pub picture: Option<Picture>,
 }
+
+/// The second texture of a draw whose first is a mask.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub texture: usize,
+    pub wrap: u32,
+    /// The mask, once the draw's `texture` is the two of them in one. None while `texture` is
+    /// the mask itself.
+    pub mask: Option<usize>,
+    /// each corner's index into the mesh's `uvs1`, in the order of the draw's `tris`
+    pub uvs: Vec<[Option<usize>; 3]>,
+}
+
+/// The first two texture stages of a draw that takes its alpha from the first texture and its
+/// colour from the second (modes 10 and 12 of the game's `Custom_SetState`).
+const TEV_MASKED: u32 = 0xCA;
 
 impl Draw {
     /// The triangles as model files want them. The console draws a triangle whose corners run
@@ -82,14 +99,14 @@ impl Draw {
         self.tris.iter().map(|&[a, b, c]| [a, c, b])
     }
 
-    /// A draw with the defaults c3.py gives: no matrix, repeat wrap, no overlay.
+    /// A draw with the defaults c3.py gives: one stage, repeat wrap.
     pub fn new(texture: Option<usize>, tris: Vec<[Key; 3]>) -> Self {
         Draw {
             texture,
             tris,
-            matrix: None,
+            tev: 1,
             wrap: 0x11,
-            overlay: None,
+            picture: None,
         }
     }
 }
@@ -100,6 +117,8 @@ pub struct Mesh {
     pub positions: Vec<[f64; 3]>,
     pub normals: Vec<[f64; 3]>,
     pub uvs: Vec<[f64; 2]>,
+    /// a second set, for a draw's `picture`
+    pub uvs1: Vec<[f64; 2]>,
     pub draws: Vec<Draw>,
     pub tpl_names: Vec<String>,
     /// bone id this mesh hangs from (attached parts such as hands)
@@ -122,6 +141,7 @@ impl Mesh {
             positions,
             normals,
             uvs,
+            uvs1: Vec::new(),
             draws,
             tpl_names: Vec::new(),
             attach: None,
@@ -271,6 +291,7 @@ pub struct Layout {
     pub pos: (usize, usize),
     pub norm: (usize, usize),
     pub uv: (usize, usize),
+    pub uv1: (usize, usize),
     pub col: (usize, usize),
 }
 
@@ -288,6 +309,7 @@ pub fn vertex_layout(setting: u32) -> Layout {
         pos: (offs[1], sizes[1]),
         norm: (offs[2], sizes[2]),
         uv: (offs[5], sizes[5]),
+        uv1: (offs[6], sizes[6]),
         col: (offs[3], sizes[3]),
     }
 }
@@ -480,6 +502,7 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
         let mut positions = Vec::new();
         let mut normals = Vec::new();
         let mut uvs = Vec::new();
+        let mut uvs1 = Vec::new();
         let mut cols = Vec::new();
         let mut tpl_names = Vec::new();
         if pcol != 0 {
@@ -516,8 +539,10 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
                         tpl_names.push(nm);
                     }
                 }
-                if t == 0 {
-                    uvs = array::<2>(data, dol + a, cnt, q, nc);
+                match t {
+                    0 => uvs = array::<2>(data, dol + a, cnt, q, nc),
+                    1 => uvs1 = array::<2>(data, dol + a, cnt, q, nc),
+                    _ => {}
                 }
             }
         }
@@ -526,10 +551,9 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
             let pstates = n_u32(data, dol + pdisp + 4)? as usize;
             let nstates = usize::from(n_u16(data, dol + pdisp + 8)?);
             let mut layout: Option<Layout> = None;
-            let mut tex: Option<usize> = None;
-            let mut wrap: u32 = 0x11;
-            let mut overlay: Option<u32> = None;
-            let mut mtx: Option<(u32, u32)> = None;
+            // the texture and wrap modes bound to the first two channels
+            let mut bound: [Option<(usize, u32)>; 2] = [None; 2];
+            let mut tev = 0;
             for s in 0..nstates {
                 let rec = dol + pstates + s * 16;
                 let sid = n_u8(data, rec)?;
@@ -537,34 +561,43 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
                 let plist = n_u32(data, rec + 8)? as usize;
                 let blen = n_u32(data, rec + 12)? as usize;
                 if sid == 1 {
-                    // 0xFFWWSSii: ii = texture index; SS = the stage (0 is the base
-                    // texture, 0x20 a second stage laid over it - the props'
-                    // sphere-mapped reflections, Heihachi's shirt decal); WW = the
-                    // wrap modes (0x11 repeat both ways, 0x00 clamp: the Chain
-                    // Chomp's eyes and teeth); FF = filtering (0x11 or 0x15)
-                    if (setting >> 8) & 0xFF == 0 {
-                        tex = Some((setting & 0xFF) as usize);
-                        wrap = (setting >> 16) & 0xFF;
-                    } else if overlay.is_none() {
-                        overlay = Some(setting & 0xFF);
+                    // the Chain Chomp's eyes and teeth clamp; most others repeat
+                    if let Some(b) = bound.get_mut((setting >> 13) as usize & 7) {
+                        *b = Some(((setting & 0x1FFF) as usize, (setting >> 16) & 0xFF));
                     }
                 } else if sid == 2 {
                     layout = Some(vertex_layout(setting));
                 } else if sid == 3 {
-                    mtx = Some((setting >> 16, setting & 0xFFFF));
+                    tev = setting;
                 }
                 if let (true, Some(lay)) = (plist != 0, &layout) {
                     let tris = primitives(data, dol + plist, blen, lay)?;
-                    if !tris.is_empty() {
-                        draws.push(Draw {
-                            texture: tex,
-                            tris,
-                            matrix: mtx,
-                            wrap,
-                            overlay,
-                        });
-                        overlay = None;
+                    if tris.is_empty() {
+                        continue;
                     }
+                    let picture = match bound[1] {
+                        Some((texture, wrap)) if tev & 0xFF == TEV_MASKED => {
+                            let second = Layout {
+                                uv: lay.uv1,
+                                ..lay.clone()
+                            };
+                            let corners = primitives(data, dol + plist, blen, &second)?;
+                            Some(Picture {
+                                texture,
+                                wrap,
+                                mask: None,
+                                uvs: corners.iter().map(|t| t.map(|v| v.2)).collect(),
+                            })
+                        }
+                        _ => None,
+                    };
+                    draws.push(Draw {
+                        texture: bound[0].map(|b| b.0),
+                        tris,
+                        tev,
+                        wrap: bound[0].map_or(0x11, |b| b.1),
+                        picture,
+                    });
                 }
             }
         }
@@ -573,6 +606,7 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
             positions,
             normals,
             uvs,
+            uvs1,
             draws,
             tpl_names,
             attach: None,
@@ -1397,6 +1431,7 @@ pub(crate) mod tests {
             pos: (0, 1),
             norm: (0, 0),
             uv: (0, 0),
+            uv1: (0, 0),
             col: (0, 0),
         };
         let data = [
@@ -1417,9 +1452,86 @@ pub(crate) mod tests {
             pos: (0, 1),
             norm: (0, 0),
             uv: (0, 0),
+            uv1: (0, 0),
             col: (0, 0),
         };
         assert!(primitives(&[0x98, 0], 0, 2, &lay).is_err());
+    }
+
+    /// A model of one object with a position, two sets of texture coordinates and these
+    /// display states, each drawing the triangle of corners 0, 1, 2 when its flag is set.
+    fn palette(states: &[(u8, u32, bool)]) -> Vec<u8> {
+        const OBJ: usize = 0x20;
+        let mut d = vec![0u8; 0x100 + states.len() * 16];
+        let mut put = |at: usize, b: &[u8]| d[at..at + b.len()].copy_from_slice(b);
+        let word = |v: usize| (v as u32).to_be_bytes();
+        put(0, &GEOPALETTE_VERSION.to_be_bytes());
+        put(12, &word(1));
+        put(16, &word(0x14));
+        put(0x14, &word(OBJ));
+        // offsets from the object: positions, colours, textures, normals, display list
+        for (i, at) in [0x20, 0, 0x28, 0, 0x48].into_iter().enumerate() {
+            put(OBJ + i * 4, &word(at));
+        }
+        put(OBJ + 20, &[2]);
+        // every array is the same three rows of u8 values, no fraction bits
+        put(OBJ + 0x20, &[0, 0, 0, 0x60, 0, 3, 0, 3]);
+        put(OBJ + 0x28, &[0, 0, 0, 0x60, 0, 3, 0, 2]);
+        put(OBJ + 0x38, &[0, 0, 0, 0x60, 0, 3, 0, 2]);
+        put(OBJ + 0x48 + 4, &word(0xE0));
+        put(OBJ + 0x48 + 8, &[0, states.len() as u8]);
+        put(OBJ + 0x60, &[0, 0, 0, 1, 0, 0, 0, 1, 0]);
+        // position, first and second texture coordinate of each corner
+        put(OBJ + 0x70, &[0x90, 0, 3, 0, 0, 2, 1, 1, 1, 2, 2, 0]);
+        for (i, &(id, setting, drawn)) in states.iter().enumerate() {
+            let at = OBJ + 0xE0 + i * 16;
+            put(at, &[id]);
+            put(at + 4, &setting.to_be_bytes());
+            if drawn {
+                put(at + 8, &word(0x70));
+                put(at + 12, &word(12));
+            }
+        }
+        d
+    }
+
+    #[test]
+    fn a_masked_draw_keeps_the_picture_bound_before_it() {
+        let texture = |index: u32, channel: u32, wrap: u32| index | channel << 13 | wrap << 16;
+        let m = parse_geopalette(
+            &palette(&[
+                (2, 0x2808, false), // u8 position, two u8 texture coordinates
+                (3, 0xCA, false),
+                (1, texture(17, 0, 0x00), false),
+                (1, texture(6, 1, 0x11), true),
+                (1, texture(15, 0, 0x01), true), // another mask, the same picture
+                (3, 0x1, true),                  // one plain texture: the picture is not used
+            ]),
+            0,
+        )
+        .expect("parse")
+        .expect("model");
+        let mesh = &m.meshes[0];
+        assert_eq!((mesh.uvs.len(), mesh.uvs1.len()), (3, 3));
+        let picture = Picture {
+            texture: 6,
+            wrap: 0x11,
+            mask: None,
+            uvs: vec![[Some(2), Some(1), Some(0)]],
+        };
+        let got: Vec<_> = mesh
+            .draws
+            .iter()
+            .map(|d| (d.texture, d.wrap, d.picture.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Some(17), 0x00, Some(picture.clone())),
+                (Some(15), 0x01, Some(picture)),
+                (Some(15), 0x01, None),
+            ]
+        );
     }
 
     fn flat_mesh(heights: &[f64]) -> Mesh {

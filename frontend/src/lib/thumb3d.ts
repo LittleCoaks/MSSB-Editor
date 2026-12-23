@@ -1,14 +1,14 @@
 // Pictures of models. A texture sheet says little about a model, so the galleries show the
 // model itself: drawn once with one shared renderer, then kept in the browser's database.
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { inFileOrder, modelLoader } from './maskedLayers'
 import { app } from './state.svelte'
 import { api, urls, type RosterEntry, type StadiumEntry } from './api'
 
 export interface Shot { entry: number; parts?: string; park?: boolean; portrait?: boolean }
 
 const SIZE = 192
-const LOOK = 3   // raise when the pictures should be drawn again
+const LOOK = 4   // raise when the pictures should be drawn again
 let renderer: THREE.WebGLRenderer | null = null
 let queue: Promise<unknown> = Promise.resolve()
 const kept = new Map<string, Promise<string>>()   // drawn or asked for since the app opened
@@ -32,16 +32,17 @@ function free(root: THREE.Object3D) {
     const m = o as THREE.Mesh
     if (!m.isMesh) return
     m.geometry.dispose()
-    for (const x of [m.material].flat() as THREE.MeshLambertMaterial[]) { x.map?.dispose(); x.dispose() }
+    for (const x of [m.material].flat() as THREE.MeshLambertMaterial[]) { x.map?.dispose(); x.alphaMap?.dispose(); x.dispose() }
   })
 }
 
 async function draw(s: Shot): Promise<string> {
   // hands are added to one model at a time, so that needs the body's section
   const url = s.parts ? urls.glb(s.entry, (await api.entry(s.entry)).models[0].section, undefined, s.parts) : urls.scene(s.entry)
-  const root = (await new GLTFLoader().loadAsync(url)).scene
+  const root = (await modelLoader().loadAsync(url)).scene
   try {
     const box = new THREE.Box3(), one = new THREE.Box3()
+    let order = 0
     root.updateMatrixWorld(true)
     root.traverse(o => {
       const m = o as THREE.Mesh
@@ -51,11 +52,11 @@ async function draw(s: Shot): Promise<string> {
       // the sky dome and the sun's glare would hide the park
       if (/sky|cloud|enkei|glare/i.test(names)) { m.visible = false; return }
       const add = std.userData?.blend === 'add'
-      const decal = (std.userData?.decal ?? 0) as number
-      m.material = new THREE.MeshLambertMaterial({ map: std.map, color: std.color, vertexColors: std.vertexColors, transparent: std.transparent || add,
-        opacity: std.opacity, alphaTest: std.alphaTest, side: THREE.DoubleSide, depthWrite: !add, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending,
-        polygonOffset: decal > 0, polygonOffsetFactor: -1, polygonOffsetUnits: -decal })
-      m.renderOrder = decal
+      const mat = new THREE.MeshLambertMaterial({ map: std.map, alphaMap: std.alphaMap, color: std.color, vertexColors: std.vertexColors, transparent: std.transparent || add,
+        opacity: std.opacity, alphaTest: std.alphaTest, side: THREE.DoubleSide, depthWrite: !add, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending })
+      mat.userData = std.userData
+      m.material = mat
+      inFileOrder(m, [mat], ++order)
       m.frustumCulled = false
       box.union(one.setFromObject(m, true))
     })
