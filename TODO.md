@@ -47,8 +47,8 @@ In this order:
 - [x] **Open a built ISO with files that moved.** `places.rs` reads where each
       file is from the ISO's own records, also when added code moved them.
 - [ ] **4. Stadiums and objects.** glTF into the game's model format, with its
-      collision and props. The models are done (Model import below). Collision is
-      next. Hiding a park's own props needs a change to the game's code.
+      collision and props. The models and the collision are done (Model import
+      below). Hiding a park's own props needs a change to the game's code.
 - [ ] **5. Character models.** The same importer plus the skeleton and skin
       weights.
 - [ ] **6. Animations and sequenced songs.** Tracks from glTF, songs from MIDI.
@@ -190,8 +190,10 @@ they mod the game or only want a model, texture or song.
       of the container to fit. Done in the core (`geo.rs`, `surface.rs`, `glb.rs`,
       `remodel.rs`): reading a glTF file and writing the section. Objects and stadiums
       are replaced on the file's page (`model_import.rs`), and a stadium that is too
-      large for the game is refused (`park_size.rs`). Still to do: collision, and the
-      skin weights of characters.
+      large for the game is refused (`park_size.rs`). A stadium's collision comes from
+      a glTF file whose materials are named after the surfaces, with warnings for what
+      goes wrong only in a match (`park_collision.rs`). Still to do: the skin weights of
+      characters.
 - [x] **ARAM chunk rebuilder.** Character files can grow (`crates/mssb-core/src/aram.rs`).
 - [ ] **Song import** for the match's sequenced songs (export to MIDI exists).
 - [ ] **Faster REL replacements.** Anything referenced from menus.rel takes
@@ -202,7 +204,7 @@ they mod the game or only want a model, texture or song.
 ## Data still not understood
 
 - [x] Collision surface tags: game.rel's `BALL_COLLISION_TYPE` (grass, wall,
-      structure, foul line, dirt, pit, water, Chain Chomp hazard...; 0x80 =
+      structure, foul pole, dirt, pit, water, Chain Chomp hazard...; 0x80 =
       foul territory); the overlay is coloured by type with a legend.
 - [x] **Stadium prop placement** (`crates/mssb-core/src/placement.rs`): every park's
       static tables in game.rel are read - palms, Thwomps, star panels, Chain

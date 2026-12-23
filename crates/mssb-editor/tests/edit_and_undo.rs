@@ -386,6 +386,17 @@ fn every_kind_of_edit_can_be_undone() {
     let glb = get(&format!("{field}.glb"));
     let out = uploaded(&format!("{field}/replace"), &[], "park.glb", &glb);
     assert_eq!(out["model"]["notes"], json!([]), "{out}");
+    // its walls and ground, twice, beside the new model
+    let path = format!("/api/entry/{park}/collision");
+    let glb = get(&format!("{path}.glb"));
+    let out = uploaded(&format!("{path}/replace"), &[], "walls.glb", &glb);
+    assert_eq!(out["collision"]["notes"], json!([]), "{out}");
+    let both = data(park);
+    assert_ne!(both, once);
+    uploaded(&format!("{path}/replace"), &[], "walls.glb", &glb);
+    assert_eq!(data(park), both);
+    let (status, out) = upload(&format!("{path}/replace"), &[], "w.glb", b"glTF, or not");
+    assert_eq!(status, 400, "{out}");
     // a park that is too large for the game's memory
     let mut large = once.clone();
     large.resize(2_600_000, 0);

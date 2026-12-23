@@ -9,6 +9,7 @@ use mssb_core::gx::to_png;
 use mssb_core::image::{read_png, resize as resize_image};
 use mssb_core::index::Entry;
 use mssb_core::model_import;
+use mssb_core::park_collision;
 use mssb_core::park_size;
 use mssb_core::project::{editor_for, Replaced};
 use mssb_core::resident;
@@ -307,6 +308,27 @@ pub fn post_model_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     out.insert(
         "model".into(),
         json!({ "triangles": made.triangles, "textures": made.textures, "notes": made.notes }),
+    );
+    Resp::json(&Value::Object(out))
+}
+
+/// Puts the surfaces of a glTF file in place of a stadium's collision.
+pub fn post_collision_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let form = req.form()?;
+    let file = payload(&form)?;
+    let mut w = ctx.write();
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
+    let id = id_of(st, p.str("id"))?;
+    let made = park_collision::import(st, st.get(&id.to_string())?, &file)
+        .map_err(|e| ApiError::bad(format!("{e:#}")))?;
+    let r = replace_all(ctx, st, id, &made.data, "Replace the walls and ground of")?;
+    let mut out = match serde_json::to_value(r)? {
+        Value::Object(m) => m,
+        _ => serde_json::Map::new(),
+    };
+    out.insert(
+        "collision".into(),
+        json!({ "surfaces": made.surfaces, "notes": made.notes }),
     );
     Resp::json(&Value::Object(out))
 }

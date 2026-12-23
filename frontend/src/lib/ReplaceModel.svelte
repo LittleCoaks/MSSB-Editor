@@ -47,7 +47,7 @@
     <p>Keep the names of the materials that the model already has, since a name says how the game draws the surface. A material with a new name brings its own picture or colour. Pictures of existing materials are changed on the Textures tab.</p>
     {#if info.stadium}
       <p>A stadium can also be made from nothing. Keep the original open in Blender as a guide to size and place. Players' shadows fall on surfaces that lie flat.</p>
-      <p>This changes only what is drawn. The ball and the players still meet the original park's walls and ground, so a fence made in Blender doesn't stop the ball yet. The original's props stay too, such as signs and trees. Hiding those needs a change to the game's code.</p>
+      <p>This changes only what is drawn. What the ball and the players meet is under Walls and ground, below. The original's props stay, such as signs and trees. Hiding those needs a change to the game's code.</p>
     {/if}
   </details>
 {:else if note}
