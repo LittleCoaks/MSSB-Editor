@@ -1,14 +1,14 @@
 // Pictures of models. A texture sheet says little about a model, so the galleries show the
 // model itself: drawn once with one shared renderer, then kept in the browser's database.
 import * as THREE from 'three'
-import { inFileOrder, modelLoader } from './maskedLayers'
+import { freeMaterial, inFileOrder, layOver, modelLoader } from './layers'
 import { app } from './state.svelte'
 import { api, urls, type RosterEntry, type StadiumEntry } from './api'
 
 export interface Shot { entry: number; parts?: string; park?: boolean; portrait?: boolean }
 
 const SIZE = 192
-const LOOK = 4   // raise when the pictures should be drawn again
+const LOOK = 5   // raise when the pictures should be drawn again
 let renderer: THREE.WebGLRenderer | null = null
 let queue: Promise<unknown> = Promise.resolve()
 const kept = new Map<string, Promise<string>>()   // drawn or asked for since the app opened
@@ -32,7 +32,7 @@ function free(root: THREE.Object3D) {
     const m = o as THREE.Mesh
     if (!m.isMesh) return
     m.geometry.dispose()
-    for (const x of [m.material].flat() as THREE.MeshLambertMaterial[]) { x.map?.dispose(); x.alphaMap?.dispose(); x.dispose() }
+    for (const x of [m.material].flat() as THREE.Material[]) freeMaterial(x)
   })
 }
 
@@ -55,6 +55,7 @@ async function draw(s: Shot): Promise<string> {
       const mat = new THREE.MeshLambertMaterial({ map: std.map, alphaMap: std.alphaMap, color: std.color, vertexColors: std.vertexColors, transparent: std.transparent || add,
         opacity: std.opacity, alphaTest: std.alphaTest, side: THREE.DoubleSide, depthWrite: !add, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending })
       mat.userData = std.userData
+      layOver(mat)
       m.material = mat
       inFileOrder(m, [mat], ++order)
       m.frustumCulled = false

@@ -7,7 +7,7 @@
   import { onMount } from 'svelte'
   import * as THREE from 'three'
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-  import { inFileOrder, modelLoader } from './maskedLayers'
+  import { freeMaterial, inFileOrder, layOver, modelLoader } from './layers'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type BankInfo, type ModelInfo } from './api'
 
@@ -117,7 +117,7 @@
       scene.traverse(o => {
         const m = o as THREE.Mesh
         m.geometry?.dispose()
-        for (const mat of Object.values(m.userData?.mats ?? {}) as THREE.MeshBasicMaterial[]) { mat.map?.dispose(); mat.alphaMap?.dispose(); mat.dispose() }
+        for (const mat of Object.values(m.userData?.mats ?? {}) as THREE.Material[]) freeMaterial(mat)
       })
       renderer.dispose()
       renderer.forceContextLoss()   // a webview keeps only so many of these open
@@ -286,6 +286,7 @@
         m.frustumCulled = false
         for (const mat of [mats.lit, mats.unlit]) {
           mat.userData = std.userData
+          layOver(mat)
           mat.side = isSky(m) ? THREE.FrontSide : THREE.DoubleSide
           mat.wireframe = wire
           if (std.userData?.blend === 'add') {

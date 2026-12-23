@@ -12,8 +12,8 @@ use serde_json::{json, Map, Value};
 
 use crate::anim::{bone_order, is_static, py_sum, Bank, OrderedMap, FRAME_RATE};
 use crate::c3::{
-    decal_levels, invert, mtx_column_major, skinned_mesh_index, unit, Bone, Draw, Key, Mat4, Mesh,
-    Model, Picture,
+    decal_levels, invert, mtx_column_major, skinned_mesh_index, unit, Bone, Draw, Key, Layer, Mat4,
+    Mesh, Model, Overlay, Picture, TexBlend,
 };
 
 const IDENTITY: Mat4 = [
@@ -164,6 +164,7 @@ type MaterialKey = (
     bool,
     u32,
     Option<(usize, usize)>,
+    Option<OverlayKey>,
 );
 
 /// The glTF buffer, views, accessors, images, textures, materials and samplers
@@ -283,7 +284,8 @@ impl<'a> Writer<'a> {
     /// field are painted at a third of full strength), which an OPAQUE material
     /// would throw away. `masked` is the mask and the picture of a draw whose `tex` is the two
     /// in one, each as a glTF texture: a viewer that knows them can draw the picture at its
-    /// own size.
+    /// own size. `over` is the same for what the draw lays over that (`extras.overlay`).
+    #[allow(clippy::too_many_arguments)]
     fn material(
         &mut self,
         tex: Option<usize>,
@@ -292,8 +294,9 @@ impl<'a> Writer<'a> {
         glow: bool,
         wrap: u32,
         masked: Option<(usize, usize)>,
+        over: Option<OverlayKey>,
     ) -> usize {
-        let key = (tex, decal, see_through, glow, wrap, masked);
+        let key = (tex, decal, see_through, glow, wrap, masked, over);
         if let Some(&i) = self.mat_for.get(&key) {
             return i;
         }
@@ -354,6 +357,19 @@ impl<'a> Writer<'a> {
                 "maskedLayer".into(),
                 json!({"mask": mask, "picture": picture}),
             );
+        }
+        if let Some(OverlayKey {
+            blend,
+            picture,
+            mask,
+        }) = over
+        {
+            let layer = |(texture, set, grey): (usize, usize, bool)| json!({"texture": texture, "texCoord": set, "alphaFromBrightness": grey});
+            let mut o = json!({"blend": blend.name(), "picture": layer(picture)});
+            if let Some(m) = mask {
+                o["mask"] = layer(m);
+            }
+            extras.insert("overlay".into(), o);
         }
         if !extras.is_empty() {
             mat["extras"] = Value::Object(extras);
@@ -576,6 +592,39 @@ fn masked<'a>(w: &mut Writer, m: &Mesh, d: &'a Draw) -> Option<(&'a Picture, (us
     Some((p, (mask, w.gltf_texture(p.texture, p.wrap))))
 }
 
+/// A draw's overlay as a material names it: glTF texture, set of coordinates and whether its
+/// alpha is in its brightness.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct OverlayKey {
+    blend: TexBlend,
+    picture: (usize, usize, bool),
+    mask: Option<(usize, usize, bool)>,
+}
+
+/// What a draw lays over its texture. None when a texture or a corner's place in it is missing.
+fn overlay<'a>(w: &mut Writer, m: &Mesh, d: &'a Draw) -> Option<(&'a Overlay, OverlayKey)> {
+    let o = d.overlay.as_ref()?;
+    let whole = |l: &Layer| {
+        let count = if l.set == 1 { &m.uvs1 } else { &m.uvs2 }.len();
+        let placed = |v: &Option<usize>| v.is_some_and(|i| i < count);
+        l.uvs.len() == d.tris.len() && l.uvs.iter().flatten().all(placed)
+    };
+    let all = std::iter::once(&o.picture).chain(&o.mask);
+    if !all
+        .into_iter()
+        .all(|l| w.textures.contains_key(&l.texture) && whole(l))
+    {
+        return None;
+    }
+    let mut layer = |l: &Layer| (w.gltf_texture(l.texture, l.wrap), l.set, l.grey);
+    let key = OverlayKey {
+        blend: o.blend,
+        picture: layer(&o.picture),
+        mask: o.mask.as_ref().map(layer),
+    };
+    Some((o, key))
+}
+
 /// The primitives of one mesh, in c3.py's order: per draw, its vertex
 /// accessors, then the index accessor, then the material.
 fn mesh_primitives(
@@ -637,11 +686,21 @@ fn mesh_primitives(
 
     for (di, d) in m.draws.iter().enumerate() {
         let layer = masked(w, m, d);
-        let mut vmap: HashMap<(Key, usize), usize> = HashMap::new();
+        let over = overlay(w, m, d);
+        // each corner's place in the second and third sets of coordinates, for what uses them
+        let on_top = |set: usize| {
+            let o = over?.0;
+            let mut layers = std::iter::once(&o.picture).chain(&o.mask);
+            layers.find(|l| l.set == set).map(|l| &l.uvs)
+        };
+        let set1 = layer.map(|(p, _)| &p.uvs).or_else(|| on_top(1));
+        let set2 = on_top(2);
+        let mut vmap: HashMap<(Key, usize, usize), usize> = HashMap::new();
         let mut pos: Vec<[f64; 3]> = Vec::new();
         let mut nrm: Vec<[f64; 3]> = Vec::new();
         let mut uv: Vec<[f64; 2]> = Vec::new();
         let mut uv1: Vec<[f64; 2]> = Vec::new();
+        let mut uv2: Vec<[f64; 2]> = Vec::new();
         let mut col: Vec<[f64; 4]> = Vec::new();
         let mut idx: Vec<usize> = Vec::new();
         let mut joints: Vec<[u16; 4]> = Vec::new();
@@ -654,16 +713,19 @@ fn mesh_primitives(
         for (n, key) in d.outward().flatten().enumerate() {
             let key = &key;
             // the same corner can have another place in the picture; `outward` swaps two
-            let second = layer.map_or(0, |(p, _)| p.uvs[n / 3][[0, 2, 1][n % 3]].unwrap_or(0));
+            let place = |set: Option<&Vec<[Option<usize>; 3]>>| {
+                set.map_or(0, |s| s[n / 3][[0, 2, 1][n % 3]].unwrap_or(0))
+            };
+            let (second, third) = (place(set1), place(set2));
             let Some(p) = key.0.filter(|&p| p < m.positions.len()) else {
                 idx.push(0);
                 continue;
             };
-            let slot = match vmap.get(&(*key, second)) {
+            let slot = match vmap.get(&(*key, second, third)) {
                 Some(&s) => s,
                 None => {
                     let s = pos.len();
-                    vmap.insert((*key, second), s);
+                    vmap.insert((*key, second, third), s);
                     pos.push(m.positions[p]);
                     if Some(mi) == skinned {
                         let mut ws4 = [(0u16, 0.0f64); 4];
@@ -692,8 +754,11 @@ fn mesh_primitives(
                                 .map_or([0.0, 0.0], |i| m.uvs[i]),
                         );
                     }
-                    if layer.is_some() {
-                        uv1.push(m.uvs1[second]);
+                    if set1.is_some() || set2.is_some() {
+                        uv1.push(m.uvs1.get(second).copied().unwrap_or_default());
+                    }
+                    if set2.is_some() {
+                        uv2.push(m.uvs2[third]);
                     }
                     if has_c {
                         col.push(
@@ -751,13 +816,21 @@ fn mesh_primitives(
                 json!(w.add_accessor(view, uv.len(), FLOAT, "VEC2", None)),
             );
         }
-        if layer.is_some() {
-            let coords = uv1.iter().flatten();
+        // glTF wants no gap in the numbers: a third set always comes with a second
+        let sets = [
+            (set1.is_some() || set2.is_some(), &uv1, "TEXCOORD_1"),
+            (set2.is_some(), &uv2, "TEXCOORD_2"),
+        ];
+        for (used, set, name) in sets {
+            if !used {
+                continue;
+            }
+            let coords = set.iter().flatten();
             let blob: Vec<u8> = coords.flat_map(|c| (*c as f32).to_le_bytes()).collect();
             let view = w.add_view(&blob, Some(TARGET_ARRAY_BUFFER));
             attrs.insert(
-                "TEXCOORD_1".into(),
-                json!(w.add_accessor(view, uv1.len(), FLOAT, "VEC2", None)),
+                name.into(),
+                json!(w.add_accessor(view, set.len(), FLOAT, "VEC2", None)),
             );
         }
         if has_c {
@@ -805,6 +878,7 @@ fn mesh_primitives(
             glows[di],
             d.wrap,
             layer.map(|l| l.1),
+            over.map(|o| o.1),
         );
         prims.push(json!({
             "attributes": Value::Object(attrs),
@@ -1121,6 +1195,53 @@ mod tests {
         let base = &mat["pbrMetallicRoughness"]["baseColorTexture"]["index"];
         let images = [image(&layer["mask"]), image(&layer["picture"]), image(base)];
         assert!(images[0] != images[1] && images[1] != images[2] && images[0] != images[2]);
+    }
+
+    #[test]
+    fn an_overlay_exports_its_textures_and_coordinates() {
+        let k = |i: usize| (Some(i), None, Some(i), None);
+        let layer = |texture: usize, set: usize| Layer {
+            texture,
+            wrap: 0x11,
+            grey: set == 1,
+            set,
+            uvs: vec![[Some(0), Some(1), Some(0)]],
+        };
+        let mut draw = Draw::new(Some(0), vec![[k(0), k(1), k(2)]]);
+        draw.overlay = Some(Overlay {
+            blend: TexBlend::Subtract,
+            picture: layer(1, 2),
+            mask: Some(layer(2, 1)),
+        });
+        let mut plain = draw.clone();
+        plain.overlay.as_mut().unwrap().picture.texture = 9; // no such texture
+        let mut mesh = Mesh::new(
+            "m",
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            vec![],
+            vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+            vec![draw, plain],
+        );
+        mesh.uvs1 = vec![[0.0, 0.0], [2.0, 0.0]];
+        mesh.uvs2 = vec![[0.0, 0.0], [0.0, 3.0]];
+        let png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let textures = HashMap::from([(0, png.clone()), (1, png.clone()), (2, png)]);
+        let model = Model { meshes: vec![mesh] };
+        let glb = to_glb(&model, &textures, &[], None, &[], &HashMap::new());
+        let doc = glb_json(&glb);
+        let prims = &doc["meshes"][0]["primitives"];
+        let mat = |p: &Value| doc["materials"][p["material"].as_u64().unwrap() as usize].clone();
+        let over = &mat(&prims[0])["extras"]["overlay"];
+        assert_eq!(over["blend"], json!("subtract"));
+        assert_eq!(over["picture"]["texCoord"], json!(2));
+        assert_eq!(over["mask"]["texCoord"], json!(1));
+        assert_eq!(over["mask"]["alphaFromBrightness"], json!(true));
+        assert_ne!(over["picture"]["texture"], over["mask"]["texture"]);
+        for set in ["TEXCOORD_1", "TEXCOORD_2"] {
+            assert!(prims[0]["attributes"].get(set).is_some());
+            assert!(prims[1]["attributes"].get(set).is_none());
+        }
+        assert!(mat(&prims[1])["extras"].get("overlay").is_none());
     }
 
     #[test]
