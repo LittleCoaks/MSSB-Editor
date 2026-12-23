@@ -68,6 +68,14 @@ impl Store {
             .collect()
     }
 
+    /// How much audio memory is left in the fullest scene with the sounds as they are now, and
+    /// which scene that is.
+    pub fn audio_memory_left(&self) -> Result<(u64, &'static str)> {
+        let groups = self.sound_groups();
+        let uses = groups.iter().map(|e| soundedit::memory_use(&self.data(e)?));
+        Ok(soundedit::memory_left(&uses.collect::<Result<Vec<_>>>()?))
+    }
+
     /// What every file with one of these samples becomes, or an error when the
     /// game would have no room for them. The game takes a sample from whichever
     /// group it loads first, so all of them change.

@@ -7,7 +7,7 @@ use anyhow::{anyhow, bail, Result};
 use sha1::{Digest, Sha1};
 
 use super::{media, Store};
-use crate::added::{self, Added, Source};
+use crate::added::{self, Added, SoundEdit, Source};
 use crate::edit::edit_error;
 use crate::project::ProjectReplace;
 use crate::{catalog, decomp, formats, index::Entry};
@@ -21,6 +21,8 @@ pub const ARCHIVE: &str = "added";
 pub const COPY_TAG: &str = "added:copy";
 /// The tag of a file made from PNG pictures, which are changed one by one.
 pub const PICTURES_TAG: &str = "added:pictures";
+/// The tag of a sound group made from WAV files, which are changed one by one.
+pub const SOUNDS_TAG: &str = "added:sounds";
 /// The tag of streamed music.
 pub const STREAM_TAG: &str = "added:stream";
 
@@ -97,6 +99,7 @@ impl Store {
         match a.source {
             Source::Copy { .. } => e.tag = COPY_TAG.to_string(),
             Source::Pictures { .. } => e.tag = PICTURES_TAG.to_string(),
+            Source::Sounds { .. } => e.tag = SOUNDS_TAG.to_string(),
             Source::Stream(_) => e.tag = STREAM_TAG.to_string(),
             Source::File { .. } => {}
         }
@@ -104,6 +107,7 @@ impl Store {
         e.label = a.name.rsplit('/').next().unwrap_or(&a.name).to_string();
         e.category = match a.source {
             Source::Stream(_) => "music".to_string(),
+            Source::Sounds { .. } => "sounds".to_string(),
             _ => catalog::categorise(&e, Some(&fi), None),
         };
         Ok(e)
@@ -195,6 +199,25 @@ impl Store {
         self.added_changed(name)
     }
 
+    /// Adds a sound group with one sound, a WAV file, and returns its entry's id.
+    pub fn add_sounds(&mut self, name: &str, wav: &[u8]) -> Result<u64> {
+        added::create_sounds(self.added_root()?, name, self.game.release.key, wav)?;
+        self.added_changed(name)
+    }
+
+    /// Whether an added file is a sound group made from WAV files.
+    pub fn added_has_wavs(&self, id: u64) -> bool {
+        let source = self.added.get(&id).map(|a| &a.source);
+        matches!(source, Some(Source::Sounds { .. }))
+    }
+
+    /// Changes the sounds of an added group.
+    pub fn edit_added_sounds(&mut self, id: u64, edit: SoundEdit) -> Result<u64> {
+        let name = self.added_file(id)?.name.clone();
+        added::edit_sounds(self.added_root()?, &name, self.game.release.key, edit)?;
+        self.added_changed(&name)
+    }
+
     /// Whether an added file is streamed music.
     pub fn added_is_stream(&self, id: u64) -> bool {
         self.added.get(&id).is_some_and(|a| a.stream().is_some())
@@ -273,6 +296,9 @@ impl Store {
                 Source::Copy { .. } => return edit_error(
                     "this is a copy of one of the game's files: only its pictures can be changed",
                 ),
+                Source::Sounds { .. } => {
+                    return edit_error("this file is made from sounds: replace them one by one")
+                }
                 Source::Pictures { .. } => {
                     return edit_error("this file is made from pictures: replace them instead")
                 }

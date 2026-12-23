@@ -254,6 +254,32 @@ fn added_files_are_entries_like_the_games_own() {
     st.set_added_picture(copy, 5, None).unwrap();
     assert!(*content(&st, copy) == own);
 
+    // sounds
+    let mono = |n: usize| {
+        let pcm = (0..n).map(|i| (i % 64) as i16 * 200).collect();
+        let (rate, repeat) = (16000, None);
+        let m = mssb_core::soundgroup::Mono { pcm, rate, repeat };
+        m.wav().unwrap()
+    };
+    let sfx = st.add_sounds("zz_test/sfx", &mono(4000)).unwrap();
+    st.edit_added_sounds(sfx, added::SoundEdit::Add("bell", &mono(800)))
+        .unwrap();
+    let e = st.get(&sfx.to_string()).unwrap();
+    assert_eq!((e.kind.as_str(), e.naud), ("musyx", 2));
+    let (mine, theirs) = (st.info(e).unwrap(), st.audio_memory_left().unwrap().0);
+    assert!((100_000..0x80_0000).contains(&theirs), "{theirs}");
+    // no group of the game's has one of the numbers
+    let new = mine.musyx.as_ref().unwrap();
+    for g in st.zzzz_entries().into_iter().filter(|e| e.kind == "musyx") {
+        let g = st.info(g).unwrap();
+        let g = g.musyx.as_ref().unwrap();
+        assert!(g.id < new.id && g.samples.iter().all(|s| s.id < new.samples[0].id));
+        assert!(g.sfx.iter().all(|s| s.id < new.sfx[0].id));
+        assert!(g.macros.keys().all(|m| *m < new.sfx[0].macro_id));
+    }
+    assert!(st.replace_added(sfx, b"RIFF").is_err());
+    st.remove_added(sfx).unwrap();
+
     // a song
     let adp = mssb_core::music::dtkadpcm::encode(&[900; 60_000], &[-900; 60_000]);
     let song = st.add_stream("zz_test/song", &adp).unwrap();

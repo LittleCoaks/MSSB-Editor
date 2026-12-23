@@ -28,6 +28,12 @@
 //! stream = "my_song.adp"               # music the drive plays by itself, a file of its own
 //! ```
 //!
+//! or
+//!
+//! ```toml
+//! sounds = ["boing.wav", "bell.wav"]   # a new sound group with a sound effect for each
+//! ```
+//!
 //! A `[GYQJ01]` table replaces those lines for that release. `compress = false` stores a
 //! `file` or `pictures` as they are, for code that streams them from the disc.
 //!
@@ -45,8 +51,8 @@ use anyhow::{bail, Context, Result};
 use sha1::{Digest, Sha1};
 
 use crate::formats::{self, Texture};
-use crate::music::dtkadpcm;
-use crate::{assets, gx, image, texedit, versions};
+use crate::music::{audioin, dtkadpcm};
+use crate::{assets, gx, image, soundgroup, texedit, versions};
 
 pub const FOLDER: &str = "added";
 pub const HEADER: &str = "added_assets.h";
@@ -75,9 +81,24 @@ pub enum Source {
         format: u32,
         compress: bool,
     },
+    /// A sound group made from WAV files. Its number, and its first sound's, are given by
+    /// [`load`]: no other group may have them.
+    Sounds {
+        files: Vec<PathBuf>,
+        group: u16,
+        first: u16,
+    },
     /// Streamed music, which is a file of its own on the disc and not in ZZZZ.dat.
     Stream(PathBuf),
 }
+
+/// The numbers of the first added sound group and sound effect. The game's own groups go up to
+/// 54, and its sound effects, macros and samples to 846. It keeps a group's number in a byte,
+/// and MusyX uses the two highest bits of the others' for something else.
+const FIRST_GROUP: u16 = 100;
+const LAST_GROUP: u16 = 255;
+const FIRST_SOUND: u16 = 0x1000;
+const LAST_SOUND: u16 = 0x3FFF;
 
 /// The texture formats a new picture can have, the first one unless a description says.
 pub const FORMATS: [u32; 10] = [
@@ -109,6 +130,14 @@ impl Source {
                 Ok(data)
             }
             Source::Pictures { files, format, .. } => texture_table(files, *format),
+            Source::Sounds {
+                files,
+                group,
+                first,
+            } => {
+                let samples = files.iter().map(|f| read_sound(f)?.sample());
+                soundgroup::build(*group, *first, &samples.collect::<Result<Vec<_>>>()?)
+            }
         }
     }
 }
@@ -127,6 +156,27 @@ pub fn check_stream(data: &[u8]) -> Result<()> {
         bail!("this is not streamed music (.adp): add your WAV or MP3 in MSSB Editor, which converts it");
     }
     Ok(())
+}
+
+/// Checks that a sound is there and can be one.
+pub fn check_sound(path: &Path) -> Result<()> {
+    read_sound(path).map(|_| ())
+}
+
+fn read_sound(path: &Path) -> Result<soundgroup::Mono> {
+    let shown = || format!("sound {}", path.display());
+    if !path.is_file() {
+        bail!("{} isn't there", shown());
+    }
+    if !audioin::is_wav(path) {
+        bail!("{} isn't a WAV file", shown());
+    }
+    let sound = soundgroup::load(path).and_then(|s| s.mono());
+    let sound = sound.with_context(shown)?;
+    if sound.pcm.is_empty() {
+        bail!("{} has no sound in it", shown());
+    }
+    Ok(sound)
 }
 
 /// Checks that a picture is there and can be one.
@@ -217,6 +267,33 @@ impl Added {
         }
     }
 
+    /// The C names of a sound group's number and of its sound effects, with the numbers.
+    pub fn sounds(&self) -> Vec<(String, u16)> {
+        let Source::Sounds {
+            files,
+            group,
+            first,
+        } = &self.source
+        else {
+            return Vec::new();
+        };
+        let mine = macro_name(&self.name);
+        let leaf = self.name.rsplit('/').next().unwrap_or(&self.name);
+        let one = |f: &PathBuf| {
+            let stem = f.file_stem().unwrap_or_default().to_string_lossy();
+            // boing.wav of sfx/boing doesn't say it twice
+            let name = if stem == leaf {
+                mine.clone()
+            } else {
+                macro_name(&format!("{}/{stem}", self.name))
+            };
+            name.replacen("ADDED_ASSET_", "ADDED_SOUND_", 1)
+        };
+        std::iter::once((mine.replacen("ADDED_ASSET_", "ADDED_GROUP_", 1), *group))
+            .chain(files.iter().map(one).zip(*first..))
+            .collect()
+    }
+
     /// Where streamed music is on the disc.
     pub fn stream(&self) -> Option<(String, &Path)> {
         match &self.source {
@@ -260,6 +337,8 @@ pub fn load(root: &Path, base: &str) -> Result<Option<Vec<Added>>> {
     descriptions(&dir, "", &mut found)?;
     let mut out: Vec<Added> = Vec::new();
     let mut macros: BTreeMap<String, String> = BTreeMap::new();
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    let (mut next_group, mut next_sound) = (FIRST_GROUP, FIRST_SOUND);
     for (name, toml) in found {
         let shown = format!("{FOLDER}/{name}.toml");
         check_name(&name).with_context(|| shown.clone())?;
@@ -270,9 +349,28 @@ pub fn load(root: &Path, base: &str) -> Result<Option<Vec<Added>>> {
             );
         }
         let text = fs::read_to_string(&toml).with_context(|| format!("reading {shown}"))?;
-        let source = parse(&text, base, toml.parent().unwrap_or(&dir))
+        let mut source = parse(&text, base, toml.parent().unwrap_or(&dir))
             .with_context(|| format!("{shown} can't be used"))?;
-        out.push(Added { name, toml, source });
+        if let Source::Sounds {
+            files,
+            group,
+            first,
+        } = &mut source
+        {
+            let end = usize::from(next_sound) + files.len();
+            if next_group > LAST_GROUP || end > usize::from(LAST_SOUND) + 1 {
+                bail!("{shown}: there are too many added sounds");
+            }
+            (*group, *first) = (next_group, next_sound);
+            (next_group, next_sound) = (next_group + 1, end as u16);
+        }
+        let a = Added { name, toml, source };
+        for (c, _) in a.sounds() {
+            if let Some(other) = names.insert(c.clone(), a.name.clone()) {
+                bail!("two sounds would both be {c} in C, in {FOLDER}/{other}.toml and {shown}: rename one of the files");
+            }
+        }
+        out.push(a);
     }
     Ok(Some(out))
 }
@@ -312,7 +410,7 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
     let known = |k: &str| {
         matches!(
             k,
-            "file" | "copy" | "compress" | "pictures" | "format" | "stream"
+            "file" | "copy" | "compress" | "pictures" | "format" | "stream" | "sounds"
         )
     };
     let mut keys = doc.keys().filter(|k| !is_release(k)).chain(own.keys());
@@ -349,6 +447,29 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
             bail!("stream can't be used with {k}");
         }
         return Ok(Source::Stream(here(f)?));
+    }
+    if let Some(list) = own.get("sounds") {
+        if let Some(k) = own.keys().find(|k| *k != "sounds" && known(k)) {
+            bail!("sounds can't be used with {k}");
+        }
+        let names = list.as_array().filter(|a| !a.is_empty());
+        let names = names.and_then(|a| a.iter().map(|f| f.as_str()).collect::<Option<Vec<_>>>());
+        let Some(names) = names else {
+            bail!("sounds has to be a list of WAV files: [\"boing.wav\"]");
+        };
+        let files: Vec<PathBuf> = names.into_iter().map(here).collect::<Result<_>>()?;
+        let named = |f: &PathBuf| {
+            let stem = f.file_stem().unwrap_or_default().to_string_lossy();
+            stem.bytes().any(|b| b.is_ascii_alphanumeric())
+        };
+        if let Some(f) = files.iter().find(|f| !named(f)) {
+            bail!("{} needs a letter or digit in its name", f.display());
+        }
+        return Ok(Source::Sounds {
+            files,
+            group: 0,
+            first: 0,
+        });
     }
     match (string("file")?, string("copy")?, pictures) {
         (Some(f), None, None) => Ok(Source::File {
@@ -398,7 +519,7 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
             bail!("pictures has to be a list of PNG files: [\"my_logo.png\"]")
         }
         (None, None, None) => {
-            bail!("it has to say file = \"...\", copy = \"...\", pictures = [\"...\"] or stream = \"...\"")
+            bail!("it has to say file = \"...\", copy = \"...\", pictures = [\"...\"], sounds = [\"...\"] or stream = \"...\"")
         }
         _ => bail!("it can have only one of file, copy and pictures = [...]"),
     }
@@ -436,6 +557,9 @@ fn header(list: &[Added]) -> String {
          * The words are a marker. Building with MSSB Editor or `mssbtool decomp build`\n \
          * writes the file's record over it; ninja on its own does not.\n \
          *\n \
+         * A sound group also has its number, and one for each of its sounds:\n \
+         *     sndFXStart(ADDED_SOUND_SFX_BOING, 0x7F, SOUND_PAN_CENTER);\n \
+         *\n \
          * Streamed music has a path and its length instead:\n \
          *     StreamDescriptor s = { ADDED_STREAM_MUSIC_MY_SONG };\n \
          */\n\n",
@@ -459,6 +583,9 @@ fn header(list: &[Added]) -> String {
             words.join(", "),
             a.name
         ));
+        for (c, n) in a.sounds() {
+            s.push_str(&format!("#define {c} {n}\n"));
+        }
     }
     s.push_str("\n#endif\n");
     s
@@ -627,7 +754,12 @@ fn create_with(root: &Path, name: &str, data: &[u8], key: &str, extension: &str)
     let file = toml.with_extension(extension);
     write_new(&file, data)?;
     let leaf = file.file_name().unwrap_or_default().to_string_lossy();
-    write_new(&toml, format!("{key} = \"{leaf}\"\n").as_bytes())
+    let line = if key == "sounds" {
+        format!("{key} = [\"{leaf}\"]\n")
+    } else {
+        format!("{key} = \"{leaf}\"\n")
+    };
+    write_new(&toml, line.as_bytes())
 }
 
 /// Adds a file made of one PNG picture under a new name.
@@ -716,6 +848,88 @@ pub fn set_copy_picture(
     Ok(())
 }
 
+/// Adds a sound group with one sound, a WAV file, under a new name.
+pub fn create_sounds(root: &Path, name: &str, base: &str, wav: &[u8]) -> Result<()> {
+    check_free(root, name, None)?;
+    create_with(root, name, wav, "sounds", "wav")?;
+    let toml = toml_of(root, name);
+    let made = check_sound(&toml.with_extension("wav")).and_then(|()| load(root, base));
+    if made.is_err() {
+        // what can't be used leaves nothing behind
+        remove(root, name)?;
+    }
+    made.map(|_| ())
+}
+
+/// What to do with a sound group's list.
+pub enum SoundEdit<'a> {
+    /// A new sound at the end, with a name for its file.
+    Add(&'a str, &'a [u8]),
+    Replace(usize, &'a [u8]),
+    Remove(usize),
+}
+
+/// Changes the sounds of a group for the release `base`.
+pub fn edit_sounds(root: &Path, name: &str, base: &str, edit: SoundEdit) -> Result<()> {
+    let toml = toml_of(root, name);
+    let old = fs::read_to_string(&toml).with_context(|| format!("reading {}", toml.display()))?;
+    let mut doc: toml_edit::DocumentMut = old.trim_start_matches('\u{FEFF}').parse()?;
+    let table = match doc.get_mut(base).and_then(|t| t.as_table_mut()) {
+        Some(t) => t,
+        None => doc.as_table_mut(),
+    };
+    let list = table.get_mut("sounds").and_then(|s| s.as_array_mut());
+    let list = list.with_context(|| format!("{name} has no sounds of its own"))?;
+    let file = |list: &toml_edit::Array, n: usize| {
+        let f = list.get(n).and_then(|f| f.as_str());
+        f.map(str::to_string)
+            .with_context(|| format!("there is no sound {n}"))
+    };
+    let mut made = None;
+    let mut gone = None;
+    match edit {
+        SoundEdit::Replace(n, wav) => {
+            return write_over(&toml.with_file_name(file(list, n)?), wav);
+        }
+        SoundEdit::Add(stem, wav) => {
+            let word = |c: char| if c.is_ascii_alphanumeric() { c } else { '_' };
+            let stem: String = stem.chars().map(word).collect();
+            let stem = stem.trim_matches('_');
+            let stem = if stem.is_empty() { "sound" } else { stem };
+            let free = |f: &String| !toml.with_file_name(f).exists();
+            let first = std::iter::once(format!("{stem}.wav"));
+            let more = (2..).map(|i| format!("{stem}_{i}.wav"));
+            let leaf = first.chain(more).find(free).unwrap_or_default();
+            let path = toml.with_file_name(&leaf);
+            write_new(&path, wav)?;
+            list.push(leaf);
+            made = Some(path);
+        }
+        SoundEdit::Remove(n) => {
+            if list.len() == 1 {
+                bail!("it is the only sound in {name}: remove the whole file instead");
+            }
+            gone = Some(file(list, n)?);
+            list.remove(n);
+        }
+    }
+    let own = own_files(root, name)?;
+    write_over(&toml, doc.to_string().as_bytes())?;
+    if let Err(e) = load(root, base) {
+        write_over(&toml, old.as_bytes())?;
+        if let Some(path) = made {
+            fs::remove_file(path)?;
+        }
+        return Err(e);
+    }
+    let unused =
+        |f: &String| own.contains(f) && !named_files(&toml).is_ok_and(|now| now.contains(f));
+    if let Some(f) = gone.filter(unused) {
+        fs::remove_file(toml.with_file_name(f))?;
+    }
+    Ok(())
+}
+
 /// Writes a file in one step, so that a failure leaves the old one.
 pub fn write_over(path: &Path, data: &[u8]) -> Result<()> {
     let mut tmp = path.to_path_buf().into_os_string();
@@ -741,11 +955,12 @@ fn named_files(toml: &Path) -> Result<Vec<String>> {
     let mut out: Vec<String> = std::iter::once(&doc)
         .chain(tables)
         .flat_map(|t| {
-            let pictures: Vec<&toml::Value> = match t.get("pictures") {
+            let lists = [t.get("pictures"), t.get("sounds")];
+            let pictures = lists.into_iter().flat_map(|l| match l {
                 Some(toml::Value::Array(a)) => a.iter().collect(),
-                Some(toml::Value::Table(t)) => t.values().collect(),
+                Some(toml::Value::Table(t)) => t.values().collect::<Vec<_>>(),
                 _ => Vec::new(),
-            };
+            });
             let one = [t.get("file"), t.get("stream")];
             one.into_iter().flatten().chain(pictures)
         })
@@ -1009,6 +1224,10 @@ mod tests {
             "stream = \"a.adp\"\nfile = \"b\"",
             "stream = \"a.adp\"\ncompress = false",
             "stream = \"../a.adp\"",
+            "sounds = []",
+            "sounds = \"a.wav\"",
+            "sounds = [\"_.wav\"]",
+            "sounds = [\"a.wav\"]\ncompress = true",
             "pictures = [1]",
             "pictures = [\"a.png\"]\nformat = \"PNG\"",
             "file = \"a\"\n[GYQE01]\nfile = \"b\"\nsounds = 1",
@@ -1247,6 +1466,63 @@ mod tests {
             files_of(&root, "tune").unwrap(),
             ["added/tune.toml", "added/tune.adp"]
         );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn sounds_have_numbers_of_their_own() {
+        let root = folder("sounds", &[]);
+        let wav = |n: usize| {
+            let mono = soundgroup::Mono {
+                pcm: (0..n).map(|i| (i % 100) as i16 * 50).collect(),
+                rate: 16000,
+                repeat: None,
+            };
+            mono.wav().unwrap()
+        };
+        let base = "GYQE01";
+        assert!(create_sounds(&root, "sfx/bad", base, b"RIFF").is_err());
+        assert!(load(&root, base).unwrap().is_none_or(|l| l.is_empty()));
+        create_sounds(&root, "sfx/boing", base, &wav(500)).unwrap();
+        create_sounds(&root, "sfx/zap", base, &wav(400)).unwrap();
+        let add = |f, n| edit_sounds(&root, "sfx/boing", base, SoundEdit::Add(f, &wav(n)));
+        add("door bell!", 600).unwrap();
+        add("door-bell", 700).unwrap();
+        let names = || {
+            let list = load(&root, base).unwrap().unwrap();
+            list.iter().flat_map(|a| a.sounds()).collect::<Vec<_>>()
+        };
+        let is = |c: &str, n: u16| (format!("ADDED_{c}"), n);
+        assert_eq!(
+            names(),
+            [
+                is("GROUP_SFX_BOING", 100),
+                is("SOUND_SFX_BOING", 0x1000),
+                is("SOUND_SFX_BOING_DOOR_BELL", 0x1001),
+                is("SOUND_SFX_BOING_DOOR_BELL_2", 0x1002),
+                is("GROUP_SFX_ZAP", 101),
+                is("SOUND_SFX_ZAP", 0x1003),
+            ]
+        );
+        // two that would be the same in C leave everything as it was
+        let bell = root.join("added/sfx/door_bell.wav");
+        fs::remove_file(&bell).unwrap();
+        assert!(add("door-bell", 9).is_err());
+        assert!(!bell.exists());
+        let cut = |n| edit_sounds(&root, "sfx/boing", base, SoundEdit::Remove(n));
+        cut(1).unwrap();
+        cut(1).unwrap();
+        assert!(cut(0).is_err());
+        assert!(!root.join("added/sfx/door_bell_2.wav").exists());
+        edit_sounds(&root, "sfx/boing", base, SoundEdit::Replace(0, &wav(90))).unwrap();
+        let list = load(&root, base).unwrap().unwrap();
+        assert!(header(&list).contains("#define ADDED_SOUND_SFX_ZAP 4097\n"));
+        let data = list[0].source.contents(|_| unreachable!()).unwrap();
+        let g = crate::musyx::parse_group(&data).unwrap().unwrap();
+        assert_eq!((g.id, g.sfx.len(), g.samples[0].count), (100, 1, 90));
+        rename(&root, "sfx/boing", "hop").unwrap();
+        let files = files_of(&root, "hop").unwrap();
+        assert_eq!(files, ["added/hop.toml", "added/hop.wav"]);
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -99,6 +99,9 @@ const send = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Cont
 /** A file a decomp folder adds to the game. */
 export interface AddedFile {
   name: string; c_name: string; header: string; stream: boolean
+  // of a sound group made from WAV files: C names and files in order, and bytes of audio memory:
+  // what it takes, and what the game leaves free in its fullest scene
+  sounds: { group: string; names: string[]; files: string[]; memory: number; free: number; scene: string } | null
   copy: string | null; copy_id: number | null
   pictures: [number, string][]      // of a copy: the textures with a PNG of the mod's own
   files: string[]; used_in: string[]; built: number | null
@@ -173,6 +176,8 @@ export const api = {
   copyFile: (of: number, name: string) => j<Changed>('/api/added/copy', { method: 'POST', body: JSON.stringify({ of, name }) }),
   renameAdded: (id: number, name: string) => j<Changed>(`/api/added/${id}/rename`, { method: 'POST', body: JSON.stringify({ name }) }),
   restorePicture: (id: number, n: number) => j<Changed>(`/api/added/${id}/pictures/${n}/restore`, { method: 'POST' }),
+  addSound: (id: number, fd: FormData) => j<Changed>(`/api/added/${id}/sounds`, { method: 'POST', body: fd }),
+  removeSound: (id: number, n: number) => j<Changed>(`/api/added/${id}/sounds/${n}/remove`, { method: 'POST' }),
   removeAdded: (id: number) => j<Changed>(`/api/added/${id}/remove`, { method: 'POST' }),
   restoreEntry: (id: number) => j<{ ok: boolean }>(`/api/entry/${id}/restore`, { method: 'POST' }),
   roster: () => j<{ characters: RosterEntry[] }>('/api/roster'),

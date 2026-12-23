@@ -62,7 +62,8 @@ In this order:
   - [x] Pages for added files in the editor.
   - [x] Stage 2, pictures: added files made of PNGs, and other pictures in a copy.
   - [x] Stage 2, streamed music: songs from WAV, MP3 and more, as new files on the disc.
-  - [ ] Stage 2, the rest: sounds, songs and animations from WAV, MIDI and glTF.
+  - [x] Stage 2, sounds: new sound effects from WAV, MP3 and more.
+  - [ ] Stage 2, the rest: songs and animations from MIDI and glTF.
 
 Small things:
 

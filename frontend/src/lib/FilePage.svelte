@@ -164,7 +164,7 @@
       {#if main}<a class="btn main-btn" href={main.href}>{main.label}</a>{/if}
       <a class="btn" href={urls.data(d.id)}>Download raw file</a>
       {#if canReplace}
-        <label class="btn">Replace… <input type="file" accept={isStream ? 'audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.opus,.wma,.adp' : undefined} hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; replaceRaw(el.files?.[0] ?? null); el.value = '' }}></label>
+        {#if app.entries.get(id)?.tag !== 'added:sounds'}<label class="btn">Replace… <input type="file" accept={isStream ? 'audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.opus,.wma,.adp' : undefined} hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; replaceRaw(el.files?.[0] ?? null); el.value = '' }}></label>{/if}
       {/if}
       {#if app.canAdd && d.archive === 'ZZZZ.dat'}
         <button onclick={() => copying = true} title="Adds a second file like this one, for your C code to load">Make a copy…</button>

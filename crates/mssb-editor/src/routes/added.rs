@@ -3,15 +3,16 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use mssb_core::added::{self, Source};
+use mssb_core::added::{self, SoundEdit, Source};
 use mssb_core::decomp;
 use mssb_core::music::installer;
+use mssb_core::soundedit;
 use mssb_core::store::Store;
 use serde::Deserialize;
 use serde_json::json;
 
 use super::edit::{id_of, no_game, payload};
-use super::open;
+use super::{entry, open};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
 
@@ -48,11 +49,30 @@ pub fn get_one(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         }
         _ => (None, Vec::new()),
     };
+    let sounds = match &a.source {
+        Source::Sounds { files, .. } => {
+            let mut names = a.sounds().into_iter().map(|(c, _)| c);
+            let group = names.next();
+            let data = st.data(entry(st, p.str("id"))?)?;
+            let (free, scene) = st.audio_memory_left()?;
+            let leaf = |f: &PathBuf| f.file_name().map(|f| f.to_string_lossy().into_owned());
+            json!({
+                "group": group,
+                "names": names.collect::<Vec<_>>(),
+                "files": files.iter().map(leaf).collect::<Vec<_>>(),
+                "memory": soundedit::memory_use(&data)?.audio(),
+                "free": free,
+                "scene": scene,
+            })
+        }
+        _ => serde_json::Value::Null,
+    };
     let c_name = a.macro_name();
     Resp::json(&json!({
         "name": a.name,
         "c_name": c_name,
         "stream": a.stream().is_some(),
+        "sounds": sounds,
         "header": added::HEADER,
         "copy": copy,
         "copy_id": copy.and_then(|c| st.game_file(c)).map(|e| e.id),
@@ -83,6 +103,10 @@ pub fn post_added(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         let adp = stream_data(&form, data)?;
         return change(ctx, |st| st.add_stream(name, &adp).map(Some));
     }
+    if text("as") == "sound" {
+        let wav = wav_of(&form)?;
+        return change(ctx, |st| st.add_sounds(name, &wav).map(Some));
+    }
     if !data.starts_with(b"\x89PNG") {
         return change(ctx, |st| st.add_file(name, &data).map(Some));
     }
@@ -91,6 +115,37 @@ pub fn post_added(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         f => added::format_by_name(f).map_err(bad)?,
     };
     change(ctx, |st| st.add_picture(name, &data, format).map(Some))
+}
+
+/// An uploaded sound as the WAV file an added sound group keeps.
+fn wav_of(form: &HashMap<String, Field>) -> Result<Vec<u8>, ApiError> {
+    let mono = super::sounds::sound_of(form)?.mono();
+    mono.and_then(|m| m.wav()).map_err(bad)
+}
+
+/// Adds a sound to an added sound group.
+pub fn post_sound(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let id = number(p)?;
+    let form = req.form()?;
+    let wav = wav_of(&form)?;
+    let name = match form.get("file") {
+        Some(Field::File { name, .. }) => name.clone(),
+        _ => form.get("path").and_then(Field::text).unwrap_or("").into(),
+    };
+    let stem = PathBuf::from(name).with_extension("");
+    let stem = stem.file_name().unwrap_or_default().to_string_lossy();
+    change(ctx, |st| {
+        st.edit_added_sounds(id, SoundEdit::Add(&stem, &wav))
+            .map(Some)
+    })
+}
+
+/// Takes a sound out of an added sound group.
+pub fn post_remove_sound(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let (id, n) = (number(p)?, super::digits_param(p, "n")?);
+    change(ctx, |st| {
+        st.edit_added_sounds(id, SoundEdit::Remove(n)).map(Some)
+    })
 }
 
 /// An uploaded song as streamed music. It takes a few seconds, so nothing is locked here.

@@ -455,6 +455,11 @@ pub fn check_added(manifest: &Path, hashes: &Path, files: &[Added]) -> Result<()
                     added::check_png(png).with_context(|| shown.clone())?;
                 }
             }
+            Source::Sounds { files, .. } => {
+                for wav in files {
+                    added::check_sound(wav).with_context(|| shown.clone())?;
+                }
+            }
             Source::File { path, .. } | Source::Stream(path) => {
                 let data = fs::read(path)
                     .with_context(|| format!("{shown}: can't read {}", path.display()))?;

@@ -150,8 +150,35 @@ pub fn with_samples(group: &[u8], new: &BTreeMap<u16, RawSample>) -> Result<Vec<
     Ok(out)
 }
 
+/// The directory of new samples, by id in rising order, and the data it points into.
+pub fn directory<'a>(
+    samples: impl Iterator<Item = (u16, &'a RawSample)>,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let samples: Vec<_> = samples.collect();
+    let table = samples.len() * DIR_ENTRY + 4;
+    let (mut dir, mut blocks, mut data) = (Vec::new(), Vec::new(), Vec::new());
+    for (id, s) in samples {
+        let offset = u32::try_from(data.len())?;
+        let block = u32::try_from(table + blocks.len())?;
+        let words = [u32::from(id) << 16, offset, 0].into_iter();
+        let words = words.chain(s.fields).chain([block]);
+        words.for_each(|w| dir.extend(w.to_be_bytes()));
+        blocks.extend(s.adpcm);
+        data.extend(&s.data);
+        data.resize(padded(data.len()), 0);
+    }
+    dir.extend([0xFF; 4]);
+    dir.extend(blocks);
+    Ok((dir, data))
+}
+
 /// A sample from sound, with the base note of the one it stands in for.
 pub fn new_sample(pcm: &[i16], rate: u32, repeat: Loop, old: &RawSample) -> Result<RawSample> {
+    sample(pcm, rate, repeat, (old.fields[0] >> 24) as u8)
+}
+
+/// A sample from sound. `note` is the key it plays at as it is.
+pub fn sample(pcm: &[i16], rate: u32, repeat: Loop, note: u8) -> Result<RawSample> {
     if pcm.is_empty() {
         return edit_error("the file has no sound in it");
     }
@@ -184,7 +211,7 @@ pub fn new_sample(pcm: &[i16], rate: u32, repeat: Loop, old: &RawSample) -> Resu
     let (start, len) = repeat.unwrap_or((0, 0));
     Ok(RawSample {
         fields: [
-            old.fields[0] & 0xFF00_0000 | rate,
+            u32::from(note) << 24 | rate,
             pcm.len() as u32,
             start as u32,
             len as u32,
@@ -224,6 +251,13 @@ pub struct Use {
     ids: Vec<u16>,
     audio: u64,
     size: usize,
+}
+
+impl Use {
+    /// Bytes of audio memory.
+    pub fn audio(&self) -> u64 {
+        self.audio
+    }
 }
 
 pub fn memory_use(group: &[u8]) -> Result<Use> {
@@ -309,6 +343,14 @@ fn scene_use(scene: &Scene, files: &[Use]) -> u64 {
             .map(|(n, ids)| of(ids).iter().take(*n).sum::<u64>())
             .sum::<u64>()
         + of(&voices).iter().take(scene.voices).sum::<u64>()
+}
+
+/// How much audio memory is left when the fullest scene has loaded its groups, and which
+/// scene that is.
+pub fn memory_left(files: &[Use]) -> (u64, &'static str) {
+    let all = SCENES.iter().map(|s| (scene_use(s, files), s.name));
+    let (used, name) = all.max().unwrap_or_default();
+    (AUDIO_MEMORY.saturating_sub(used), name)
 }
 
 /// Refuses a change that could fill the audio memory. `before` and `after` are

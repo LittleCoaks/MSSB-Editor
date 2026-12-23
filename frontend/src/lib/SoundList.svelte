@@ -12,11 +12,20 @@
   // a row that can be played: a sound effect (through its first sample) or a bare sample
   interface Row { key: string; name: string; note: string; sample: number | null; stereo: boolean; seconds: number; rate: number }
   // a long sample directly followed by one of the same length and rate is the left + right of one recording
-  const pairs = (n: number) => { const s = audio[n], t = audio[n + 1]; return !!(s && t && s.kind === 'musyx' && s.seconds >= 3 && t.seconds === s.seconds && t.rate === s.rate) }
-  const sfxRows = $derived<Row[]>(sfx.map(f => {
+  const own = $derived(app.entries.get(entry)?.tag === 'added:sounds')
+  const pairs = (n: number) => { if (own) return false; const s = audio[n], t = audio[n + 1]; return !!(s && t && s.kind === 'musyx' && s.seconds >= 3 && t.seconds === s.seconds && t.rate === s.rate) }
+  // the names C code has for a mod's own sounds
+  let mine = $state<{ names: string[]; files: string[] } | null>(null)
+  $effect(() => {
+    const id = entry
+    void app.version
+    if (!own) { mine = null; return }
+    api.added(id).then(a => { if (id === entry) mine = a.sounds }).catch(() => {})
+  })
+  const sfxRows = $derived<Row[]>(sfx.map((f, i) => {
     const n = f.streams.length ? f.streams[0] : null
-    return { key: 'f' + f.id, name: f.name ?? 'sfx ' + hex(f.id, 4), sample: n, stereo: n !== null && pairs(n) && f.streams.includes(n + 1), seconds: n !== null ? audio[n]?.seconds ?? 0 : 0, rate: n !== null ? audio[n]?.rate ?? 0 : 0,
-             note: (f.name ? `sfx ${hex(f.id, 4)} · ` : '') + `macro ${hex(f.macro, 4)}` + (n === null ? ' · plays through a layer, no direct sample' : ` · sample ${f.streams.map(x => x + 1).join(', ')}`) }
+    return { key: 'f' + f.id, name: mine?.files[i] ?? f.name ?? 'sfx ' + hex(f.id, 4), sample: n, stereo: n !== null && pairs(n) && f.streams.includes(n + 1), seconds: n !== null ? audio[n]?.seconds ?? 0 : 0, rate: n !== null ? audio[n]?.rate ?? 0 : 0,
+             note: mine?.names[i] ? mine.names[i] + (n !== null && audio[n]?.loop ? ' · loops' : '') : (f.name ? `sfx ${hex(f.id, 4)} · ` : '') + `macro ${hex(f.macro, 4)}` + (n === null ? ' · plays through a layer, no direct sample' : ` · sample ${f.streams.map(x => x + 1).join(', ')}`) }
   }))
   const sampleRows = $derived<Row[]>(audio.flatMap((s, n) => n > 0 && pairs(n - 1) ? [] : [{
     key: 's' + n, name: s.kind === 'musyx' ? (pairs(n) ? `samples ${n + 1} + ${n + 2}` : `sample ${n + 1}`) : `stream ${n + 1}`, sample: n, stereo: pairs(n), seconds: s.seconds, rate: s.rate,
@@ -49,12 +58,12 @@
     const i = now ? ok.findIndex(r => r.key === now!.key) : -1
     play(ok[(i + d + ok.length) % ok.length])
   }
-  const canEdit = $derived(app.canEdit && !!group && app.entries.get(entry)?.archive !== 'added')
+  const canEdit = $derived(app.canEdit && !!group && (own || app.entries.get(entry)?.archive !== 'added'))
   let changed = $state<number[]>([])
   $effect(() => {
     const id = entry
     void app.version
-    if (!canEdit) { changed = []; return }
+    if (!canEdit || own) { changed = []; return }
     let alive = true
     api.changedSounds(id).then(r => { if (alive) changed = r.changed }).catch(() => { if (alive) changed = [] })
     return () => { alive = false }
@@ -83,6 +92,20 @@
       await onchanged()
     } catch (e: any) { note = { text: e.message, bad: true } } finally { busy = false }
   }
+  // a mod's own sounds: files in added/, so there is nothing to restore
+  async function addSounds(files: FileList | null) {
+    if (!files?.length) return
+    const list = [...files]
+    await change(async () => {
+      for (const f of list) { const fd = new FormData(); fd.append('file', f); await api.addSound(entry, fd) }
+      return { files: 1 }
+    }, `Added ${list.map(f => f.name).join(', ')}`)
+  }
+  let removing = $state<string | null>(null)
+  async function remove(r: Row) {
+    removing = null
+    await change(async () => { await api.removeSound(entry, r.sample!); return { files: 1 } }, `Removed ${r.name}`)
+  }
   const restore = (r: Row) => change(() => api.restoreSound(entry, r.sample!, r.stereo), `Restored ${r.name}`)
 
   let paused = $state(true)
@@ -90,7 +113,8 @@
 </script>
 
 <div class="head">
-  {#if sfx.length}
+  {#if own && canEdit}<label class="btn">Add sounds… <input type="file" multiple hidden disabled={busy} accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.opus,.wma" onchange={e => { const el = e.target as HTMLInputElement; addSounds(el.files).then(() => el.value = '') }}></label>{/if}
+  {#if sfx.length && !own}
     <div class="seg">
       <button class:on={view === 'sfx'} onclick={() => (view = 'sfx')}>Sound effects <span class="dim">{sfx.length}</span></button>
       <button class:on={view === 'samples'} onclick={() => (view = 'samples')} title={unused ? `${unused} of them are played by no sound effect` : ''}>Samples <span class="dim">{sampleRows.length}</span></button>
@@ -123,11 +147,15 @@
         <td class="num dim">{r.sample !== null ? (r.rate / 1000).toFixed(1) + ' kHz' : ''}</td>
         <td class="num act">{#if r.sample !== null}<a class="small" href={r.stereo ? urls.audioStereo(entry, r.sample, true) : urls.audioDownload(entry, r.sample)} onclick={e => e.stopPropagation()}>WAV</a>
           {#if canEdit}<button class="small" disabled={busy} onclick={e => { e.stopPropagation(); edit(r) }}>Replace…</button>{/if}
+          {#if own && canEdit && sfx.length > 1}
+            {#if removing === r.key}<button class="small danger" disabled={busy} onclick={e => { e.stopPropagation(); remove(r) }}>Delete the file</button>
+            {:else}<button class="small" disabled={busy} onclick={e => { e.stopPropagation(); removing = r.key }}>Remove…</button>{/if}
+          {/if}
           {#if canEdit && isChanged(r)}<button class="small" disabled={busy} onclick={e => { e.stopPropagation(); restore(r) }}>Restore</button>{/if}{/if}</td>
       </tr>
       {#if open === r.key && r.sample !== null}
         <tr class="edit"><td></td><td colspan="5">
-          <ReplaceSound {entry} sample={r.sample} stereo={r.stereo} rate={r.rate} name={r.stereo ? `samples ${r.sample + 1} + ${r.sample + 2}` : `sample ${r.sample + 1}`} oncancel={() => (open = null)} ondone={done} />
+          <ReplaceSound {entry} sample={r.sample} stereo={r.stereo} rate={r.rate} name={own ? r.name : r.stereo ? `samples ${r.sample + 1} + ${r.sample + 2}` : `sample ${r.sample + 1}`} oncancel={() => (open = null)} ondone={done} />
         </td></tr>
       {/if}
     {/each}

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The part of a file's page that only an added file has: its name in C, where the code uses
   // it, and Rename and Remove.
-  import { api, type AddedFile } from './api'
+  import { api, kb, type AddedFile } from './api'
   import { app } from './state.svelte'
   import { go, to } from './router.svelte'
   import AddedDialog from './AddedDialog.svelte'
@@ -23,6 +23,7 @@
   const variable = $derived((a?.name.split('/').pop() ?? '').split(/[^A-Za-z0-9]+/).filter(Boolean)
     .map((w, i) => i ? w[0].toUpperCase() + w.slice(1) : w.toLowerCase()).join('').replace(/^(?=\d)/, 'file'))
   const code = $derived(!a ? ''
+    : a.sounds ? `#include "musyx/musyx.h"\n#include "${a.header}"\n\n` + a.sounds.names.map(n => `sndFXStart(${n}, 0x7F, SOUND_PAN_CENTER);`).join('\n')
     : a.stream ? `#include "main/sound/jukebox.h"\n#include "${a.header}"\n\nStreamDescriptor ${variable}Stream = { ${a.c_name} };`
     : `#include "${a.header}"\n\nMatchFileDescriptor ${variable}File = { ${a.c_name} };`)
 
@@ -54,6 +55,12 @@
       <pre>{code}</pre>
       <button onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
     </div>
+    {#if a.sounds}
+      <p class="dim small">These work once your code has loaded the group <code>{a.sounds.group}</code>. <a href="https://github.com/ProjectRio/MSSB-Editor/blob/main/docs/added-assets.md#sounds" target="_blank" rel="noreferrer">How to load it</a> has code to copy.</p>
+      <p class="small" class:dim={a.sounds.memory <= a.sounds.free} class:warn={a.sounds.memory > a.sounds.free}>
+        Takes {kb(a.sounds.memory)} of the game's audio memory while loaded. The game leaves {kb(a.sounds.free)} free in its fullest scene, {a.sounds.scene}{a.sounds.memory > a.sounds.free ? ', so sounds will be wrong if it is loaded there' : ''}.
+      </p>
+    {/if}
     {#if a.used_in.length}
       <p class="small">Used in {#each a.used_in.slice(0, 8) as u, i}{i ? ', ' : ''}<code>{u}</code>{/each}{a.used_in.length > 8 ? ` and ${a.used_in.length - 8} more places` : ''}.</p>
     {:else}

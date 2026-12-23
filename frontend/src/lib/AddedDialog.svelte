@@ -32,18 +32,22 @@
   let format = $state('RGB5A3')
   const picture = $derived(!!file && /\.png$/i.test(file.name))
 
-  const song = $derived(pick ? !!file && /\.(wav|mp3|flac|ogg|m4a|aac|opus|wma|adp)$/i.test(file.name) : stream)
+  const audio = $derived(!!file && /\.(wav|mp3|flac|ogg|m4a|aac|opus|wma)$/i.test(file.name))
+  let as = $state<'sound' | 'stream'>('sound')
+  const song = $derived(!pick ? stream : audio ? as === 'stream' : !!file && /\.adp$/i.test(file.name))
 
   const clean = $derived(value.trim())
   function choose(f: File | null) {
     file = f
+    // a guess that can be changed: long recordings are songs
+    if (f) as = f.size > (/\.wav$/i.test(f.name) ? 4e6 : 6e5) ? 'stream' : 'sound'
     // a name the user typed stays
     if (f && !clean) value = f.name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '_')
   }
   async function save(e: Event) {
     e.preventDefault()
     busy = true; error = ''
-    try { await onsave(clean, file, picture ? { format } : song ? { as: 'stream' } : {}) } catch (x: any) { error = x.message } finally { busy = false }
+    try { await onsave(clean, file, picture ? { format } : song ? { as: 'stream' } : audio ? { as } : {}) } catch (x: any) { error = x.message } finally { busy = false }
   }
 </script>
 
@@ -56,14 +60,21 @@
     {#if pick}
       <div class="row">
         <label class="btn">Choose a file… <input type="file" hidden onchange={e => choose((e.target as HTMLInputElement).files?.[0] ?? null)}></label>
-        <span class="small" class:dim={!file}>{file ? file.name : "A PNG picture, a song (WAV, MP3, FLAC or OGG), or a file in the game's own format."}</span>
+        <span class="small" class:dim={!file}>{file ? file.name : "A PNG picture, a sound or song (WAV, MP3, FLAC or OGG), or a file in the game's own format."}</span>
       </div>
       {#if picture}
         <label class="name">Stored as
           <select bind:value={format}>{#each FORMATS as [f, about]}<option value={f}>{f}: {about}</option>{/each}</select>
         </label>
-      {:else if song}
-        <p class="dim small">It is added as streamed music, which plays from the disc. It is converted now, which takes a few seconds.</p>
+      {:else if audio}
+        <label class="name">Add it as
+          <select bind:value={as}>
+            <option value="sound">a sound effect: starts at once, kept in memory</option>
+            <option value="stream">streamed music: plays from the disc, any length</option>
+          </select>
+        </label>
+        {#if song}<p class="dim small">It is converted now, which takes a few seconds.</p>
+        {:else}<p class="dim small">It is stored in mono. You can add more sounds to the same file afterwards.</p>{/if}
       {/if}
     {/if}
     <label class="name">Name <input type="text" bind:this={box} bind:value placeholder="tex/my_logo" spellcheck="false" autocomplete="off"></label>
