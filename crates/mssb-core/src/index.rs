@@ -46,8 +46,8 @@ use serde_json::{Map, Value};
 use crate::config::{data_dir, index_dir};
 use crate::game::{Archive, Game, ImageReader, ARCHIVE_NAME, GAME_ID};
 use crate::layout::Layout;
-use crate::lzss;
 use crate::versions::Version;
+use crate::{lzss, srcindex};
 
 /// `flags` value of a compressed record.
 pub const FLAG_COMPRESSED: u32 = 4;
@@ -795,21 +795,22 @@ pub fn build_index(
         _ => None,
     };
     let mut symtabs: SymbolTables = BTreeMap::new();
-    symtabs.insert(
-        "dol".to_string(),
-        match cd {
-            Some(c) => load_symbols(&c.join("symbols.txt"))?,
-            None => SymbolTable::new(),
-        },
-    );
-    for (module, _) in REL_MODULES {
-        symtabs.insert(
-            module.to_string(),
-            match cd {
-                Some(c) => load_symbols(&c.join(module).join("symbols.txt"))?,
-                None => SymbolTable::new(),
-            },
-        );
+    if let Some(c) = cd {
+        symtabs.insert("dol".to_string(), load_symbols(&c.join("symbols.txt"))?);
+        for (module, _) in REL_MODULES {
+            let table = load_symbols(&c.join(module).join("symbols.txt"))?;
+            symtabs.insert(module.to_string(), table);
+        }
+    } else if use_symbols {
+        // most people have no decomp folder, and the editor comes with the same names
+        for s in &srcindex::load("GYQE01")?.symbols {
+            let sections = symtabs.entry(s.module.clone()).or_default();
+            let sym = (s.addr, s.name.clone(), s.size);
+            sections.entry(s.section.clone()).or_default().push(sym);
+        }
+        for table in symtabs.values_mut().flat_map(|t| t.values_mut()) {
+            table.sort();
+        }
     }
 
     let mut seen: HashMap<(u64, u64, u64, u64), usize> = HashMap::new();

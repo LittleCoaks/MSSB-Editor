@@ -72,13 +72,18 @@ pub fn make_backup(root: &Path, filename: &str) -> Result<Option<PathBuf>> {
     Ok(Some(dst))
 }
 
-/// Put the stock file back from its backup.
+/// Put the stock file back from its backup, which is then used up.
 pub fn restore_backup(root: &Path, filename: &str) -> Result<()> {
     let src = backup_path(root, filename);
     if !src.is_file() {
         return refuse(format!("No backup stored for {filename}"));
     }
-    copy_whole(&src, &tracks::snd_dir(root).join(filename))
+    fs::rename(&src, tracks::snd_dir(root).join(filename))?;
+    // the last one out takes the folder with it; any other leaves it
+    if let Some(dir) = src.parent() {
+        let _ = fs::remove_dir(dir);
+    }
+    Ok(())
 }
 
 /// `filecmp.cmp(a, b, shallow=False)`: same size and same bytes.
@@ -296,6 +301,21 @@ mod tests {
         assert!(!files_equal(&a, &b).unwrap());
         let _ = fs::remove_file(&a);
         let _ = fs::remove_file(&b);
+    }
+
+    #[test]
+    fn restoring_uses_up_the_backup() {
+        let root = temp("restore");
+        let snd = tracks::snd_dir(&root);
+        fs::create_dir_all(&snd).unwrap();
+        fs::write(snd.join("toy_h.adp"), b"stock").unwrap();
+        make_backup(&root, "toy_h.adp").unwrap();
+        fs::write(snd.join("toy_h.adp"), b"mine").unwrap();
+        restore_backup(&root, "toy_h.adp").unwrap();
+        assert_eq!(fs::read(snd.join("toy_h.adp")).unwrap(), b"stock");
+        assert!(!snd.join(tracks::BACKUP_DIRNAME).exists());
+        assert!(restore_backup(&root, "toy_h.adp").is_err());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

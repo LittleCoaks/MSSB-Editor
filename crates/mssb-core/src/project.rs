@@ -215,6 +215,9 @@ impl Project {
         let Some(path) = self.path_of(e) else {
             return Err(not_an_asset());
         };
+        if data.is_empty() {
+            return project_error("the new file is empty");
+        }
         let dst = self.assets.join(&path);
         self.check_fits(e, &path, data)?;
         self.backup(&path, &dst)?;

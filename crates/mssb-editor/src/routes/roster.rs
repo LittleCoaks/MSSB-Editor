@@ -21,10 +21,10 @@ struct StatsBody {
 /// The `what` list when the request gives none.
 const DEFAULT_WHAT: &str = "models,textures,sounds";
 
-/// Python's KeyError message: `str(KeyError(...))` is the message in quotes.
+/// A character that doesn't exist is a 404.
 fn key_error(e: anyhow::Error) -> ApiError {
     match e.downcast_ref::<NoCharacter>() {
-        Some(n) => ApiError::not_found(format!("'{n}'")),
+        Some(n) => ApiError::not_found(n.to_string()),
         None => ApiError::from(e),
     }
 }
@@ -35,7 +35,7 @@ fn character_id(cid: &str) -> Result<usize, ApiError> {
     cid.parse::<usize>().map_err(|_| {
         let digits = cid.trim_start_matches('0');
         let digits = if digits.is_empty() { "0" } else { digits };
-        ApiError::not_found(format!("'no character {digits}'"))
+        ApiError::not_found(format!("no character {digits}"))
     })
 }
 

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mssb_core::music;
+use mssb_core::store::Store;
 use serde_json::{json, Map, Value};
 
 use super::arg;
@@ -85,15 +86,22 @@ pub fn post_root(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
 }
 
 pub fn post_restore(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
-    let root = music::game_root().ok_or_else(|| ApiError::bad(READ_ONLY))?;
     let track = arg(req, "track").unwrap_or("");
     check_track(track)?;
     let mut w = ctx.write();
-    music::restore(&root, track)?;
-    if let Some(st) = w.as_mut() {
-        st.refresh_disc_entries();
-    }
+    let st = w
+        .as_mut()
+        .ok_or_else(|| ApiError::from(anyhow::Error::new(ctx.no_game())))?;
+    restore_track(st, track)?;
     Resp::json(&json!({ "ok": true }))
+}
+
+/// Puts a track's original back.
+pub(super) fn restore_track(st: &mut Store, track: &str) -> Result<(), ApiError> {
+    let root = music::game_root().ok_or_else(|| ApiError::bad(READ_ONLY))?;
+    music::restore(&root, track)?;
+    st.refresh_disc_entries();
+    Ok(())
 }
 
 /// A track is a file name in the music folder, never a path.
