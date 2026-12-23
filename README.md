@@ -607,8 +607,18 @@ and lettering as extra draws lying exactly in the surface below them and just
 obeys its own draw order; a depth buffer cannot separate identical depths, so
 `c3.decal_levels` records which layer each one is. All of that reaches the
 viewer as glTF material `extras` (`decal`, `blend`), which it turns into a
-polygon offset, a render order and additive blending. Without it a stadium's
+polygon offset, additive blending and drawing in the order of the file. Without it a stadium's
 infield comes out under black blobs with the layers tearing into each other.
+
+**Masked layers.** Some draws use two textures, each on coordinates of its own:
+the first is only a mask, and the second is the picture seen through it. The
+emblem in Yoshi Park's outfield and the grass around its bases are one grass
+picture seen through different masks. A texture stays bound until the file
+binds another, so such a draw may name only one of the two. A glTF export has
+the two combined as the material's texture, for programs that know nothing of
+this, and also both originals: `extras.maskedLayer` holds the numbers of the
+`mask` and `picture` textures, and `TEXCOORD_1` places the picture. The viewer
+uses the originals. COLLADA and OBJ have the combined texture only.
 
 glTF and COLLADA also carry the skeleton, the skin and the animation banks (see
 below); OBJ is geometry only, so it comes out in the bind pose split into its
