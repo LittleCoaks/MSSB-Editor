@@ -30,6 +30,14 @@ pub fn get_added(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
     }))
 }
 
+/// Reads added/ again: a build can have made files its descriptions name.
+pub fn post_refresh(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
+    let mut w = ctx.write();
+    w.as_mut().ok_or_else(|| no_game(ctx))?.refresh_added();
+    ctx.invalidate();
+    Resp::json(&json!({ "ok": true, "id": null }))
+}
+
 /// How C code uses an added file, and where it already does.
 pub fn get_one(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let r = ctx.read();
@@ -67,12 +75,18 @@ pub fn get_one(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         }
         _ => serde_json::Value::Null,
     };
+    let made_by_build = a.built().map(|p| {
+        let shown = p.strip_prefix(root).unwrap_or(p).to_string_lossy();
+        json!({ "path": shown.replace('\\', "/"), "there": p.is_file() })
+    });
     let c_name = a.macro_name();
     Resp::json(&json!({
         "name": a.name,
         "c_name": c_name,
         "stream": a.stream().is_some(),
         "sounds": sounds,
+        // the file the folder's own build makes for it, and whether it has
+        "made_by_build": made_by_build,
         "header": added::HEADER,
         "copy": copy,
         "copy_id": copy.and_then(|c| st.game_file(c)).map(|e| e.id),

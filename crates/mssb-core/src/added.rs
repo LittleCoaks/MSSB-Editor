@@ -10,6 +10,12 @@
 //! or
 //!
 //! ```toml
+//! built = "my_font.dat"                # the same, made by the folder's own build in build/<ID>/
+//! ```
+//!
+//! or
+//!
+//! ```toml
 //! copy = "stadium/mario_stadium.dat"   # one of the game's own files, by its path in assets/
 //! [pictures]                           # if any of its pictures are the mod's own
 //! 12 = "sign.png"
@@ -35,7 +41,7 @@
 //! ```
 //!
 //! A `[GYQJ01]` table replaces those lines for that release. `compress = false` stores a
-//! `file` or `pictures` as they are, for code that streams them from the disc.
+//! `file`, `built` or `pictures` as they are, for code that streams them from the disc.
 //!
 //! The game finds a file by a 16-byte record in its code (see [`crate::assets`]). C code
 //! gets the record from a macro in `build/<ID>/include/added_assets.h`, which
@@ -69,6 +75,9 @@ pub const REPEAT: u32 = 4;
 pub enum Source {
     /// A file in the game's format.
     File { path: PathBuf, compress: bool },
+    /// A file in the game's format that the folder's ninja build makes, in the release's build
+    /// folder. It isn't there before the first build, so nothing may need it until then.
+    Built { path: PathBuf, compress: bool },
     /// One of the game's files, by its path in assets/, as the original disc has it but for
     /// these pictures: a texture's number and a PNG file.
     Copy {
@@ -119,7 +128,9 @@ impl Source {
     /// in assets/, as the original disc has it.
     pub fn contents(&self, original: impl FnOnce(&str) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
         match self {
-            Source::File { path, .. } | Source::Stream(path) => read(path),
+            Source::File { path, .. } | Source::Built { path, .. } | Source::Stream(path) => {
+                read(path)
+            }
             Source::Copy { path, pictures } => {
                 let mut data = original(path)?;
                 for (n, png) in pictures {
@@ -294,6 +305,14 @@ impl Added {
             .collect()
     }
 
+    /// The file the build has to make for it, if it is one of those.
+    pub fn built(&self) -> Option<&Path> {
+        match &self.source {
+            Source::Built { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
     /// Where streamed music is on the disc.
     pub fn stream(&self) -> Option<(String, &Path)> {
         match &self.source {
@@ -333,6 +352,7 @@ pub fn load(root: &Path, base: &str) -> Result<Option<Vec<Added>>> {
     if !dir.is_dir() {
         return Ok(None);
     }
+    let build = root.join("build").join(base);
     let mut found = Vec::new();
     descriptions(&dir, "", &mut found)?;
     let mut out: Vec<Added> = Vec::new();
@@ -349,7 +369,7 @@ pub fn load(root: &Path, base: &str) -> Result<Option<Vec<Added>>> {
             );
         }
         let text = fs::read_to_string(&toml).with_context(|| format!("reading {shown}"))?;
-        let mut source = parse(&text, base, toml.parent().unwrap_or(&dir))
+        let mut source = parse(&text, base, toml.parent().unwrap_or(&dir), &build)
             .with_context(|| format!("{shown} can't be used"))?;
         if let Source::Sounds {
             files,
@@ -396,7 +416,8 @@ fn descriptions(dir: &Path, before: &str, out: &mut Vec<(String, PathBuf)>) -> R
     Ok(())
 }
 
-fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
+/// Reads a description. `build` is the build folder of the release `base`.
+fn parse(text: &str, base: &str, beside: &Path, build: &Path) -> Result<Source> {
     // Notepad can put a byte-order mark at the start
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let doc: toml::Table = text.parse()?;
@@ -410,7 +431,7 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
     let known = |k: &str| {
         matches!(
             k,
-            "file" | "copy" | "compress" | "pictures" | "format" | "stream" | "sounds"
+            "file" | "built" | "copy" | "compress" | "pictures" | "format" | "stream" | "sounds"
         )
     };
     let mut keys = doc.keys().filter(|k| !is_release(k)).chain(own.keys());
@@ -427,9 +448,13 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
         Some(toml::Value::Boolean(b)) => Some(*b),
         Some(_) => bail!("compress has to be true or false"),
     };
-    let here = |f: &str| {
+    // a path that stays inside the folder it starts from
+    let inside = |f: &str| {
         let plain = |c: Component| matches!(c, Component::Normal(_));
-        if f.is_empty() || f.contains(['\\', ':']) || !Path::new(f).components().all(plain) {
+        !f.is_empty() && !f.contains(['\\', ':']) && Path::new(f).components().all(plain)
+    };
+    let here = |f: &str| {
+        if !inside(f) {
             bail!("file {f:?} has to be beside the description or in a folder there, with / between folders");
         }
         Ok(beside.join(f))
@@ -447,6 +472,19 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
             bail!("stream can't be used with {k}");
         }
         return Ok(Source::Stream(here(f)?));
+    }
+    if let Some(f) = string("built")? {
+        let other = |k: &&String| !matches!(k.as_str(), "built" | "compress") && known(k);
+        if let Some(k) = own.keys().find(other) {
+            bail!("built can't be used with {k}");
+        }
+        if !inside(f) {
+            bail!("built {f:?} has to be in the release's build folder: a path from build/{base}/, with / between folders");
+        }
+        return Ok(Source::Built {
+            path: build.join(f),
+            compress: compress.unwrap_or(true),
+        });
     }
     if let Some(list) = own.get("sounds") {
         if let Some(k) = own.keys().find(|k| *k != "sounds" && known(k)) {
@@ -519,7 +557,7 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
             bail!("pictures has to be a list of PNG files: [\"my_logo.png\"]")
         }
         (None, None, None) => {
-            bail!("it has to say file = \"...\", copy = \"...\", pictures = [\"...\"], sounds = [\"...\"] or stream = \"...\"")
+            bail!("it has to say file = \"...\", built = \"...\", copy = \"...\", pictures = [\"...\"], sounds = [\"...\"] or stream = \"...\"")
         }
         _ => bail!("it can have only one of file, copy and pictures = [...]"),
     }
@@ -1153,7 +1191,7 @@ mod tests {
     }
 
     fn get(text: &str, base: &str) -> Result<Source> {
-        parse(text, base, Path::new("x"))
+        parse(text, base, Path::new("x"), &Path::new("build").join(base))
     }
 
     #[test]
@@ -1221,6 +1259,21 @@ mod tests {
             "copy = \"a\"\n[pictures]\n1 = \"../b.png\"",
             "[pictures]\n1 = \"b.png\"",
             "pictures = []",
+            "built = \"\"",
+            "built = 1",
+            "built = [\"a.dat\"]",
+            "built = \"../a.dat\"",
+            "built = \"x/../../a.dat\"",
+            "built = \"./a.dat\"",
+            "built = \"/a.dat\"",
+            "built = \"C:/a.dat\"",
+            "built = \"C:a.dat\"",
+            "built = \"x\\\\a.dat\"",
+            "built = \"a.dat\"\nfile = \"b\"",
+            "built = \"a.dat\"\npictures = [\"b.png\"]",
+            "built = \"a.dat\"\nformat = \"CMPR\"",
+            "built = \"a.dat\"\nstream = \"b.adp\"",
+            "file = \"a\"\n[GYQE01]\nbuilt = \"../GYQJ01/a.dat\"",
             "stream = \"a.adp\"\nfile = \"b\"",
             "stream = \"a.adp\"\ncompress = false",
             "stream = \"../a.adp\"",
@@ -1235,6 +1288,40 @@ mod tests {
         ] {
             assert!(get(bad, "GYQE01").is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_built_file_is_in_the_releases_build_folder() {
+        let root = folder(
+            "built",
+            &[("added/tex/font.toml", "built = \"gen/font.dat\"\n")],
+        );
+        for base in ["GYQE01", "GYQJ01"] {
+            let list = load(&root, base).unwrap().unwrap();
+            let path = root.join("build").join(base).join("gen/font.dat");
+            assert_eq!(list[0].built(), Some(&*path));
+            assert_eq!(list[0].macro_name(), "ADDED_ASSET_TEX_FONT");
+            // the header is the same before the file is there and after
+            let before = header(&list);
+            assert!(before.contains("#define ADDED_ASSET_TEX_FONT 0xADDEDA55, "));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "made").unwrap();
+            assert_eq!(header(&load(&root, base).unwrap().unwrap()), before);
+        }
+        let stored = get("built = \"a.dat\"\ncompress = false", "GYQE01").unwrap();
+        assert!(matches!(
+            stored,
+            Source::Built {
+                compress: false,
+                ..
+            }
+        ));
+        // what the build makes isn't the description's to move or delete
+        rename(&root, "tex/font", "ui/font").unwrap();
+        assert_eq!(files_of(&root, "ui/font").unwrap(), ["added/ui/font.toml"]);
+        remove(&root, "ui/font").unwrap();
+        assert!(root.join("build/GYQE01/gen/font.dat").is_file());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

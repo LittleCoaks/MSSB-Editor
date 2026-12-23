@@ -66,6 +66,9 @@
     {:else}
       <p class="dim small">No code uses it yet, so nothing {a.stream ? 'plays' : 'loads'} it. Build still packs it.</p>
     {/if}
+    {#if a.made_by_build}
+      <p class="small" class:dim={a.made_by_build.there}>The folder's build makes this file, at <code>{a.made_by_build.path}</code>. {a.made_by_build.there ? 'To change it, change what it is made from and build again.' : "It isn't made yet: Build makes it, and then this page shows what is in it."}</p>
+    {/if}
     {#if a.copy}
       <p class="dim small">A copy of {#if a.copy_id !== null}<a href={to('file', a.copy_id)}>{a.copy}</a>{:else}{a.copy}{/if}, taken from your disc when you build. Your changes to that file are not in it. The pictures below can be changed for the copy alone.</p>
     {/if}

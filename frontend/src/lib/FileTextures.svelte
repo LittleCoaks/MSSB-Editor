@@ -16,7 +16,7 @@
 
   const cur = $derived(big === null ? null : d.textures.find(t => t.n === big) ?? null)
   // an added copy, or one made of PNGs, can't be replaced as a whole, but its pictures can
-  const canReplace = $derived(app.canEdit && (d.archive === 'ZZZZ.dat' || d.archive === 'added'))
+  const canReplace = $derived(app.canEdit && (d.archive === 'ZZZZ.dat' || d.archive === 'added') && app.entries.get(d.id)?.tag !== 'added:built')
   // the textures of a copy that have a picture of the mod's own
   let own = $state<number[]>([])
   $effect(() => {
