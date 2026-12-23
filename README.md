@@ -95,8 +95,12 @@ declares the struct in another way than the index, the whole table can't be.
 On an extracted game a saved table is written into `main.dol` or its REL, and
 the original bytes are kept for Restore. In a decomp folder the numbers are
 rewritten in the C source, leaving the rest of the file alone; a table whose
-source holds macros or `#if` lines is shown but not editable. Japanese text is
-written there as byte escapes. A disc
+source holds `#if` lines or no plain numbers is shown but not editable. Japanese
+text is written there as byte escapes. A macro that stands for a whole row, such as
+`UI_DESC(1, UI_DESC_HIDDEN, 20, UI_NO_PARENT, 22, 0)`, is read as that row
+(`crates/mssb-core/src/cmacro.rs`). A changed argument is changed in the call; for a
+value the macro sets itself, such as the position, the call is replaced with the
+row written out. A disc
 image is view only. The tables are known for the American and Japanese
 releases, and only while the executables keep the original layout.
 

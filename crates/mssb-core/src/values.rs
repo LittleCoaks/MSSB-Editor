@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::chars;
+use crate::cmacro::FileMacros;
 use crate::cstruct::{self, FileDecls, Shape, POINTER};
 use crate::ctable::{self, Cell, Literal};
 use crate::ctext;
@@ -617,13 +618,20 @@ struct Source {
 }
 
 type Stamp = (Option<SystemTime>, u64);
-type SourceCache = HashMap<(PathBuf, i64), (Stamp, Arc<Source>)>;
+/// Each file with the state it was read in: its own, and that of the headers' macros.
+type SourceCache = HashMap<(PathBuf, i64), ((Stamp, u64), Arc<Source>)>;
 
 static SOURCES: LazyLock<Mutex<SourceCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn source(path: &Path, stamp: Stamp, version: i64) -> Result<Arc<Source>> {
+fn source(
+    path: &Path,
+    stamp: Stamp,
+    version: i64,
+    (macros, set): (&Arc<FileMacros>, u64),
+) -> Result<Arc<Source>> {
     let mut cache = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
     let key = (path.to_path_buf(), version);
+    let stamp = (stamp, set);
     if let Some((s, src)) = cache.get(&key) {
         if *s == stamp {
             return Ok(src.clone());
@@ -631,18 +639,19 @@ fn source(path: &Path, stamp: Stamp, version: i64) -> Result<Arc<Source>> {
     }
     let src = Arc::new(Source {
         path: path.to_path_buf(),
-        text: ctable::Source::new(fs::read_to_string(path)?, version),
+        text: ctable::Source::new(fs::read_to_string(path)?, version, macros),
     });
     cache.insert(key, (stamp, src.clone()));
     Ok(src)
 }
 
-type DeclCache = HashMap<(PathBuf, i64), (Stamp, Arc<FileDecls>)>;
+type Declared = (Arc<FileDecls>, Arc<FileMacros>);
+type DeclCache = HashMap<(PathBuf, i64), (Stamp, Declared)>;
 
 static DECLS: LazyLock<Mutex<DeclCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// The declarations of one file, read again only when it changes on disk.
-fn declarations(path: &Path, stamp: Stamp, version: i64) -> Result<Arc<FileDecls>> {
+/// The declarations and macros of one file, read again only when it changes on disk.
+fn declarations(path: &Path, stamp: Stamp, version: i64) -> Result<Declared> {
     let mut cache = DECLS.lock().unwrap_or_else(|e| e.into_inner());
     let key = (path.to_path_buf(), version);
     if let Some((s, d)) = cache.get(&key) {
@@ -651,9 +660,11 @@ fn declarations(path: &Path, stamp: Stamp, version: i64) -> Result<Arc<FileDecls
         }
     }
     let text = String::from_utf8_lossy(&fs::read(path)?).into_owned();
-    let d = Arc::new(FileDecls::scan(&ctable::blank(&cver::active(
-        &text, version,
-    ))));
+    let text = cver::active(&text, version);
+    let d: Declared = (
+        FileDecls::scan(&ctable::blank(&text)).into(),
+        FileMacros::scan(&text).into(),
+    );
     cache.insert(key, (stamp, d.clone()));
     Ok(d)
 }
@@ -691,17 +702,22 @@ impl Tree {
                 return l.tree.clone();
             }
         }
+        let mut macros = FileMacros::default();
         for (f, stamp) in &headers {
             let decl = declarations(f, *stamp, version);
-            if let (Ok(d), Ok(rel)) = (decl, f.strip_prefix(root)) {
+            if let (Ok((d, m)), Ok(rel)) = (decl, f.strip_prefix(root)) {
+                if f.extension().is_some_and(|e| e == "h") {
+                    macros.add(&m);
+                }
                 decls.add(&rel.to_string_lossy().replace('\\', "/"), d);
             }
         }
+        let (set, macros) = (macros.stamp(), Arc::new(macros));
         let mut by_name: HashMap<String, Vec<Arc<Source>>> = HashMap::new();
         // a file that isn't UTF-8 can't be edited safely, so its tables count as not there
         for src in files
             .iter()
-            .filter_map(|(f, s)| source(f, *s, version).ok())
+            .filter_map(|(f, s)| source(f, *s, version, (&macros, set)).ok())
         {
             for name in src.text.names() {
                 by_name

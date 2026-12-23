@@ -20,6 +20,7 @@ pub mod c3;
 pub mod catalog;
 pub mod chars;
 pub mod clone;
+pub mod cmacro;
 pub mod collision;
 pub mod config;
 pub mod copies;

@@ -8,11 +8,14 @@
 //!
 //! The source is read as one release of the game (`cver`), so where the releases differ a
 //! change goes to the one being edited. [`Source::shared`] says which others it reaches.
+//!
+//! A macro that stands for a whole row is read as that row (`cmacro`).
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
+use crate::cmacro::{FileMacros, Macros, Unrolled};
 use crate::cstruct::Shape;
 use crate::{ctext, cver, srcindex};
 use anyhow::{bail, Result};
@@ -359,7 +362,10 @@ fn depth(n: &Node) -> usize {
 
 /// A C file, ready to have its tables read.
 pub struct Source {
+    /// The file with its row macros written out. Every place in a [`Cell`] is one in here.
     text: String,
+    /// The file as it is, and how to get back to it, when it has such macros.
+    unrolled: Option<(String, Unrolled)>,
     version: i64,
     code: Vec<u8>,
     defs: HashMap<String, Place>,
@@ -368,12 +374,22 @@ pub struct Source {
 }
 
 impl Source {
-    /// `version` is the release to read it as (`cver::Build`).
-    pub fn new(text: String, version: i64) -> Source {
-        let code = blank(&cver::active(&text, version));
+    /// `version` is the release to read it as (`cver::Build`), and `macros` are those of the
+    /// headers.
+    pub fn new(mut text: String, version: i64, macros: &Arc<FileMacros>) -> Source {
+        let active = cver::active(&text, version);
+        let mut code = blank(&active);
+        let macros = Macros::new(macros.clone(), FileMacros::scan(&active));
+        let mut unrolled = None;
+        if let Some(mut u) = macros.unroll(&text, &code) {
+            let file = std::mem::replace(&mut text, u.text.clone());
+            code = std::mem::take(&mut u.code);
+            unrolled = Some((file, u));
+        }
         let defs = definitions(&code);
         Source {
             text,
+            unrolled,
             version,
             code,
             defs,
@@ -385,9 +401,11 @@ impl Source {
     pub fn shared(&self, at: usize) -> Vec<&'static str> {
         let others = self.others.get_or_init(|| {
             let rest = cver::BUILDS.iter().filter(|b| b.version != self.version);
-            rest.map(|b| (b.word, blank(&cver::active(&self.text, b.version))))
+            let file = self.unrolled.as_ref().map_or(&self.text, |(f, _)| f);
+            rest.map(|b| (b.word, blank(&cver::active(file, b.version))))
                 .collect()
         });
+        let at = self.unrolled.as_ref().map_or(at, |(_, u)| u.old(at));
         let used = |code: &[u8]| code.get(at).is_some_and(|c| *c != b' ');
         let uses = others.iter().filter(|(_, code)| used(code));
         uses.map(|(word, _)| *word).collect()
@@ -504,9 +522,13 @@ impl Source {
     }
 
     fn replace(&self, mut edits: Vec<(Range<usize>, String)>) -> String {
+        let mut out = self.text.clone();
+        if let Some((file, u)) = &self.unrolled {
+            out.clone_from(file);
+            edits = u.edits(edits);
+        }
         // from the end, so the places still to change don't move
         edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-        let mut out = self.text.clone();
         for (r, t) in edits {
             out.replace_range(r, &t);
         }
@@ -532,6 +554,10 @@ fn literal(value: f64, (single, float): (bool, bool)) -> String {
 mod tests {
     use super::*;
 
+    fn source(text: &str, version: i64) -> Source {
+        Source::new(text.into(), version, &Default::default())
+    }
+
     impl Source {
         fn write(
             &self,
@@ -556,7 +582,7 @@ mod tests {
 
     #[test]
     fn hex_stays_hex() {
-        let src = Source::new("u32 a[4] = { 0x0F, 0x1c8, 0x20, 7 };\n".into(), 3);
+        let src = source("u32 a[4] = { 0x0F, 0x1c8, 0x20, 7 };\n", 3);
         let to = [(0, 255.0), (1, 171.0), (2, -1.0), (3, 8.0)];
         let out = src.write("a", &[4], (false, false), &to).unwrap();
         assert!(out.contains("{ 0xFF, 0x0ab, -1, 8 }"), "{out}");
@@ -568,12 +594,11 @@ mod tests {
         let t = Shape::Value { text: true };
         let pos = Shape::List(vec![v.clone(); 2]);
         let row = Shape::List(vec![v.clone(), pos, t, v]);
-        let src = Source::new(
+        let src = source(
             "Row rows[3] = {\n    { 1, { 2, 3 }, \"ab\", MODE_A },\n    { 4, 5, 6, \"c\" },\n};\n\
              Row flat[2] = { 1, 2, 3, \"a\", 4, 5, 6, 7, \"b\", 8 };\n\
              Row many = { 1, { 2, 3, 9 }, \"a\", 4 };\nRow set = { .id = 3 };\nRow no = OTHER;\n\
-             Row macros[3] = { ROW(1, 2), { 1, TWO, 7 }, { 1, { 2, 3 }, \"a\", 4 } };\n"
-                .into(),
+             Row macros[3] = { ROW(1, 2), { 1, TWO, 7 }, { 1, { 2, 3 }, \"a\", 4 } };\n",
             3,
         );
         let show = |n: &str, dims: &[usize]| -> Result<Vec<String>> {
@@ -645,7 +670,7 @@ u8 twice[1] = { 2 };
 
     #[test]
     fn a_table_defined_twice_is_left_alone() {
-        assert!(Source::new(SRC.into(), 3).read("twice", &[1]).is_err());
+        assert!(source(SRC, 3).read("twice", &[1]).is_err());
     }
 
     #[test]
@@ -658,8 +683,8 @@ s16 a[2] = { US_JP(5, 3), 7 };
 #endif
 s16 b[1] = { 4 };
 ";
-        let us = Source::new(text.into(), 3);
-        let jp = Source::new(text.into(), 2);
+        let us = source(text, 3);
+        let jp = source(text, 2);
         let get = |s: &Source, n: &str, d: usize| -> Vec<(f64, Vec<&'static str>)> {
             let one = |c: &Cell| match c {
                 Cell::Number(l) => (l.value, s.shared(l.at.start)),
@@ -676,9 +701,9 @@ s16 b[1] = { 4 };
 
     #[test]
     fn knows_the_type_a_file_gives() {
-        let src = Source::new(
+        let src = source(
             "static E(s16, CHAR_ID) a[2] = {1, 2};\nVecXYZ b = {0};\nStats c = {0};\nu32 d[1] = {1};\n"
-                .into(),
+                ,
             3,
         );
         let ty = |n| src.number_type(n);
@@ -693,7 +718,7 @@ s16 b[1] = { 4 };
             Cell::Number(l) => Some(l.value),
             _ => None,
         };
-        Source::new(SRC.into(), 3)
+        source(SRC, 3)
             .read(name, dims)
             .unwrap()
             .iter()
@@ -712,8 +737,8 @@ s16 b[1] = { 4 };
         assert_eq!(values("caps", &[1, 2])[0], n(1.0));
         assert_eq!(values("chars", &[2, 2]), [n(1.0), n(2.0), n(3.0), n(4.0)]);
         assert_eq!(values("flat", &[2, 2]), [n(1.0), n(2.0), n(3.0), None]);
-        assert!(Source::new(SRC.into(), 3).read("iffy", &[2]).is_err());
-        assert!(Source::new(SRC.into(), 3).read("nothing", &[2]).is_err());
+        assert!(source(SRC, 3).read("iffy", &[2]).is_err());
+        assert!(source(SRC, 3).read("nothing", &[2]).is_err());
     }
 
     #[test]
@@ -725,7 +750,7 @@ char bytes[2][2] = {{1, 2}, {3, 4}};
 char braces[2][4] = {{\"A\"}, {\"B\"}};
 char letters[2] = {'a', 'b'};
 ";
-        let src = Source::new(text.into(), 3);
+        let src = source(text, 3);
         let get = |n: &str, d: &[usize]| -> Vec<Option<Vec<u8>>> {
             let one = |c: &Cell| match c {
                 Cell::Text(_, b) => Some(b.clone()),
@@ -756,22 +781,62 @@ char letters[2] = {'a', 'b'};
 
     #[test]
     fn writes_only_the_numbers_asked_for() {
-        let out = Source::new(SRC.into(), 3)
+        let out = source(SRC, 3)
             .write("grid", &[2, 3], (true, true), &[(1, 0.44), (3, 3.0)])
             .unwrap();
         assert!(out.contains("{ 0.5f, 0.44f, 2.0f }, // first\n    { 3.0f, 7 },"));
         assert_eq!(out.replace("0.44f", "-1.0f").replace("3.0f", "0x10"), SRC);
         assert_eq!(
-            Source::new(SRC.into(), 3)
+            source(SRC, 3)
                 .write("one", &[], (false, false), &[(0, -3.0)])
                 .unwrap(),
             SRC.replace("one = 45", "one = -3")
         );
-        assert!(Source::new(SRC.into(), 3)
+        assert!(source(SRC, 3)
             .write("grid", &[2, 3], (true, true), &[(5, 1.0)])
             .is_err());
-        assert!(Source::new(SRC.into(), 3)
+        assert!(source(SRC, 3)
             .write("flat", &[2, 2], (false, false), &[(3, 1.0)])
             .is_err());
+    }
+
+    #[test]
+    fn a_row_macro_is_read_as_the_row() {
+        let head = "#define AT(id, layer) {id, {0.0f, 0.0f}, 0xFF, layer}\n";
+        let macros = Arc::new(FileMacros::scan(head));
+        let text = "R a[2] = {\n    AT(US_JP(5, 3), 7), // one\n    AT(6, BACK),\n};\n";
+        let value = || Shape::Value { text: false };
+        let shape = Shape::List(vec![
+            value(),
+            Shape::List(vec![value(), value()]),
+            value(),
+            value(),
+        ]);
+        let src = Source::new(text.into(), 3, &macros);
+        let cells = src.read_records("a", &[2], &shape).unwrap();
+        let shown: Vec<_> = cells
+            .iter()
+            .map(|c| match c {
+                Cell::Number(l) => (Some(l.value), src.shared(l.at.start)),
+                _ => (None, vec![]),
+            })
+            .collect();
+        let all = vec!["Japanese", "European"];
+        assert_eq!(shown[0], (Some(5.0), vec!["European"]));
+        assert_eq!(shown[1], (Some(0.0), all.clone()));
+        assert_eq!(shown[4], (Some(7.0), all.clone()));
+        assert_eq!(shown[5], (Some(6.0), all));
+        assert_eq!(shown[9].0, None);
+
+        let write = |v: &[(usize, f64, (bool, bool))]| src.write_cells("a", &cells, v, &[]);
+        assert_eq!(
+            write(&[(0, 9.0, (false, false))]).unwrap(),
+            text.replace("US_JP(5, 3)", "US_JP(9, 3)")
+        );
+        // moving it takes a value the macro doesn't ask for
+        assert_eq!(
+            write(&[(1, 1.5, (true, true)), (4, 8.0, (false, false))]).unwrap(),
+            text.replace("AT(US_JP(5, 3), 7)", "{US_JP(5, 3), {1.5f, 0.0f}, 0xFF, 8}")
+        );
     }
 }
