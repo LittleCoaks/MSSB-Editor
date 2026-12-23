@@ -16,7 +16,7 @@
 
   const cur = $derived(big === null ? null : d.textures.find(t => t.n === big) ?? null)
   // an added copy, or one made of PNGs, can't be replaced as a whole, but its pictures can
-  const canReplace = $derived(app.canEdit && (d.archive === 'ZZZZ.dat' || d.archive === 'added'))
+  const canReplace = $derived(app.canEdit && (d.archive === 'ZZZZ.dat' || d.archive === 'added') && app.entries.get(d.id)?.tag !== 'added:built')
   // the textures of a copy that have a picture of the mod's own
   let own = $state<number[]>([])
   $effect(() => {
@@ -25,6 +25,7 @@
     if (app.entries.get(id)?.tag !== 'added:copy') { own = []; return }
     api.added(id).then(a => { if (id === d.id) own = a.pictures.map(p => p[0]) }).catch(() => {})
   })
+  $effect(() => { if (app.undos) note = null })   // what it says was undone
   // Thumbnails and the big view reload after a change, because the version goes up.
   const img = (n: number) => urls.tex(d.id, n) + '&v=' + app.version
 

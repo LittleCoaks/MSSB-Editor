@@ -20,6 +20,7 @@ pub mod play;
 pub mod roster;
 pub mod sounds;
 pub mod stadiums;
+pub mod undo;
 pub mod update;
 pub mod values;
 
@@ -95,6 +96,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/added", added::get_added),
     ("POST", "/api/added", added::post_added),
     ("POST", "/api/added/copy", added::post_copy),
+    ("POST", "/api/added/refresh", added::post_refresh),
     ("GET", "/api/added/{id}", added::get_one),
     ("POST", "/api/added/{id}/rename", added::post_rename),
     ("POST", "/api/added/{id}/remove", added::post_remove),
@@ -165,6 +167,12 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/entry/{id}/movie/mp4", movies::post_mp4),
     ("GET", "/api/entry/{id}/movie.mp4", movies::get_mp4),
     ("GET", "/api/entry/{id}/movie/export", movies::get_export),
+    // undo and redo
+    ("GET", "/api/undo", undo::get_state),
+    ("POST", "/api/undo", undo::post_undo),
+    ("POST", "/api/redo", undo::post_redo),
+    ("POST", "/api/undo/join", undo::post_join),
+    ("POST", "/api/undo/end", undo::post_end),
     // editing entries and character slots
     ("POST", "/api/entry/{id}/replace", edit::post_replace),
     ("POST", "/api/entry/{id}/restore", edit::post_restore),

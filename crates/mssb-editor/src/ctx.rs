@@ -11,6 +11,8 @@ use mssb_core::catalog;
 use mssb_core::store::Store;
 use serde_json::{json, Map, Value};
 
+use crate::undo::History;
+
 /// No game is selected, or it could not be opened.
 #[derive(Debug)]
 pub struct NoGame(pub String);
@@ -40,6 +42,7 @@ pub struct Ctx {
     store_error: Mutex<String>,
     catalog: Mutex<Option<Arc<Value>>>,
     pub jobs: Jobs,
+    history: Mutex<History>,
 }
 
 pub type StoreRead<'a> = RwLockReadGuard<'a, Option<Store>>;
@@ -52,6 +55,7 @@ impl Ctx {
             store_error: Mutex::new(String::new()),
             catalog: Mutex::new(None),
             jobs: Jobs::default(),
+            history: Mutex::new(History::default()),
         };
         c.load_store();
         c
@@ -82,6 +86,11 @@ impl Ctx {
 
     pub fn write(&self) -> StoreWrite<'_> {
         self.store.write().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What can be undone. Taken after the store, never the other way round.
+    pub fn history(&self) -> std::sync::MutexGuard<'_, History> {
+        lock(&self.history)
     }
 
     pub fn store_error(&self) -> String {

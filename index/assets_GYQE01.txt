@@ -1,7 +1,6 @@
 # ZZZZ.dat file list. mssb-dtk owns it: names (paths) are decided here, and
-# MSSB-Editor and mssb-mods take them from it. Edit by hand, then run
+# MSSB-Editor and mods built from this repo take them from it. Edit by hand, then run
 # python tools/gen_assets_h.py to regenerate include/main/file/assets.h.
-# First seeded from mssb-mods' tools/gen_assets.py output (MSSB-Editor's index).
 # Columns: path offset disc_size flags_size lookback repeat slot rel original
 # rel 1: the file is inside the ARAM chunk; its path starts with aram/.
 # original: the developers' own name for the file, or "-" if none is known.

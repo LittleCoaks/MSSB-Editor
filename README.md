@@ -43,6 +43,10 @@ what a thing is, and never need to know which file it is in:
   id (`#91`), offset (`0x9504800`) or symbol.
 - **Changes** (top bar, once something is changed) - everything that differs
   from the original game, each with Restore, and Restore everything.
+- **Undo and Redo** (top bar, Ctrl+Z and Ctrl+Y) - take back saved edits one at a
+  time, also Restore everything and changes to added files. They last until the
+  editor is closed or another game is opened. A file that another program changed
+  after the edit is left as it is.
 - **Game and settings** - choose the ISO or folder, extract it for editing,
   the emulator and updates.
 
@@ -599,7 +603,7 @@ mssbtool editor dump                  # or the whole disc (1.4 GB), the folder D
 mssbtool editor music list
 mssbtool editor music install song.mp3 --track mario_01_h.adp
 mssbtool editor music restore --track mario_01_h.adp
-mssbtool editor music --root "D:\dumps\GYQE01\files" list   # another dump (also sets the game)
+mssbtool editor music --root "D:\dumps\GYQE01\files" list   # another dump, for this command only
 ```
 
 Any audio the built-in decoder (symphonia) can open is conformed to 48 kHz

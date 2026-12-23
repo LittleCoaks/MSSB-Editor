@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use super::{arg, open};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Params, Req, Resp};
+use crate::undo::{self, What};
 
 pub fn get_characters(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
     let r = ctx.read();
@@ -35,6 +36,7 @@ pub fn post_clone(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let st = w
         .as_mut()
         .ok_or_else(|| ApiError::from(anyhow::Error::new(ctx.no_game())))?;
+    let before = undo::look(st, undo::slot_parts(st, target));
     let mut stale = st.clone_ids();
     let result = {
         let mut ed = Editor::new(&st.game)?;
@@ -46,6 +48,9 @@ pub fn post_clone(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         // these files are now other files under the same number
         stale.extend(st.clone_ids());
         stale.iter().for_each(|&id| st.forget(id));
+        let name = |n: usize| SLOT_NAMES.get(n).copied().unwrap_or_default();
+        let what = What::new(format!("Clone {} over", name(source)), name(target));
+        undo::done(ctx, st, what, before);
     }
     let mut out: Value = serde_json::to_value(&result)?;
     let source_name = SLOT_NAMES
@@ -67,6 +72,7 @@ pub fn post_restore(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let st = w
         .as_mut()
         .ok_or_else(|| ApiError::from(anyhow::Error::new(ctx.no_game())))?;
+    let before = undo::look(st, undo::slot_parts(st, target));
     let stale = st.clone_ids();
     {
         let mut ed = Editor::new(&st.game)?;
@@ -75,6 +81,8 @@ pub fn post_restore(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     ctx.load_into(&mut w);
     if let Some(st) = w.as_ref() {
         stale.iter().for_each(|&id| st.forget(id));
+        let name = SLOT_NAMES.get(target).copied().unwrap_or_default();
+        undo::done(ctx, st, What::new("Restore", name), before);
     }
     Resp::json(&json!({ "ok": true }))
 }

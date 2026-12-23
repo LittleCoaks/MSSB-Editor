@@ -340,7 +340,7 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
         c.args(&py.args).current_dir(root);
         c
     };
-    let mut ninja = ninja_command(&python)?;
+    let ninja = ninja_command(&python)?;
 
     let list = added::load(root, r.key)?;
     let files = list.as_deref().unwrap_or_default();
@@ -367,18 +367,35 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
             added::HEADER
         );
     }
-    ninja.args(["-f", &ninja_file]).current_dir(root);
-    let mut said: Vec<String> = Vec::new();
-    let code = run_logged(ninja, &mut |line| {
-        said.push(line.to_string());
-        log(line);
-    })?;
+    let mut run_ninja = |targets: &[String]| -> Result<(i32, Vec<String>)> {
+        let mut c = Command::new(ninja.get_program());
+        c.args(ninja.get_args()).args(["-f", &ninja_file]);
+        c.args(targets).current_dir(root);
+        let mut said = Vec::new();
+        let code = run_logged(c, &mut |line| {
+            said.push(line.to_string());
+            log(line);
+        })?;
+        Ok((code, said))
+    };
+    let (code, said) = run_ninja(&[])?;
     if code != 0 {
         if let Some(e) = compile_error(&said) {
             bail!("the code didn't build: {e}");
         }
         bail!("the code didn't build (exit code {code}); the output says why");
     }
+    // By name, because the build above makes only what the code needs. ninja refuses a file that
+    // no step makes, also when an old one is still there.
+    let to_make = built_targets(root, files);
+    if !to_make.is_empty() {
+        let targets: Vec<_> = to_make.iter().map(|(_, t)| t.clone()).collect();
+        let (code, said) = run_ninja(&targets)?;
+        if code != 0 {
+            bail!(not_made(&to_make, &said));
+        }
+    }
+    assets::check_built(files)?;
 
     let mut differ = Vec::new();
     for (name, sha) in &want {
@@ -490,6 +507,38 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
     })
 }
 
+/// The added files the build makes: each one's name, and its path as ninja knows it.
+fn built_targets(root: &Path, files: &[Added]) -> Vec<(String, String)> {
+    let target = |p: &Path| {
+        let p = p.strip_prefix(root).unwrap_or(p);
+        p.to_string_lossy().replace('\\', "/")
+    };
+    let built = files.iter();
+    built
+        .filter_map(|a| Some((a.name.clone(), target(a.built()?))))
+        .collect()
+}
+
+/// Why ninja didn't make them, from what it said.
+fn not_made(files: &[(String, String)], said: &[String]) -> String {
+    let unknown = said.iter().find(|l| l.contains("unknown target"));
+    let file = unknown.and_then(|l| {
+        let l = l.replace('\\', "/");
+        files.iter().find(|(_, t)| l.contains(&format!("'{t}'")))
+    });
+    if let Some((name, target)) = file {
+        return format!(
+            "{}/{name}.toml: no step of the build makes {target}. Add one in configure.py",
+            added::FOLDER
+        );
+    }
+    let all: Vec<_> = files.iter().map(|(_, t)| t.as_str()).collect();
+    format!(
+        "the build couldn't make {}; the output says why",
+        all.join(" and ")
+    )
+}
+
 /// The first error the compiler or the linker reports, in one line: `src/game/a.c, line 12:
 /// ';' expected`.
 fn compile_error(lines: &[String]) -> Option<String> {
@@ -559,6 +608,133 @@ mod tests {
             "### mwldeppc.exe Linker Error:\n#   undefined: 'foo'\n# Referenced from 'bar'";
         assert_eq!(say(linker), None);
         assert_eq!(say("ninja: build stopped"), None);
+    }
+
+    #[test]
+    fn a_file_the_build_cant_make_is_named() {
+        let root = folder("not-made");
+        fs::create_dir_all(root.join("added/tex")).unwrap();
+        for n in ["font", "icons"] {
+            let line = format!("built = \"gen/{n}.dat\"");
+            fs::write(root.join(format!("added/tex/{n}.toml")), line).unwrap();
+        }
+        let list = added::load(&root, GAME_ID).unwrap().unwrap();
+        let files = built_targets(&root, &list);
+        assert_eq!(files[1].1, "build/GYQE01/gen/icons.dat");
+        let say = |t: &str| not_made(&files, &[t.to_string()]);
+        let e = say("ninja: error: unknown target 'build/GYQE01/gen/icons.dat', did you mean 'x'?");
+        assert!(
+            e.starts_with("added/tex/icons.toml: no step") && e.contains("gen/icons.dat"),
+            "{e}"
+        );
+        let e = say("ninja: build stopped: subcommand failed.");
+        assert!(e.contains("font.dat and build/GYQE01/gen/icons.dat"), "{e}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Builds in a small folder whose configure.py writes a ninja file with a step for the added
+    /// file. The disc image is empty, so a build that gets past ninja stops when it packs.
+    #[test]
+    fn the_build_makes_an_added_file_and_checks_it() {
+        let Ok(py) = python_command() else {
+            eprintln!("skipped: no Python");
+            return;
+        };
+        let python = || {
+            let mut c = Command::new(&py.program);
+            c.args(&py.args);
+            c
+        };
+        if ninja_command(&python).is_err() {
+            eprintln!("skipped: no ninja");
+            return;
+        }
+        let root = folder("makes");
+        let put = |p: &str, text: &str| {
+            let p = root.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        };
+        put("orig/GYQE01/disc_path.txt", "empty.iso\n");
+        put("orig/GYQE01/empty.iso", "");
+        put("orig/GYQE01/assets.sha1", "");
+        put("config/GYQE01/assets.txt", "aram_chunk 0x0\n");
+        put("added/font.toml", "built = \"gen/font.dat\"\n");
+        put("art.txt", "one");
+        put(
+            "copy.py",
+            "import os, shutil, sys\nos.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)\n\
+             shutil.copyfile(sys.argv[1], sys.argv[2])\n",
+        );
+        put("nothing.py", "");
+        // only the code is a default target, as in mssb-dtk's own ninja file
+        let configure = |script: &str, step: bool| {
+            let mut text = format!(
+                "# --build-file\nimport os, sys\nout = 'build/GYQE01/'\n\
+                 os.makedirs(out, exist_ok=True)\nc = f'\"{{sys.executable}}\"'\n\
+                 f = open(out + 'mod.ninja', 'w')\n\
+                 f.write(f'rule code\\n  command = {{c}} copy.py $in $out\\n')\n\
+                 f.write(f'rule font\\n  command = {{c}} {script} $in $out\\n')\n\
+                 code = ' '.join(out + n for n in ['main.dol', 'menus/menus.rel', \
+                 'game/game.rel', 'debug/debug.rel'])\n\
+                 [f.write(f'build {{n}}: code configure.py\\n  \
+                 cflags = -i build/GYQE01/include\\n') for n in code.split()]\n\
+                 f.write(f'default {{code}}\\n')\n"
+            );
+            if step {
+                text.push_str("f.write(f'build {out}gen/font.dat: font art.txt\\n')\n");
+            }
+            put("configure.py", &text);
+        };
+        let run = || {
+            let mut log = Vec::new();
+            let e = build(&root, &RELEASES[0], &mut |l| log.push(l.to_string())).unwrap_err();
+            (format!("{e:#}"), log.join("\n"))
+        };
+        let font = root.join("build/GYQE01/gen/font.dat");
+        let header = root.join("build/GYQE01/include").join(added::HEADER);
+        let packing = "Packing the changed assets";
+
+        // the first build: nothing is there, and it isn't missed before ninja has run
+        configure("copy.py", true);
+        let (e, log) = run();
+        assert!(log.contains(packing), "{e}\n{log}");
+        assert_eq!(fs::read_to_string(&font).unwrap(), "one");
+        let first = fs::read_to_string(&header).unwrap();
+        assert!(first.contains("ADDED_ASSET_FONT 0x"));
+
+        // what it is made from changes
+        put("art.txt", "another");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        let f = fs::File::options()
+            .write(true)
+            .open(root.join("art.txt"))
+            .unwrap();
+        f.set_modified(later).unwrap();
+        drop(f);
+        assert!(run().1.contains(packing));
+        assert_eq!(fs::read_to_string(&font).unwrap(), "another");
+        assert_eq!(fs::read_to_string(&header).unwrap(), first);
+
+        // no step makes it any more, and the old one isn't used
+        configure("copy.py", false);
+        let (e, log) = run();
+        assert!(
+            e.contains("added/font.toml: no step") && e.contains("build/GYQE01/gen/font.dat"),
+            "{e}\n{log}"
+        );
+        assert!(!log.contains(packing));
+
+        // the step runs and makes nothing
+        fs::remove_file(&font).unwrap();
+        configure("nothing.py", true);
+        let (e, log) = run();
+        assert!(
+            e.contains("added/font.toml: the build didn't make") && e.contains("font.dat"),
+            "{e}\n{log}"
+        );
+        assert!(!log.contains(packing));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

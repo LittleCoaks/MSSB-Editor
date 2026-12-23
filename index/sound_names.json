@@ -1,0 +1,2684 @@
+{
+  "groups": {
+    "0": "SOUND_GROUP_DICTIONARY",
+    "1": "SOUND_GROUP_STADIUM_DK",
+    "2": "SOUND_GROUP_STADIUM_PEACH",
+    "6": "SOUND_GROUP_STADIUM_TOY_FIELD",
+    "7": "SOUND_GROUP_VOICE_BOWSERJR",
+    "8": "SOUND_GROUP_VOICE_BRO",
+    "9": "SOUND_GROUP_VOICE_PARATROOPA",
+    "10": "SOUND_GROUP_VOICE_BIRDO",
+    "11": "SOUND_GROUP_VOICE_SHYGUY",
+    "12": "SOUND_GROUP_VOICE_TOADETTE",
+    "13": "SOUND_GROUP_VOICE_BOO",
+    "14": "SOUND_GROUP_VOICE_TOAD",
+    "15": "SOUND_GROUP_VOICE_KOOPA",
+    "16": "SOUND_GROUP_VOICE_WALUIGI",
+    "17": "SOUND_GROUP_VOICE_WARIO",
+    "18": "SOUND_GROUP_VOICE_BOWSER",
+    "19": "SOUND_GROUP_VOICE_BABYLUIGI",
+    "20": "SOUND_GROUP_VOICE_BABYMARIO",
+    "21": "SOUND_GROUP_VOICE_YOSHI",
+    "22": "SOUND_GROUP_VOICE_DAISY",
+    "23": "SOUND_GROUP_VOICE_PEACH",
+    "24": "SOUND_GROUP_VOICE_DIDDY",
+    "25": "SOUND_GROUP_VOICE_DK",
+    "26": "SOUND_GROUP_VOICE_LUIGI",
+    "27": "SOUND_GROUP_VOICE_MARIO",
+    "28": "SOUND_GROUP_MATCH",
+    "29": "SOUND_GROUP_MATCH_SONGS",
+    "30": "SOUND_GROUP_MENU",
+    "31": "SOUND_GROUP_MENU_SONGS",
+    "32": "SOUND_GROUP_CHARACTER_SELECT",
+    "33": "SOUND_GROUP_VOICE_PIANTA",
+    "34": "SOUND_GROUP_VOICE_NOKI",
+    "35": "SOUND_GROUP_VOICE_MONTY",
+    "36": "SOUND_GROUP_VOICE_PARAGOOMBA",
+    "37": "SOUND_GROUP_VOICE_GOOMBA",
+    "38": "SOUND_GROUP_VOICE_DRYBONES",
+    "39": "SOUND_GROUP_VOICE_KINGBOO",
+    "42": "SOUND_GROUP_STADIUM_MARIO",
+    "43": "SOUND_GROUP_STADIUM_CASTLE",
+    "44": "SOUND_GROUP_STADIUM_PALACE",
+    "46": "SOUND_GROUP_VOICE_MAGIKOOPA",
+    "47": "SOUND_GROUP_VOICE_PETEY",
+    "48": "SOUND_GROUP_VOICE_TOADSWORTH",
+    "49": "SOUND_GROUP_CHALLENGE",
+    "50": "SOUND_GROUP_VOICE_DIXIE",
+    "51": "SOUND_GROUP_MINIGAME",
+    "52": "SOUND_GROUP_STADIUM_YOSHI",
+    "53": "SOUND_GROUP_TITLE",
+    "54": "SOUND_GROUP_PRACTICE_SONGS"
+  },
+  "effects": {
+    "0": {
+      "symbol": "SFX_DICTIONARY_MUSIC",
+      "note": "loops while the dictionary is open"
+    },
+    "1": {
+      "symbol": "DK_SOUND_CANNON_FIRE"
+    },
+    "2": {
+      "symbol": "DK_SOUND_BARREL_BOUNCE"
+    },
+    "3": {
+      "symbol": "DK_SOUND_BARREL_ROLL_LOOP",
+      "probable": true
+    },
+    "4": {
+      "symbol": "DK_SOUND_BARREL_BREAK"
+    },
+    "5": {
+      "symbol": "DK_SOUND_BARREL_HIT_FIELDER"
+    },
+    "6": {
+      "symbol": "DK_SOUND_BARREL_HIT_BY_BALL"
+    },
+    "7": {
+      "symbol": "DK_SOUND_AMBIENT_A",
+      "probable": true
+    },
+    "8": {
+      "symbol": "DK_SOUND_AMBIENT_B",
+      "probable": true
+    },
+    "9": {
+      "symbol": "DK_SOUND_KLAPTRAP_CHASE_SPLASH",
+      "note": "splashes of a klaptrap that chases a fielder",
+      "probable": true
+    },
+    "10": {
+      "symbol": "DK_SOUND_KLAPTRAP_HIT"
+    },
+    "11": {
+      "symbol": "DK_SOUND_KLAPTRAP_ATTACH"
+    },
+    "12": {
+      "symbol": "DK_SOUND_KLAPTRAP_FLATTEN"
+    },
+    "13": {
+      "symbol": "DK_SOUND_FIELDER_SPLASH"
+    },
+    "16": {
+      "symbol": "PEACH_SOUND_NOTE_BLOCK_HIT"
+    },
+    "17": {
+      "symbol": "PEACH_SOUND_USED_BLOCK_HIT"
+    },
+    "18": {
+      "symbol": "PEACH_SOUND_BRICK_BLOCK_HIT"
+    },
+    "19": {
+      "symbol": "PEACH_SOUND_FOUNTAIN_LOOP"
+    },
+    "20": {
+      "symbol": "PEACH_SOUND_BALL_DUST",
+      "note": "the ball kicks up dust"
+    },
+    "21": {
+      "symbol": "PEACH_SOUND_FIELDER_DUST",
+      "probable": true
+    },
+    "23": {
+      "symbol": "PEACH_SOUND_FIELDER_SPLASH"
+    },
+    "34": {
+      "symbol": "TOY_FIELD_SOUND_HIT_RESULT",
+      "note": "single to home run"
+    },
+    "35": {
+      "symbol": "TOY_FIELD_SOUND_STEAL_POINTS"
+    },
+    "36": {
+      "symbol": "TOY_FIELD_SOUND_SLOT_REELS_SPIN",
+      "probable": true
+    },
+    "37": {
+      "symbol": "TOY_FIELD_SOUND_SLOT_REEL_STOP"
+    },
+    "39": {
+      "symbol": "TOY_FIELD_SOUND_BASES_LOADED"
+    },
+    "40": {
+      "symbol": "TOY_FIELD_SOUND_STEAL_ONE_HIT",
+      "note": "steal from one player",
+      "probable": true
+    },
+    "41": {
+      "symbol": "TOY_FIELD_SOUND_STEAL_LEADER_HIT",
+      "note": "steal from the leader",
+      "probable": true
+    },
+    "43": {
+      "symbol": "TOY_FIELD_SOUND_LOSE_POINTS",
+      "probable": true
+    },
+    "44": {
+      "symbol": "TOY_FIELD_SOUND_SWAP_POINTS"
+    },
+    "45": {
+      "symbol": "TOY_FIELD_SOUND_ALL_HITS"
+    },
+    "46": {
+      "symbol": "TOY_FIELD_SOUND_COIN"
+    },
+    "48": {
+      "symbol": "TOY_FIELD_SOUND_TALLY",
+      "note": "the points tally opens, outside a Grand Prix"
+    },
+    "50": {
+      "symbol": "TOY_FIELD_SOUND_STEAL_ONE_START"
+    },
+    "51": {
+      "symbol": "TOY_FIELD_SOUND_STEAL_ALL_START",
+      "note": "steal from all"
+    },
+    "52": {
+      "symbol": "TOY_FIELD_SOUND_STEAL_ALL_ARROWS",
+      "probable": true
+    },
+    "54": {
+      "symbol": "TOY_FIELD_SOUND_PANEL_HIT"
+    },
+    "55": {
+      "symbol": "TOY_FIELD_SOUND_BALL_DESPAWN",
+      "note": "the ball disappears after it hit a panel",
+      "probable": true
+    },
+    "56": {
+      "symbol": "TOY_FIELD_SOUND_FIELDER_CATCH",
+      "probable": true
+    },
+    "57": {
+      "symbol": "TOY_FIELD_SOUND_WALL_PANEL_HIT"
+    },
+    "58": {
+      "symbol": "TOY_FIELD_SOUND_BALL_BOUNCE"
+    },
+    "59": {
+      "symbol": "TOY_FIELD_SOUND_NEXT_TURN",
+      "note": "the next turn banner"
+    },
+    "60": {
+      "symbol": "TOY_FIELD_SOUND_ALL_PANELS_BONUS"
+    },
+    "61": {
+      "symbol": "TOY_FIELD_SOUND_COINS_X2"
+    },
+    "62": {
+      "symbol": "TOY_FIELD_SOUND_RUNS_SCORED"
+    },
+    "63": {
+      "symbol": "TOY_FIELD_SOUND_HIGH_SCORE_ROW",
+      "note": "a row of the high score table",
+      "probable": true
+    },
+    "64": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "65": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "66": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "67": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "68": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "69": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "70": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "71": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "72": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "73": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "74": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "75": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "77": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "78": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "79": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "80": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "81": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "82": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "83": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "84": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "85": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "86": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "87": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "88": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "90": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "91": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "92": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "93": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "94": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "95": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "96": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "97": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "98": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "99": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "100": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "101": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "103": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "104": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "105": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "106": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "107": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "108": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "109": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "110": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "111": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "112": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "113": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "114": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "116": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "117": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "118": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "119": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "120": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "121": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "122": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "123": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "124": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "125": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "126": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "127": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "129": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "130": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "131": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "132": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "133": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "134": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "135": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "136": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "137": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "138": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "139": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "140": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "142": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "143": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "144": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "145": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "146": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "147": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "148": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "149": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "150": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "151": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "152": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "153": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "155": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "156": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "157": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "158": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "159": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "160": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "161": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "162": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "163": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "164": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "165": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "166": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "168": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "169": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "170": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "171": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "172": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "173": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "174": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "175": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "176": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "177": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "178": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "179": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "181": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "182": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "183": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "184": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "185": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "186": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "187": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "188": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "189": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "190": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "191": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "192": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "194": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "195": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "196": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "197": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "198": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "199": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "200": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "201": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "202": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "203": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "204": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "205": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "207": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "208": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "209": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "210": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "211": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "212": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "213": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "214": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "215": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "216": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "217": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "218": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "220": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "221": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "222": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "223": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "224": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "225": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "226": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "227": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "228": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "229": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "230": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "231": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "233": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "234": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "235": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "236": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "237": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "238": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "239": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "240": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "241": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "242": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "243": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "244": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "246": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "247": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "248": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "249": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "250": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "251": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "252": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "253": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "254": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "255": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "256": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "257": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "259": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "260": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "261": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "262": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "263": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "264": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "265": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "266": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "267": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "268": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "269": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "270": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "272": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "273": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "274": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "275": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "276": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "277": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "278": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "279": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "280": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "281": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "282": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "283": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "285": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "286": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "287": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "288": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "289": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "290": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "291": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "292": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "293": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "294": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "295": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "296": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "298": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "299": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "300": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "301": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "302": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "303": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "304": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "305": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "306": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "307": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "308": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "309": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "311": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "312": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "313": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "314": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "315": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "316": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "317": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "318": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "319": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "320": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "321": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "322": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "324": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "325": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "326": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "327": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "328": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "329": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "330": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "331": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "332": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "333": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "334": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "335": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "339": {
+      "symbol": "SFX_BUNT"
+    },
+    "341": {
+      "symbol": "SFX_CROWD_BUILD_UP",
+      "note": "the ball is in play and something may happen"
+    },
+    "342": {
+      "symbol": "SFX_CROWD_CHEER",
+      "note": "a hit lands, a runner reaches base or a home run"
+    },
+    "343": {
+      "symbol": "SFX_CROWD_BATTER_OUT",
+      "note": "the batter is out on a routine ball, or a deep foul lands close to the line",
+      "probable": true
+    },
+    "344": {
+      "symbol": "SFX_CROWD_RUNNER_OUT",
+      "note": "a stealing runner is out, or a foul leaves the park close to the pole",
+      "probable": true
+    },
+    "346": {
+      "symbol": "SFX_HUD_STRIKE"
+    },
+    "347": {
+      "symbol": "SFX_HUD_BALL"
+    },
+    "348": {
+      "symbol": "SFX_HUD_OUT"
+    },
+    "349": {
+      "symbol": "SFX_HUD_SAFE"
+    },
+    "350": {
+      "symbol": "SFX_HUD_GAME_START"
+    },
+    "351": {
+      "symbol": "SFX_HUD_PAUSED"
+    },
+    "352": {
+      "symbol": "SFX_HUD_GAME_END",
+      "note": "also a mercy end"
+    },
+    "354": {
+      "symbol": "SFX_HUD_WALK"
+    },
+    "355": {
+      "symbol": "SFX_HUD_HIT_BY_PITCH"
+    },
+    "356": {
+      "symbol": "SFX_HUD_FOUL"
+    },
+    "357": {
+      "symbol": "SFX_HUD_SIDE_OVER"
+    },
+    "358": {
+      "symbol": "SFX_HUD_FAIR"
+    },
+    "359": {
+      "symbol": "SFX_HUD_INFIELD_FLY"
+    },
+    "360": {
+      "symbol": "SFX_SWING_SLAP",
+      "note": "a swing without a charge"
+    },
+    "361": {
+      "symbol": "SFX_SWING_CHARGE",
+      "note": "a charged swing or a star swing"
+    },
+    "362": {
+      "symbol": "SFX_PITCH_MISS_SLOW",
+      "note": "the pitch passes the batter, below speed 0x91"
+    },
+    "363": {
+      "symbol": "SFX_PITCH_MISS_FAST",
+      "note": "the pitch passes the batter, speed 0x91 or more"
+    },
+    "364": {
+      "symbol": "SFX_BALL_CAUGHT",
+      "probable": true
+    },
+    "365": {
+      "symbol": "SFX_THROW_FAST",
+      "note": "a boosted throw"
+    },
+    "366": {
+      "symbol": "SFX_THROW_NORMAL"
+    },
+    "367": {
+      "symbol": "SFX_BOBBLE",
+      "note": "a fielder bobbles the ball",
+      "probable": true
+    },
+    "368": {
+      "symbol": "SFX_HIT_BY_PITCH"
+    },
+    "369": {
+      "symbol": "SFX_RUNNER_SLIDE"
+    },
+    "370": {
+      "symbol": "SFX_WALL_HIT",
+      "note": "Mario Stadium, DK Jungle and Toy Field",
+      "probable": true
+    },
+    "372": {
+      "symbol": "SFX_RUNNER_TURNAROUND",
+      "note": "a runner turns around"
+    },
+    "381": {
+      "symbol": "SFX_PITCH_CHANGEUP"
+    },
+    "382": {
+      "symbol": "SFX_BALL_BOUNCE",
+      "note": "where a stadium has no sound of its own",
+      "probable": true
+    },
+    "383": {
+      "symbol": "SFX_BALL_IN_AIR",
+      "note": "its pitch follows the height of the ball"
+    },
+    "387": {
+      "symbol": "SFX_BAT_CONTACT",
+      "note": "contact that is neither nice nor perfect"
+    },
+    "388": {
+      "symbol": "SFX_BAT_CONTACT_NICE",
+      "note": "nice, perfect or dead center contact, and star swings"
+    },
+    "389": {
+      "symbol": "SFX_BAT_CONTACT_DEAD_CENTER",
+      "note": "played on top of SFX_BAT_CONTACT_NICE for dead center contact and star swings"
+    },
+    "390": {
+      "symbol": "SFX_PITCH_NORMAL",
+      "note": "the ball leaves the hand without a charge"
+    },
+    "391": {
+      "symbol": "SFX_PITCH_CHARGED",
+      "note": "a charged pitch, not perfect"
+    },
+    "392": {
+      "symbol": "SFX_PITCH_PERFECT",
+      "note": "a perfectly charged pitch"
+    },
+    "396": {
+      "symbol": "SFX_STAR_PITCH_WARIO_WALUIGI"
+    },
+    "397": {
+      "symbol": "SFX_STAR_PITCH_DK_DIDDY"
+    },
+    "398": {
+      "symbol": "SFX_STAR_PITCH_YOSHI_BIRDO"
+    },
+    "399": {
+      "symbol": "SFX_STAR_PITCH_MARIO_LUIGI"
+    },
+    "400": {
+      "symbol": "SFX_STAR_PITCH_BOWSER"
+    },
+    "401": {
+      "symbol": "SFX_STAR_SWING_WARIO_WALUIGI"
+    },
+    "402": {
+      "symbol": "SFX_STAR_SWING_DK_DIDDY"
+    },
+    "403": {
+      "symbol": "SFX_STAR_SWING_YOSHI_BIRDO"
+    },
+    "404": {
+      "symbol": "SFX_STAR_SWING_MARIO_LUIGI"
+    },
+    "405": {
+      "symbol": "SFX_STAR_SWING_BOWSER"
+    },
+    "406": {
+      "symbol": "SFX_CROWD_CHEER_EXTRA",
+      "note": "played with SFX_CROWD_CHEER, not in replays",
+      "probable": true
+    },
+    "407": {
+      "symbol": "SFX_NEXT_BATTER",
+      "note": "between two batters, when the half inning goes on and no run was walked in",
+      "probable": true
+    },
+    "408": {
+      "symbol": "SFX_RUN_SCORED"
+    },
+    "409": {
+      "symbol": "SFX_STAR_SWING_PEACH_DAISY"
+    },
+    "410": {
+      "symbol": "SFX_STAR_PITCH_PEACH_DAISY"
+    },
+    "411": {
+      "symbol": "SFX_STAR_SWING_PEACH_FALL",
+      "note": "Peach's star swing ball starts to fall"
+    },
+    "412": {
+      "symbol": "SFX_BODY_CHECK"
+    },
+    "413": {
+      "symbol": "SFX_STAR_EARNED"
+    },
+    "414": {
+      "symbol": "SFX_STAR_ACTIVATE",
+      "note": "a star pitch or star swing starts"
+    },
+    "416": {
+      "symbol": "SFX_BOUNCE_ROUGH_TERRAIN",
+      "note": "collision type ROUGH_TERRAIN in Peach Garden"
+    },
+    "417": {
+      "symbol": "SFX_BALL_HIT_STONE",
+      "note": "Bowser's Castle ground and walls, Wario Palace and Peach Garden walls, Peach Garden dirt",
+      "probable": true
+    },
+    "418": {
+      "symbol": "SFX_BALL_SPLASH",
+      "note": "water in Peach Garden and DK Jungle, the pit in Bowser's Castle",
+      "probable": true
+    },
+    "419": {
+      "symbol": "SFX_WALL_HIT_YOSHI_PARK"
+    },
+    "420": {
+      "symbol": "SFX_BOUNCE_YOSHI_GRASS",
+      "note": "collision type GRASS in Yoshi Park"
+    },
+    "421": {
+      "symbol": "SFX_STAR_EFFECT_START",
+      "note": "the effect of a star pitch or star swing starts"
+    },
+    "422": {
+      "symbol": "SFX_CAPTAIN_STAR_BURST",
+      "note": "the burst of a captain's star pitch or star swing"
+    },
+    "423": {
+      "symbol": "SFX_STAR_CHANCE_VS",
+      "note": "a star chance on the VS screen"
+    },
+    "424": {
+      "symbol": "SFX_FIELDING_ABILITY",
+      "note": "laser, quick throw, sliding, tongue, suction, magical and super catches"
+    },
+    "425": {
+      "symbol": "SFX_HUD_STAR_CHANCE"
+    },
+    "427": {
+      "symbol": "SFX_CHEMISTRY_LINK",
+      "note": "a throw or assist between two characters with good chemistry",
+      "probable": true
+    },
+    "428": {
+      "symbol": "SFX_BIG_PLAY_MARKER"
+    },
+    "429": {
+      "symbol": "SFX_PRACTICE_COMPLETE"
+    },
+    "430": {
+      "symbol": "SFX_PITCHING_MACHINE_FIRE",
+      "note": "practice level FREE_BATTING, where the machine pitches"
+    },
+    "431": {
+      "symbol": "SFX_BAT_CONTACT_DK",
+      "note": "DK's hits"
+    },
+    "432": {
+      "symbol": "SFX_BAT_CONTACT_PETEY",
+      "note": "Petey Piranha's hits"
+    },
+    "433": {
+      "symbol": "SFX_SCOUT_FLAG",
+      "note": "a scout flag lights up during a match"
+    },
+    "434": {
+      "symbol": "SFX_STAR_PITCH_SWERVE",
+      "note": "Wario's or Waluigi's star pitch swerves"
+    },
+    "435": {
+      "symbol": "SFX_GARLIC_SPLIT",
+      "note": "the garlic of Wario's or Waluigi's star swing splits off"
+    },
+    "436": {
+      "symbol": "SFX_CHARGE_RELEASE_NORMAL",
+      "note": "the charge ends outside the perfect window (Wall Ball and pitching practice)"
+    },
+    "437": {
+      "symbol": "SFX_CHARGE_RELEASE_PERFECT",
+      "note": "the charge ends in the perfect window (Wall Ball and pitching practice)"
+    },
+    "438": {
+      "symbol": "SFX_MARIO_HAND_FIRE",
+      "note": "fire on Mario's hand; the demos never play it"
+    },
+    "439": {
+      "symbol": "MENU_SFX_CURSOR"
+    },
+    "440": {
+      "symbol": "MENU_SFX_CONFIRM"
+    },
+    "441": {
+      "symbol": "MENU_SFX_CANCEL"
+    },
+    "442": {
+      "symbol": "MENU_SFX_DENIED",
+      "note": "a press that does nothing here"
+    },
+    "445": {
+      "symbol": "MENU_SFX_MINIGAME_START"
+    },
+    "446": {
+      "symbol": "MENU_SFX_MINIGAME_END",
+      "note": "time is up or the last turn is over"
+    },
+    "447": {
+      "symbol": "MENU_SFX_OPEN",
+      "note": "a menu, list or page opens"
+    },
+    "448": {
+      "symbol": "MENU_SFX_SCORE_UPDATE",
+      "note": "a minigame score changes",
+      "probable": true
+    },
+    "449": {
+      "symbol": "MENU_SFX_TALLY_TICK",
+      "note": "the points tally counts up",
+      "probable": true
+    },
+    "450": {
+      "symbol": "MENU_SFX_MESSAGE_WAIT",
+      "note": "a message box with the waiting layout",
+      "probable": true
+    },
+    "452": {
+      "symbol": "SFX_SELECTED_MARIO"
+    },
+    "453": {
+      "symbol": "SFX_SELECTED_LUIGI"
+    },
+    "454": {
+      "symbol": "SFX_SELECTED_PEACH"
+    },
+    "455": {
+      "symbol": "SFX_SELECTED_DAISY"
+    },
+    "456": {
+      "symbol": "SFX_SELECTED_WARIO"
+    },
+    "457": {
+      "symbol": "SFX_SELECTED_WALUIGI"
+    },
+    "458": {
+      "symbol": "SFX_SELECTED_DK"
+    },
+    "459": {
+      "symbol": "SFX_SELECTED_DIDDY"
+    },
+    "460": {
+      "symbol": "SFX_SELECTED_YOSHI"
+    },
+    "461": {
+      "symbol": "SFX_SELECTED_BIRDO"
+    },
+    "462": {
+      "symbol": "SFX_SELECTED_BOWSER"
+    },
+    "463": {
+      "symbol": "SFX_SELECTED_BOWSERJR"
+    },
+    "464": {
+      "symbol": "SFX_SELECTED_MONTY"
+    },
+    "465": {
+      "symbol": "SFX_SELECTED_PIANTA_BLUE"
+    },
+    "466": {
+      "symbol": "SFX_SELECTED_NOKI_BLUE"
+    },
+    "467": {
+      "symbol": "SFX_SELECTED_TOADSWORTH"
+    },
+    "468": {
+      "symbol": "SFX_SELECTED_TOAD_RED"
+    },
+    "469": {
+      "symbol": "SFX_SELECTED_TOADETTE"
+    },
+    "470": {
+      "symbol": "SFX_SELECTED_BOO"
+    },
+    "471": {
+      "symbol": "SFX_SELECTED_KINGBOO"
+    },
+    "472": {
+      "symbol": "SFX_SELECTED_PETEY"
+    },
+    "473": {
+      "symbol": "SFX_SELECTED_GOOMBA"
+    },
+    "474": {
+      "symbol": "SFX_SELECTED_PARAGOOMBA"
+    },
+    "475": {
+      "symbol": "SFX_SELECTED_KOOPA_GREEN"
+    },
+    "476": {
+      "symbol": "SFX_SELECTED_PARATROOPA_RED"
+    },
+    "477": {
+      "symbol": "SFX_SELECTED_SHYGUY_RED"
+    },
+    "478": {
+      "symbol": "SFX_SELECTED_BABYMARIO"
+    },
+    "479": {
+      "symbol": "SFX_SELECTED_BABYLUIGI"
+    },
+    "480": {
+      "symbol": "SFX_SELECTED_DRYBONES_GRAY"
+    },
+    "481": {
+      "symbol": "SFX_SELECTED_BRO_HAMMER"
+    },
+    "482": {
+      "symbol": "SFX_SELECTED_DIXIE"
+    },
+    "483": {
+      "symbol": "SFX_SELECTED_MAGIKOOPA_BLUE"
+    },
+    "484": {
+      "symbol": "SFX_MENU_MUSIC",
+      "note": "a music loop played as a sound effect"
+    },
+    "485": {
+      "symbol": "SFX_SELECTED_BIRDO_ALT",
+      "note": "Birdo's other voice, see useAltVoiceIndex"
+    },
+    "486": {
+      "symbol": "SFX_SCOUT_FLAG_MENU",
+      "note": "a scout flag lights up in the menus"
+    },
+    "487": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "488": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "489": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "490": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "491": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "492": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "493": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "494": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "495": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "496": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "497": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "498": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "500": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "501": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "502": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "503": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "504": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "505": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "506": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "507": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "508": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "509": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "510": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "511": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "513": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "514": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "515": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "516": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "517": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "518": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "519": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "520": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "521": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "522": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "523": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "524": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "526": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "527": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "528": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "529": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "530": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "531": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "532": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "533": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "534": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "535": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "536": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "537": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "539": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "540": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "541": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "542": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "543": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "544": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "545": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "546": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "547": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "548": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "549": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "550": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "552": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "553": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "554": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "555": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "556": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "557": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "558": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "559": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "560": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "561": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "562": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "563": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "565": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "566": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "567": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "568": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "569": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "570": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "571": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "572": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "573": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "574": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "575": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "576": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "584": {
+      "symbol": "MARIO_SOUND_SEAGULL"
+    },
+    "585": {
+      "symbol": "MARIO_SOUND_AMBIENT_LOOP",
+      "probable": true
+    },
+    "588": {
+      "symbol": "CASTLE_SOUND_FIREBALL_BALL_HIT",
+      "note": "a fireball hits the ball"
+    },
+    "589": {
+      "symbol": "CASTLE_SOUND_FIREBALL_LAUNCH"
+    },
+    "590": {
+      "symbol": "CASTLE_SOUND_THWOMP_HIT",
+      "note": "the ball hits a thwomp"
+    },
+    "591": {
+      "symbol": "CASTLE_SOUND_THWOMP_SLAM"
+    },
+    "592": {
+      "symbol": "CASTLE_SOUND_LIGHTNING_STRIKE"
+    },
+    "594": {
+      "symbol": "PALACE_SOUND_SAND_STAR_HIT",
+      "note": "the ball hits a sand star"
+    },
+    "595": {
+      "symbol": "PALACE_SOUND_TORNADO_CARRY",
+      "note": "the ball is caught in the tornado",
+      "probable": true
+    },
+    "596": {
+      "symbol": "PALACE_SOUND_CHOMP_LANDING"
+    },
+    "597": {
+      "symbol": "PALACE_SOUND_CHOMP_HOP_PEAK",
+      "note": "a chomp reaches the top of a hop"
+    },
+    "598": {
+      "symbol": "PALACE_SOUND_CHOMP_TARGETED",
+      "note": "a chomp goes after a ball or a fielder",
+      "probable": true
+    },
+    "599": {
+      "symbol": "PALACE_SOUND_CHOMP_BALL_HIT",
+      "note": "the ball hits a chomp"
+    },
+    "600": {
+      "symbol": "PALACE_SOUND_CHAIN_LINK_CLANK",
+      "probable": true
+    },
+    "605": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "606": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "607": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "608": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "609": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "610": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "611": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "612": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "613": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "614": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "615": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "616": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "618": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "619": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "620": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "621": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "622": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "623": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "624": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "625": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "626": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "627": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "628": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "629": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "631": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "632": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "633": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "634": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "635": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "636": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "637": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "638": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "639": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "640": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "641": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "642": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "644": {
+      "symbol": "CHALLENGE_SOUND_FOOTSTEP"
+    },
+    "645": {
+      "symbol": "CHALLENGE_SOUND_FOOTSTEP_BOWSER"
+    },
+    "646": {
+      "symbol": "CHALLENGE_SOUND_TEXT_TICK"
+    },
+    "647": {
+      "symbol": "CHALLENGE_SOUND_CAPTAIN_BEATEN"
+    },
+    "648": {
+      "symbol": "CHALLENGE_SOUND_AREA_OPEN"
+    },
+    "649": {
+      "symbol": "CHALLENGE_SOUND_BARRIER_BREAK"
+    },
+    "650": {
+      "symbol": "CHALLENGE_SOUND_MINIGAME_START"
+    },
+    "651": {
+      "symbol": "CHALLENGE_SOUND_BOWSER_JR_COUNTER_UP"
+    },
+    "652": {
+      "symbol": "CHALLENGE_SOUND_BOWSER_JR_COUNTER_DOWN"
+    },
+    "653": {
+      "symbol": "CHALLENGE_SOUND_BOWSER_JR_APPEAR"
+    },
+    "655": {
+      "symbol": "CHALLENGE_SOUND_MATCH_START",
+      "note": "a match or Toy Field starts, and a warp ends",
+      "probable": true
+    },
+    "656": {
+      "symbol": "CHALLENGE_SOUND_SHOP_BUY"
+    },
+    "657": {
+      "symbol": "CHALLENGE_SOUND_TEAM_PHOTO"
+    },
+    "658": {
+      "symbol": "CHALLENGE_SOUND_RESULT_WIN"
+    },
+    "659": {
+      "symbol": "CHALLENGE_SOUND_RESULT_LOSS",
+      "note": "also for a draw"
+    },
+    "660": {
+      "symbol": "CHALLENGE_SOUND_SHOP_OPEN"
+    },
+    "661": {
+      "symbol": "CHALLENGE_SOUND_WINDOW",
+      "note": "a message window opens or closes"
+    },
+    "664": {
+      "symbol": "CHALLENGE_SOUND_WIN_MARIO"
+    },
+    "665": {
+      "symbol": "CHALLENGE_SOUND_LOSS_MARIO"
+    },
+    "667": {
+      "symbol": "CHALLENGE_SOUND_TALK_1_PEACH",
+      "probable": true
+    },
+    "668": {
+      "symbol": "CHALLENGE_SOUND_TALK_2_PEACH",
+      "probable": true
+    },
+    "669": {
+      "symbol": "CHALLENGE_SOUND_WIN_PEACH"
+    },
+    "670": {
+      "symbol": "CHALLENGE_SOUND_LOSS_PEACH"
+    },
+    "671": {
+      "symbol": "CHALLENGE_SOUND_TALK_3_PEACH",
+      "probable": true
+    },
+    "672": {
+      "symbol": "CHALLENGE_SOUND_TALK_1_WARIO",
+      "probable": true
+    },
+    "673": {
+      "symbol": "CHALLENGE_SOUND_TALK_2_WARIO",
+      "probable": true
+    },
+    "674": {
+      "symbol": "CHALLENGE_SOUND_WIN_WARIO"
+    },
+    "675": {
+      "symbol": "CHALLENGE_SOUND_LOSS_WARIO"
+    },
+    "676": {
+      "symbol": "CHALLENGE_SOUND_TALK_3_WARIO",
+      "probable": true
+    },
+    "677": {
+      "symbol": "CHALLENGE_SOUND_TALK_1_DK",
+      "probable": true
+    },
+    "678": {
+      "symbol": "CHALLENGE_SOUND_TALK_2_DK",
+      "probable": true
+    },
+    "679": {
+      "symbol": "CHALLENGE_SOUND_WIN_DK"
+    },
+    "680": {
+      "symbol": "CHALLENGE_SOUND_LOSS_DK"
+    },
+    "681": {
+      "symbol": "CHALLENGE_SOUND_TALK_3_DK",
+      "probable": true
+    },
+    "682": {
+      "symbol": "CHALLENGE_SOUND_TALK_1_YOSHI",
+      "probable": true
+    },
+    "683": {
+      "symbol": "CHALLENGE_SOUND_TALK_2_YOSHI",
+      "probable": true
+    },
+    "684": {
+      "symbol": "CHALLENGE_SOUND_WIN_YOSHI"
+    },
+    "685": {
+      "symbol": "CHALLENGE_SOUND_LOSS_YOSHI"
+    },
+    "686": {
+      "symbol": "CHALLENGE_SOUND_TALK_3_YOSHI",
+      "probable": true
+    },
+    "687": {
+      "symbol": "CHALLENGE_SOUND_TALK_1_BOWSER",
+      "probable": true
+    },
+    "688": {
+      "symbol": "CHALLENGE_SOUND_TALK_2_BOWSER",
+      "probable": true
+    },
+    "689": {
+      "symbol": "CHALLENGE_SOUND_WIN_BOWSER"
+    },
+    "690": {
+      "symbol": "CHALLENGE_SOUND_LOSS_BOWSER"
+    },
+    "692": {
+      "symbol": "CHALLENGE_SOUND_TALK_1_BOWSERJR"
+    },
+    "693": {
+      "symbol": "CHALLENGE_SOUND_TALK_2_BOWSERJR"
+    },
+    "694": {
+      "symbol": "CHALLENGE_SOUND_WIN_BOWSERJR"
+    },
+    "695": {
+      "symbol": "CHALLENGE_SOUND_LOSS_BOWSERJR"
+    },
+    "696": {
+      "symbol": "CHALLENGE_SOUND_TALK_3_BOWSERJR"
+    },
+    "699": {
+      "symbol": "CHALLENGE_SOUND_COIN_COUNT"
+    },
+    "700": {
+      "symbol": "CHALLENGE_SOUND_UNLOCK",
+      "note": "a captain, superstar, star item or difficulty is unlocked"
+    },
+    "701": {
+      "symbol": "CHALLENGE_SOUND_PLAYERS_JOINED"
+    },
+    "702": {
+      "symbol": "CHALLENGE_SOUND_FINAL_AREA_1",
+      "note": "frame 166 of the cutscene that opens the final area"
+    },
+    "703": {
+      "symbol": "CHALLENGE_SOUND_FINAL_AREA_2",
+      "note": "frame 246 of the cutscene that opens the final area"
+    },
+    "704": {
+      "symbol": "CHALLENGE_SOUND_FINAL_AREA_3",
+      "note": "frame 316 of the cutscene that opens the final area"
+    },
+    "706": {
+      "symbol": "CHALLENGE_SOUND_FINAL_AREA_4",
+      "note": "frame 326 of the cutscene that opens the final area"
+    },
+    "707": {
+      "symbol": "CHALLENGE_SOUND_STARS_EARNED"
+    },
+    "708": {
+      "symbol": "CHALLENGE_SOUND_COINS_GIVEN"
+    },
+    "709": {
+      "symbol": "CHALLENGE_SOUND_CAPTAIN_MARKER_RAISE"
+    },
+    "710": {
+      "symbol": "CHALLENGE_SOUND_SECRET_MAP",
+      "note": "a warp appears with the secret map"
+    },
+    "711": {
+      "symbol": "CHALLENGE_SOUND_ITEM_USE"
+    },
+    "712": {
+      "symbol": "CHALLENGE_SOUND_ENDING_TEAM"
+    },
+    "713": {
+      "symbol": "VOICE_HAPPY",
+      "note": "good contact, a home run, a good throw or assist"
+    },
+    "714": {
+      "symbol": "VOICE_POWER_UP_PITCHER",
+      "note": "nothing plays it"
+    },
+    "715": {
+      "symbol": "VOICE_POWER_UP_BATTER",
+      "note": "the batter starts to charge"
+    },
+    "716": {
+      "symbol": "VOICE_SWING_WIDE",
+      "note": "the batter strikes out on a charged swing, and on a walk"
+    },
+    "717": {
+      "symbol": "VOICE_STRUCK_OUT",
+      "note": "the batter strikes out"
+    },
+    "718": {
+      "symbol": "VOICE_RELEASE_FAST",
+      "note": "a charged pitch or a strong throw"
+    },
+    "719": {
+      "symbol": "VOICE_RELEASE_G_FAST",
+      "note": "a perfect or star pitch"
+    },
+    "720": {
+      "symbol": "VOICE_NO_1",
+      "note": "the character wins"
+    },
+    "721": {
+      "symbol": "VOICE_MAX_SWING_OUT",
+      "note": "nothing plays it"
+    },
+    "722": {
+      "symbol": "VOICE_LOSE",
+      "note": "the character loses"
+    },
+    "723": {
+      "symbol": "VOICE_DEAD_BALL",
+      "note": "the character is hit by a pitch, knocked down or bobbles the ball"
+    },
+    "724": {
+      "symbol": "VOICE_FIRE_BALL",
+      "note": "the character is on fire or flies into the wall"
+    },
+    "726": {
+      "symbol": "SFX_MINI_BOBOMB_LAUNCH",
+      "note": "the machine launches a bob-omb"
+    },
+    "727": {
+      "symbol": "SFX_MINI_FIREWORK_SMALL",
+      "note": "the smaller fireworks of Bob-omb Derby, patterns 4 to 7"
+    },
+    "728": {
+      "symbol": "SFX_MINI_FIREWORK_BIG",
+      "note": "the bigger fireworks, patterns 0 to 3 and 8 to 12"
+    },
+    "729": {
+      "symbol": "SFX_MINI_FIREWORK_KING_BOMB",
+      "note": "the firework after a home run off a King Bob-omb"
+    },
+    "730": {
+      "symbol": "SFX_MINI_PIRANHA_SPIT"
+    },
+    "731": {
+      "symbol": "SFX_MINI_PIRANHA_CROUCH"
+    },
+    "732": {
+      "symbol": "SFX_MINI_PIRANHA_BALL_HIT",
+      "probable": true
+    },
+    "733": {
+      "symbol": "SFX_MINI_GEM",
+      "note": "a gem of Chain Chomp Sprint, not the big one",
+      "probable": true
+    },
+    "734": {
+      "symbol": "SFX_MINI_CHAIN_CHOMP_HOP_PEAK",
+      "probable": true
+    },
+    "735": {
+      "symbol": "SFX_MINI_CHAIN_CHOMP_LAND"
+    },
+    "736": {
+      "symbol": "SFX_MINI_CHAIN_CHOMP_LAUNCH"
+    },
+    "737": {
+      "symbol": "SFX_MINI_WALL_BALL_WALL_HIT"
+    },
+    "738": {
+      "symbol": "SFX_MINI_WALL_BALL_NORMAL_BREAK"
+    },
+    "739": {
+      "symbol": "SFX_MINI_BARREL_EXPLODE"
+    },
+    "740": {
+      "symbol": "SFX_MINI_BARREL_LAND",
+      "probable": true
+    },
+    "741": {
+      "symbol": "SFX_MINI_BARREL_LAND_ON_BARREL",
+      "probable": true
+    },
+    "742": {
+      "symbol": "SFX_MINI_BARREL_MACHINE_WINDUP"
+    },
+    "743": {
+      "symbol": "SFX_MINI_STAR_DASH_STUN"
+    },
+    "744": {
+      "symbol": "SFX_MINI_STAR_DASH_COINS_SCATTER",
+      "note": "also coins that appear",
+      "probable": true
+    },
+    "745": {
+      "symbol": "SFX_MINI_STAR_DASH_COIN_COLLECT"
+    },
+    "746": {
+      "symbol": "SFX_MINI_BIG_GEM",
+      "note": "the gem worth the most in Chain Chomp Sprint",
+      "probable": true
+    },
+    "747": {
+      "symbol": "SFX_MINI_NOTE_BLOCK_HIT"
+    },
+    "748": {
+      "symbol": "SFX_MINI_NOTE_BLOCK_BREAK",
+      "note": "the pitch is too strong for the block",
+      "probable": true
+    },
+    "749": {
+      "symbol": "SFX_MINI_STAR_HELD_MUSIC",
+      "note": "a music loop played as a sound effect while someone holds the star in Star Dash"
+    },
+    "750": {
+      "symbol": "SFX_MINI_GOAL_REACHED"
+    },
+    "754": {
+      "symbol": "SFX_MINI_BOBOMB_ROULETTE_SPIN",
+      "note": "loops until the roulette stops"
+    },
+    "755": {
+      "symbol": "SFX_MINI_BOBOMB_ROULETTE_STOP"
+    },
+    "756": {
+      "symbol": "SFX_MINI_WALL_BALL_WALL_DROP"
+    },
+    "757": {
+      "symbol": "SFX_MINI_POWERUP_SLOW_DOWN"
+    },
+    "758": {
+      "symbol": "SFX_MINI_POWERUP_SPEED_UP"
+    },
+    "759": {
+      "symbol": "SFX_MINI_THWOMP_LAND"
+    },
+    "760": {
+      "symbol": "SFX_MINI_NEW_ROUND"
+    },
+    "761": {
+      "symbol": "SFX_MINI_GRAND_PRIX_ROULETTE_SPIN"
+    },
+    "762": {
+      "symbol": "SFX_MINI_GRAND_PRIX_ROULETTE_STOP"
+    },
+    "763": {
+      "symbol": "SFX_MINI_GRAND_PRIX_TALLY",
+      "note": "the points tally opens in a Grand Prix",
+      "probable": true
+    },
+    "764": {
+      "symbol": "SFX_MINI_CHARGE_METER_PULSE",
+      "note": "repeats while the charge meter is full"
+    },
+    "765": {
+      "symbol": "SFX_MINI_TEN_SECONDS_LEFT"
+    },
+    "766": {
+      "symbol": "SFX_MINI_COUNTDOWN_TICK",
+      "note": "each of the last ten seconds"
+    },
+    "767": {
+      "symbol": "SFX_MINI_WALL_BALL_BOWSER_BREAK"
+    },
+    "768": {
+      "symbol": "SFX_MINI_WALL_BALL_BOWSER_HIT",
+      "note": "the points of the Bowser wall pop up",
+      "probable": true
+    },
+    "769": {
+      "symbol": "SFX_MINI_DIFFICULTY_UNLOCKED"
+    },
+    "771": {
+      "symbol": "SFX_MINI_THWOMP_AFTER_LAND",
+      "note": "10 frames after the thwomp lands",
+      "probable": true
+    },
+    "773": {
+      "symbol": "SFX_MINI_RESULTS_TICK",
+      "note": "also a row of the high score table",
+      "probable": true
+    },
+    "774": {
+      "symbol": "SFX_MINI_RESULTS_TOTAL",
+      "probable": true
+    },
+    "775": {
+      "symbol": "SFX_MINI_RESULTS_RANK",
+      "probable": true
+    },
+    "776": {
+      "symbol": "SFX_MINI_BOMB_THROW"
+    },
+    "777": {
+      "symbol": "SFX_MINI_BOMB_EXPLODE"
+    },
+    "778": {
+      "symbol": "SFX_MINI_COIN_BAG_OPEN"
+    },
+    "779": {
+      "symbol": "SFX_MINI_ITEM_SPAWN",
+      "note": "an item appears in Chain Chomp Sprint or Star Dash"
+    },
+    "780": {
+      "symbol": "SFX_MINI_GRAND_PRIX_TALLY_FINAL",
+      "note": "the points tally after the last round",
+      "probable": true
+    },
+    "781": {
+      "symbol": "SFX_MINI_THWOMP_HIT_PLAYER"
+    },
+    "782": {
+      "symbol": "SFX_MINI_BARREL_MACHINE_SPARKS",
+      "probable": true
+    },
+    "783": {
+      "symbol": "YOSHI_SOUND_PLANT_CATCH"
+    },
+    "784": {
+      "symbol": "YOSHI_SOUND_PLANT_SPIT"
+    },
+    "785": {
+      "symbol": "YOSHI_SOUND_PLANT_STAR_HIT",
+      "note": "the ball hits a plant for a star",
+      "probable": true
+    },
+    "786": {
+      "symbol": "YOSHI_SOUND_PLANT_POP_UP",
+      "note": "a plant comes up for the ball"
+    },
+    "787": {
+      "symbol": "YOSHI_SOUND_PLANT_KNOCKOUT",
+      "note": "a plant knocks a fielder out"
+    },
+    "788": {
+      "symbol": "YOSHI_SOUND_AMBIENT_LOOP"
+    },
+    "789": {
+      "symbol": "YOSHI_SOUND_AMBIENT_A",
+      "note": "at random times",
+      "probable": true
+    },
+    "790": {
+      "symbol": "YOSHI_SOUND_AMBIENT_B",
+      "note": "at random times",
+      "probable": true
+    },
+    "791": {
+      "symbol": "SFX_TITLE_ARTWORK",
+      "note": "the artwork screen, which only the demos have"
+    },
+    "792": {
+      "symbol": "SFX_TITLE",
+      "note": "the title screen; the attract mode starts when it ends"
+    }
+  }
+}

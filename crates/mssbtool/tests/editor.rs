@@ -71,3 +71,25 @@ fn unknown_entry_fails() {
     assert!(out.is_empty(), "no stdout on failure: {out}");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// A folder given to one command stays out of the settings.
+#[test]
+fn a_music_root_is_not_saved() {
+    let tmp = std::env::temp_dir().join(format!("mssbtool-music-root-{}", std::process::id()));
+    let home = tmp.join("home");
+    let snd = tmp.join("game/snd/my_snd_h");
+    std::fs::create_dir_all(&home).expect("temp folder");
+    std::fs::create_dir_all(&snd).expect("temp folder");
+    for name in ["mario_01_h.adp", "koopa_01_h.adp", "koopa_h.adp"] {
+        std::fs::write(snd.join(name), [0u8; 32]).expect("a track");
+    }
+    let root = tmp.join("game");
+    let (ok, out) = run(&["music", "--root", &root.to_string_lossy(), "root"], &home);
+    assert!(ok, "music root failed");
+    assert!(out.trim_end().ends_with("game"), "root: {out}");
+    assert!(
+        !home.join("config.json").exists(),
+        "the settings were written"
+    );
+    std::fs::remove_dir_all(&tmp).ok();
+}

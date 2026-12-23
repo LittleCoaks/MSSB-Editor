@@ -8,6 +8,7 @@ use std::process::Command;
 use anyhow::{Context, Result};
 
 use mssb_core::config::package_data_dir;
+use mssb_core::soundnames::{self, SoundNames};
 use mssb_core::srcindex::{self, SourceIndex};
 
 /// The commit of a checkout: `git rev-parse HEAD` when it is a git repo, else its COMMIT file.
@@ -72,6 +73,25 @@ pub fn update_source_index(folder: PathBuf) -> Result<()> {
     for key in srcindex::VERSIONS {
         update_one(&folder, commit.clone(), key)?;
     }
+    update_sound_names(&folder)
+}
+
+/// Reads the names of the sounds. An older checkout has none, and keeps the ones there are.
+fn update_sound_names(folder: &Path) -> Result<()> {
+    let file = folder.join(soundnames::HEADER);
+    if !file.is_file() {
+        println!("No {} in {}", soundnames::HEADER, folder.display());
+        return Ok(());
+    }
+    let names = SoundNames::parse(&fs::read_to_string(&file)?)?;
+    let mut text = serde_json::to_string_pretty(&names)?;
+    text.push('\n');
+    fs::write(soundnames::path(), text)?;
+    println!(
+        "Wrote index/sound_names.json: {} groups and {} sound effects",
+        names.groups.len(),
+        names.effects.len()
+    );
     Ok(())
 }
 

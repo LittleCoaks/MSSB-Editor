@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 use super::{digits_param, entry, open};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
+use crate::undo::{self, Part, What};
 
 /// The payload of an upload: the `file` part, else the bytes of the `path` file.
 pub(super) fn payload(
@@ -91,18 +92,29 @@ fn new_thumbs(st: &Store, ids: &[u64]) {
 }
 
 /// Replaces an entry together with its identical copies: all of them change, or none.
+/// `what` names the edit for Undo.
 pub(super) fn replace_all(
     ctx: &Ctx,
     st: &mut Store,
     id: u64,
     data: &[u8],
+    what: &str,
 ) -> anyhow::Result<Replaced> {
+    let what = What::file(what, st, id);
+    if let Some(name) = st.added.get(&id).map(|a| a.name.clone()) {
+        let before = undo::look(st, undo::added_parts(st, &name));
+        let r = replace_one(st, id, data)?;
+        undo::done(ctx, st, what, before);
+        new_thumbs(st, &[id]);
+        ctx.invalidate();
+        return Ok(r);
+    }
     let mut ids = vec![id];
     ids.extend(copies_of(st, st.get(&id.to_string())?)?);
     let data = Arc::new(data.to_vec());
     let changes = ids.into_iter().map(|i| (i, Change::Write(data.clone())));
     let mut result = None;
-    for (i, r) in change_all(ctx, st, changes.collect())? {
+    for (i, r) in change_all(ctx, st, changes.collect(), what)? {
         if i == id {
             result = r;
         }
@@ -116,11 +128,29 @@ pub(super) fn change_all(
     ctx: &Ctx,
     st: &mut Store,
     changes: BTreeMap<u64, Change>,
+    what: What,
 ) -> anyhow::Result<Vec<(u64, Option<Replaced>)>> {
-    let mut changes: Vec<(u64, Change)> = plan(st, &changes)?.into_iter().collect();
+    let changes: Vec<(u64, Change)> = plan(st, &changes)?.into_iter().collect();
+    let parts = changes.iter().map(|(i, _)| Part::Entry(*i)).collect();
+    let before = undo::look(st, parts);
+    let made = apply_changes(ctx, st, changes)?;
+    undo::done(ctx, st, what, before);
+    Ok(made)
+}
+
+/// Changes exactly these files, or none when one of them can't be.
+pub(crate) fn apply_changes(
+    ctx: &Ctx,
+    st: &mut Store,
+    mut changes: Vec<(u64, Change)>,
+) -> anyhow::Result<Vec<(u64, Option<Replaced>)>> {
     // a file in ARAM can only grow so far, so those go first and refuse before the others
-    // are written
-    changes.sort_by_key(|(i, _)| !in_aram(st, *i));
+    // are written; the ones that get smaller make room for the ones that grow
+    let growth = |id: u64, c: &Change| match c {
+        Change::Write(d) => d.len() as i64 - st.by_id(id).map_or(0, |e| e.size as i64),
+        Change::Restore => i64::MIN,
+    };
+    changes.sort_by_cached_key(|(i, c)| (!in_aram(st, *i), growth(*i, c)));
     let written = changes.iter().filter_map(|(i, c)| match c {
         Change::Write(data) => Some((*i, data.clone())),
         Change::Restore => None,
@@ -178,7 +208,7 @@ pub fn post_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let mut w = ctx.write();
     let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
     let id = id_of(st, p.str("id"))?;
-    let r = replace_all(ctx, st, id, &data)?;
+    let r = replace_all(ctx, st, id, &data, "Replace")?;
     Resp::json(&serde_json::to_value(r)?)
 }
 
@@ -189,7 +219,7 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let e = st.get(&id.to_string())?;
     if e.archive == "disc" {
         let track = e.name.rsplit('/').next().unwrap_or("").to_string();
-        super::music::restore_track(st, &track)?;
+        super::music::restore_track(ctx, st, &track)?;
         return Resp::json(&json!({ "ok": true }));
     }
     // the copies that were changed along with it go back along with it
@@ -197,10 +227,12 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let mut ids = copies_of(st, st.get(&id.to_string())?)?;
     ids.retain(|i| modified.contains(i));
     ids.insert(0, id);
+    let what = What::file("Restore", st, id);
     change_all(
         ctx,
         st,
         ids.into_iter().map(|i| (i, Change::Restore)).collect(),
+        what,
     )?;
     Resp::json(&json!({ "ok": true }))
 }
@@ -224,7 +256,7 @@ pub fn post_text(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let new = text::with_strings(&now, &body.changes, st.script())?;
     let new = resident::keep_place(st, id, new)?;
     if new != *now {
-        replace_all(ctx, st, id, &new)?;
+        replace_all(ctx, st, id, &new, "Change text in")?;
     }
     Resp::json(&json!({ "ok": true }))
 }
@@ -267,7 +299,7 @@ pub fn post_model_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let id = id_of(st, p.str("id"))?;
     let made = model_import::import(st, st.get(&id.to_string())?, section, &file)
         .map_err(|e| ApiError::bad(format!("{e:#}")))?;
-    let r = replace_all(ctx, st, id, &made.data)?;
+    let r = replace_all(ctx, st, id, &made.data, "Replace the model in")?;
     let mut out = match serde_json::to_value(r)? {
         Value::Object(m) => m,
         _ => serde_json::Map::new(),
@@ -298,6 +330,7 @@ pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
         replace_texture(&original, &fi, n as i64, &image, resize)
             .map_err(|e| ApiError::bad(format!("{e:#}")))?
     };
+    let label = format!("Replace texture {n} in");
     let r = if st.added_has_pngs(id) {
         // the folder keeps the PNG, at the size the texture gets
         let png = if resize {
@@ -307,12 +340,15 @@ pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
             let rgba = resize_image(&rgba, w, h, info.width, info.height)?;
             to_png(info.width, info.height, &rgba)?
         };
-        let r = st.set_added_picture(id, n, Some(&png));
+        let name = st.added.get(&id).map(|a| a.name.clone());
+        let r = undo::added(ctx, st, name.as_deref(), &label, |st| {
+            Ok((st.set_added_picture(id, n, Some(&png))?, name.clone()))
+        });
         new_thumbs(st, &[id]);
         ctx.invalidate();
         Replaced::Project(r?)
     } else {
-        replace_all(ctx, st, id, &data)?
+        replace_all(ctx, st, id, &data, &label)?
     };
     // Python: {**r, "texture": info.as_dict()}
     let mut out = match serde_json::to_value(r)? {
