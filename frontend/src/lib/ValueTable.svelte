@@ -150,6 +150,10 @@
     <p class="dim small">{d.why_not}{#if !app.canEdit} <a href={to('settings')}>Open settings</a>{/if}</p>
   {/if}
 
+  {#if d.editable && d.shared.length}
+    <p class="small">The source writes {d.shared_count === d.values.length ? 'these values' : `${d.shared_count} of these ${d.values.length} values`} once for more than one release. Changing one changes it in the {d.shared.join(' and ')} release{d.shared.length > 1 ? 's' : ''} too.</p>
+  {/if}
+
   {#if !compact || anyChanged}
     <div class="row toolbar">
       {#if !compact}<button onclick={download}>Download CSV</button>{/if}

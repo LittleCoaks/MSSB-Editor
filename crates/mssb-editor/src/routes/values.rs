@@ -62,9 +62,9 @@ pub fn get_uses(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let r = ctx.read();
     let st = open(ctx, &r)?;
     let e = entry(st, p.str("id"))?;
-    // the index describes the American release's code, so only its addresses mean anything
-    let us = st.version.as_ref().is_some_and(|v| v.key == "GYQE01");
-    let ix = srcindex::load("GYQE01")?;
-    let found = if us { uses(&ix, &e.refs) } else { Vec::new() };
+    // each release has an index of its own; one without gets an empty one
+    let key = st.version.as_ref().map_or("", |v| v.key.as_str());
+    let ix = srcindex::load(key)?;
+    let found = uses(&ix, &e.refs);
     Resp::json(&json!({ "commit": ix.commit, "uses": found }))
 }

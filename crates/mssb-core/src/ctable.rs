@@ -5,11 +5,15 @@
 //! has to go. This reads the initializer of `name[..] = { .. }` and gives every element
 //! of the table the place of its literal. An element that is not a plain number (a name,
 //! a sum) has no value here and can't be changed from the editor.
+//!
+//! The source is read as one release of the game (`cver`), so where the releases differ a
+//! change goes to the one being edited. [`Source::shared`] says which others it reaches.
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::OnceLock;
 
-use crate::{ctext, srcindex};
+use crate::{ctext, cver, srcindex};
 use anyhow::{bail, Result};
 
 /// One written element.
@@ -39,7 +43,7 @@ enum Node {
 
 /// The source with comments blanked out and strings as a run of `S`, so neither can be taken
 /// for code. It is byte for byte the same length.
-fn blank(src: &str) -> Vec<u8> {
+pub(crate) fn blank(src: &str) -> Vec<u8> {
     let mut b = src.as_bytes().to_vec();
     let mut i = 0;
     while i < b.len() {
@@ -248,15 +252,37 @@ fn depth(n: &Node) -> usize {
 /// A C file, ready to have its tables read.
 pub struct Source {
     text: String,
+    version: i64,
     code: Vec<u8>,
     defs: HashMap<String, Place>,
+    /// The code as the other releases see it, made when first asked for.
+    others: OnceLock<Vec<(&'static str, Vec<u8>)>>,
 }
 
 impl Source {
-    pub fn new(text: String) -> Source {
-        let code = blank(&text);
+    /// `version` is the release to read it as (`cver::Build`).
+    pub fn new(text: String, version: i64) -> Source {
+        let code = blank(&cver::active(&text, version));
         let defs = definitions(&code);
-        Source { text, code, defs }
+        Source {
+            text,
+            version,
+            code,
+            defs,
+            others: OnceLock::new(),
+        }
+    }
+
+    /// The other releases that are built with what is written at `at`.
+    pub fn shared(&self, at: usize) -> Vec<&'static str> {
+        let others = self.others.get_or_init(|| {
+            let rest = cver::BUILDS.iter().filter(|b| b.version != self.version);
+            rest.map(|b| (b.word, blank(&cver::active(&self.text, b.version))))
+                .collect()
+        });
+        let used = |code: &[u8]| code.get(at).is_some_and(|c| *c != b' ');
+        let uses = others.iter().filter(|(_, code)| used(code));
+        uses.map(|(word, _)| *word).collect()
     }
 
     /// The names of the data this file defines with a value.
@@ -411,7 +437,33 @@ u8 twice[1] = { 2 };
 
     #[test]
     fn a_table_defined_twice_is_left_alone() {
-        assert!(Source::new(SRC.into()).read("twice", &[1]).is_err());
+        assert!(Source::new(SRC.into(), 3).read("twice", &[1]).is_err());
+    }
+
+    #[test]
+    fn a_release_has_its_own_numbers() {
+        let text = "\
+#if VERSION >= VERSION_EU
+s16 a[2] = { 9, 9 };
+#else
+s16 a[2] = { US_JP(5, 3), 7 };
+#endif
+s16 b[1] = { 4 };
+";
+        let us = Source::new(text.into(), 3);
+        let jp = Source::new(text.into(), 2);
+        let get = |s: &Source, n: &str, d: usize| -> Vec<(f64, Vec<&'static str>)> {
+            let one = |c: &Cell| match c {
+                Cell::Number(l) => (l.value, s.shared(l.at.start)),
+                _ => panic!("{c:?}"),
+            };
+            s.read(n, &[d]).unwrap().iter().map(one).collect()
+        };
+        assert_eq!(get(&us, "a", 2), [(5.0, vec![]), (7.0, vec!["Japanese"])]);
+        assert_eq!(get(&jp, "a", 2), [(3.0, vec![]), (7.0, vec!["American"])]);
+        assert_eq!(get(&jp, "b", 1), [(4.0, vec!["American", "European"])]);
+        let new = jp.write("a", &[2], (false, false), &[(0, 6.0)]).unwrap();
+        assert_eq!(new, text.replace("US_JP(5, 3)", "US_JP(5, 6)"));
     }
 
     #[test]
@@ -419,6 +471,7 @@ u8 twice[1] = { 2 };
         let src = Source::new(
             "static E(s16, CHAR_ID) a[2] = {1, 2};\nVecXYZ b = {0};\nStats c = {0};\nu32 d[1] = {1};\n"
                 .into(),
+            3,
         );
         let ty = |n| src.number_type(n);
         assert_eq!(
@@ -432,7 +485,7 @@ u8 twice[1] = { 2 };
             Cell::Number(l) => Some(l.value),
             _ => None,
         };
-        Source::new(SRC.into())
+        Source::new(SRC.into(), 3)
             .read(name, dims)
             .unwrap()
             .iter()
@@ -451,8 +504,8 @@ u8 twice[1] = { 2 };
         assert_eq!(values("caps", &[1, 2])[0], n(1.0));
         assert_eq!(values("chars", &[2, 2]), [n(1.0), n(2.0), n(3.0), n(4.0)]);
         assert_eq!(values("flat", &[2, 2]), [n(1.0), n(2.0), n(3.0), None]);
-        assert!(Source::new(SRC.into()).read("iffy", &[2]).is_err());
-        assert!(Source::new(SRC.into()).read("nothing", &[2]).is_err());
+        assert!(Source::new(SRC.into(), 3).read("iffy", &[2]).is_err());
+        assert!(Source::new(SRC.into(), 3).read("nothing", &[2]).is_err());
     }
 
     #[test]
@@ -464,7 +517,7 @@ char bytes[2][2] = {{1, 2}, {3, 4}};
 char braces[2][4] = {{\"A\"}, {\"B\"}};
 char letters[2] = {'a', 'b'};
 ";
-        let src = Source::new(text.into());
+        let src = Source::new(text.into(), 3);
         let get = |n: &str, d: &[usize]| -> Vec<Option<Vec<u8>>> {
             let one = |c: &Cell| match c {
                 Cell::Text(_, b) => Some(b.clone()),
@@ -495,21 +548,21 @@ char letters[2] = {'a', 'b'};
 
     #[test]
     fn writes_only_the_numbers_asked_for() {
-        let out = Source::new(SRC.into())
+        let out = Source::new(SRC.into(), 3)
             .write("grid", &[2, 3], (true, true), &[(1, 0.44), (3, 3.0)])
             .unwrap();
         assert!(out.contains("{ 0.5f, 0.44f, 2.0f }, // first\n    { 3.0f, 7 },"));
         assert_eq!(out.replace("0.44f", "-1.0f").replace("3.0f", "0x10"), SRC);
         assert_eq!(
-            Source::new(SRC.into())
+            Source::new(SRC.into(), 3)
                 .write("one", &[], (false, false), &[(0, -3.0)])
                 .unwrap(),
             SRC.replace("one = 45", "one = -3")
         );
-        assert!(Source::new(SRC.into())
+        assert!(Source::new(SRC.into(), 3)
             .write("grid", &[2, 3], (true, true), &[(5, 1.0)])
             .is_err());
-        assert!(Source::new(SRC.into())
+        assert!(Source::new(SRC.into(), 3)
             .write("flat", &[2, 2], (false, false), &[(3, 1.0)])
             .is_err());
     }

@@ -30,7 +30,7 @@
   "rows": ["Normal games", "Toy Field"], "cols": "by10", "col_word": "Speed"},
  {"name": "ballDashSpeedMultiplier", "module": "game", "group": "Fielding", "title": "Ball Dash", "help": "Running speed with the ball is multiplied by this for characters with Ball Dash.",
   "rows": ["Ball Dash"], "cols": ["Speed multiplier"]},
- {"name": "throwSpeedArray", "module": "game", "group": "Fielding", "title": "Throwing speed",
+ {"name": "throwSpeedArray", "module": "game", "group": "Fielding", "title": "Throwing speed", "type": "u8", "dims": [22],
   "help": "Throw speed for each throwing arm stat. Stats in between are blended, and the game caps the result at 200.",
   "rows": "by10", "row_word": "Arm", "cols": ["Throw speed"]},
  {"name": "fielderJumpConsts", "module": "game", "group": "Fielding", "title": "Jumping",

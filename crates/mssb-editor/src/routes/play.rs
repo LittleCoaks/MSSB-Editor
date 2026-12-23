@@ -82,6 +82,7 @@ pub fn post_extract(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         Some(r) if game.takes_disc() => r.to_path_buf(),
         _ => return Err(ApiError::bad("open a copy of mssb-dtk first")),
     };
+    let release = game.release;
     let disc = req.body_text().trim().trim_matches('"').to_string();
     if disc.is_empty() {
         return Err(ApiError::bad("choose your disc image"));
@@ -90,7 +91,7 @@ pub fn post_extract(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let mut fields = Map::new();
     fields.insert("log".into(), json!([]));
     let job = ctx.jobs.start("extract", fields, move |job| {
-        decomp::extract(&root, Path::new(&disc), &mut |s| log_line(job, s))?;
+        decomp::extract(&root, release, Path::new(&disc), &mut |s| log_line(job, s))?;
         ctx_ptr.load_store();
         Ok(json!({}))
     });

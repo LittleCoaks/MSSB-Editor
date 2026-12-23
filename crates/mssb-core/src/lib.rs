@@ -25,6 +25,7 @@ pub mod config;
 pub mod copies;
 pub mod ctable;
 pub mod ctext;
+pub mod cver;
 pub mod dae;
 pub mod decomp;
 pub mod dolphin;

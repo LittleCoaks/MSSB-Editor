@@ -119,6 +119,8 @@ pub struct Game {
     pub problem: String,
     /// The build, when it could be named.
     pub version: Option<Version>,
+    /// The release a decomp folder is open as.
+    pub release: &'static decomp::Release,
 }
 
 /// Where a disc file's bytes are: a folder, a plain image, or a compressed image.
@@ -148,6 +150,7 @@ impl Game {
             sys_dir: None,
             problem: problem.to_string(),
             version: None,
+            release: &decomp::RELEASES[0],
         }
     }
 
@@ -157,6 +160,12 @@ impl Game {
     /// selected"). `files` is the extracted folder paired with an image. A
     /// folder that is not a game gives a `problem`, not an error.
     pub fn detect(path: Option<&Path>, files: Option<&Path>) -> Game {
+        Game::detect_as(path, files, None)
+    }
+
+    /// [`Game::detect`], with a decomp folder open as the release with the ID `release`
+    /// when it has it.
+    pub fn detect_as(path: Option<&Path>, files: Option<&Path>, release: Option<&str>) -> Game {
         let Some(path) = path.filter(|p| !p.as_os_str().is_empty()) else {
             return Game::new(None, "no game selected");
         };
@@ -191,7 +200,7 @@ impl Game {
             return g;
         }
         if is_decomp_folder(&p) {
-            return Game::open_project(&p);
+            return Game::open_project(&p, release);
         }
         if p.join("files").is_dir() || p.join("sys").is_dir() {
             g.layout = Layout::Dolphin;
@@ -242,17 +251,22 @@ impl Game {
         g
     }
 
-    /// Opens a decomp folder: its assets folder, its `orig/GYQE01/sys`,
-    /// and the disc image it was built from (`orig/GYQE01/disc_path.txt`) when
-    /// the editor can read it.
-    pub fn open_project(p: &Path) -> Game {
+    /// Opens a decomp folder as one of its releases (the usual one when `release` isn't
+    /// among them): that release's assets folder, its `orig/<ID>/sys`, and the disc image
+    /// it was built from (`orig/<ID>/disc_path.txt`) when the editor can read it.
+    pub fn open_project(p: &Path, release: Option<&str>) -> Game {
+        let all = decomp::releases(p);
+        let asked = all.iter().find(|r| Some(r.key) == release);
+        let r = asked.or(all.first()).copied();
+        let r = r.unwrap_or(&decomp::RELEASES[0]);
+        let orig = p.join("orig").join(r.key);
         let mut g = Game::new(Some(p.to_path_buf()), "");
         g.layout = Layout::Decomp;
-        g.files_dir = Some(p.join("assets"));
-        g.sys_dir = Some(p.join("orig").join(GAME_ID).join("sys"));
-        let files_dir = g.files_dir.clone().unwrap_or_default();
+        g.release = r;
+        g.files_dir = Some(p.join(decomp::assets_dir(r)));
+        g.sys_dir = Some(orig.join("sys"));
         let sys_dir = g.sys_dir.clone().unwrap_or_default();
-        if !files_dir.is_dir() || !p.join("orig").join(GAME_ID).join("assets.sha1").is_file() {
+        if !decomp::extracted(p, r) {
             g.problem = if decomp::has_own_build(p) {
                 "this decomp folder has no extracted assets yet: \
                  run `python build.py --disc <your disc image>` in it first"
@@ -273,7 +287,7 @@ impl Game {
         }
         // ZZZZ.dat itself is only needed for the files no record points at;
         // use the disc image the folder was built from when the editor can read it.
-        let saved = p.join("orig").join(GAME_ID).join("disc_path.txt");
+        let saved = orig.join("disc_path.txt");
         if saved.is_file() {
             if let Ok(text) = fs::read_to_string(&saved) {
                 let mut image = PathBuf::from(text.trim());
@@ -564,7 +578,8 @@ impl Game {
         }
         if self.project() {
             if let Some(setting) = &self.setting {
-                let p = setting.join("orig").join(GAME_ID).join("files").join(rel);
+                let orig = setting.join("orig").join(self.release.key);
+                let p = orig.join("files").join(rel);
                 if p.exists() {
                     let size = fs::metadata(&p)?.len();
                     return Ok(Some(Located {
@@ -603,11 +618,11 @@ fn path_value(p: Option<&Path>) -> Value {
     }
 }
 
-/// True for a decomp folder: `config/GYQE01/assets.txt`, with mssb-dtk's
+/// True for a decomp folder: a release's `config/<ID>/assets.txt`, with mssb-dtk's
 /// `configure.py` or a `build.py` of its own.
 pub fn is_decomp_folder(p: &Path) -> bool {
     (p.join("configure.py").is_file() || decomp::has_own_build(p))
-        && p.join("config").join(GAME_ID).join("assets.txt").is_file()
+        && !decomp::releases(p).is_empty()
 }
 
 fn is_image_suffix(p: &Path) -> bool {
@@ -1249,15 +1264,17 @@ pub fn decomp_root() -> Option<PathBuf> {
     None
 }
 
-/// The game the program works on: `MSSB_GAME` first, then the configured game,
+/// The game the program works on: `MSSB_GAME` first (as `MSSB_RELEASE`, for a decomp folder), then the configured game,
 /// then the decomp's `orig/GYQE01`. With none of them, a game with a problem.
 pub fn current_game() -> Game {
     if let Some(env) = std::env::var_os("MSSB_GAME").filter(|v| !v.is_empty()) {
-        return Game::detect(Some(Path::new(&env)), None);
+        let release = std::env::var("MSSB_RELEASE").ok();
+        return Game::detect_as(Some(Path::new(&env)), None, release.as_deref());
     }
     let cfg = load_config();
     if let Some(game) = game_setting(&cfg) {
-        return Game::detect(Some(&game), files_setting(&cfg).as_deref());
+        let release = config::release_setting(&cfg, &game);
+        return Game::detect_as(Some(&game), files_setting(&cfg).as_deref(), release);
     }
     if let Some(root) = decomp_root() {
         let orig = root.join("orig").join(GAME_ID);
@@ -1282,6 +1299,24 @@ pub fn set_game(path: &Path, files: Option<&Path>) -> Result<Game> {
     config::set_game_setting(&mut cfg, &resolved, paired.as_deref());
     save_config(&cfg)?;
     Ok(g)
+}
+
+/// Opens the current decomp folder as another of its releases, and remembers it for that
+/// folder.
+pub fn set_release(key: &str) -> Result<Game> {
+    let mut cfg = load_config();
+    let folder = game_setting(&cfg).filter(|p| is_decomp_folder(p));
+    let folder = folder.context("open a decomp folder first")?;
+    let r = decomp::release(key)?;
+    if !decomp::releases(&folder).contains(&r) {
+        bail!(
+            "this folder's mssb-dtk can't build the {} release: update it from ProjectRio/mssb-dtk",
+            r.word
+        );
+    }
+    config::set_release_setting(&mut cfg, &folder, r.key);
+    save_config(&cfg)?;
+    Ok(current_game())
 }
 
 #[cfg(test)]

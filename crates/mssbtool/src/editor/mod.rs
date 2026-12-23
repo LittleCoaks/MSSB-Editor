@@ -196,12 +196,12 @@ pub enum EditorCmd {
     Modified,
     /// Print the archive layout and coverage.
     Layout,
-    /// Refresh index/assets_GYQE01.txt from mssb-dtk's asset list.
+    /// Refresh index/assets_<ID>.txt from mssb-dtk's asset lists.
     UpdateAssetList {
         /// A mssb-dtk checkout (default: download from GitHub)
         src: Option<PathBuf>,
     },
-    /// Rebuild index/source_GYQE01.json (where each data symbol is defined and used) from a mssb-dtk checkout.
+    /// Rebuild index/source_<ID>.json (where each data symbol is defined and used) from a mssb-dtk checkout.
     UpdateSourceIndex {
         /// A mssb-dtk checkout
         folder: PathBuf,

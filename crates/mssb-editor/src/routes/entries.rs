@@ -325,12 +325,14 @@ pub fn get_text(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     }
     let font = st.font()?;
     let codes = text::codes_of(&data)?;
+    let script = st.script();
     Resp::json(&json!({
-        "edit": codes.iter().map(|c| text::editable(c)).collect::<Vec<_>>(),
+        "edit": codes.iter().map(|c| text::editable(c, script)).collect::<Vec<_>>(),
         "locked": text::engine_strings(&codes),
         "why_not": st.text_locked()?,
+        "japanese": script == text::Script::Japanese,
         "count": codes.len(),
-        "strings": text::strings(&data)?,
+        "strings": text::strings(&data, script)?,
         "font": font.is_some(),
         "colours": font.as_ref().map_or(Vec::new(), |f| f.metrics.colour_css()),
     }))
@@ -409,7 +411,7 @@ pub fn get_text_txt(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     if !text::is_table(&data) {
         return Err(ApiError::bad("not a text string table"));
     }
-    let body = text::as_text(&data)?.into_bytes();
+    let body = text::as_text(&data, st.script())?.into_bytes();
     let name = format!("{}_strings.txt", stem(&st.file_name(e, None)));
     Ok(Resp::bytes(
         body,

@@ -12,8 +12,8 @@ export interface AudioStream { pos: number; kind: string; rate: number; channels
 export interface SfxInfo { id: number; macro: number; priority: number; streams: number[] }
 export interface SongInfo { n: number; offset: number; bpm: number; tracks: number; notes: number; seconds: number; tempo: number; channels: number[] }
 export interface TextSize { width: number; lines: number }
-/** `edit` is each string as text to edit, `locked` the strings that aren't text, `why_not` why none can be edited. */
-export interface TextDoc { count: number; strings: TextString[]; font: boolean; colours: string[]; edit: string[]; locked: number[]; why_not: string | null }
+/** `japanese`: letters are full-width characters. `edit` is each string as text to edit, `locked` the strings that aren't text, `why_not` why none can be edited. */
+export interface TextDoc { count: number; strings: TextString[]; font: boolean; colours: string[]; edit: string[]; locked: number[]; why_not: string | null; japanese: boolean }
 export interface TextString { n: number; text: string; tokens: [string, string][]; codes: number }
 export interface StatRow { char_id: number; name: string; fielding_flags: number; fielding_abilities: string[]; class_name: string; chemistry: number[]; spare: string; [field: string]: any }
 export interface Lineup { n: number; members: number[]; tail: string }
@@ -29,9 +29,12 @@ export interface EntryDetail extends EntrySummary {
   copies?: number[];   // identical files, replaced and restored together with this one
 }
 export interface IndexDoc { meta: Record<string, any>; archive: string | null; archive_size: number; entries: EntrySummary[]; error?: string }
+export interface Release { key: string; word: string; extracted: boolean }
 export interface GameInfo {
   setting: string | null; layout: string; iso: string | null; files_dir: string | null; sys_dir: string | null; dol: string | null;
-  archive: string | null; archive_source: string | null; writable: boolean; project?: boolean; takes_disc?: boolean; ok: boolean; problem: string; entries: number;
+  archive: string | null; archive_source: string | null; writable: boolean; project?: boolean; takes_disc?: boolean;
+  release?: string; releases?: Release[];   // what a decomp folder is open as, and what it can be
+  ok: boolean; problem: string; entries: number;
   error?: string | null; default_dump?: string | null; edit_ready?: boolean;
   version: string | null; version_name: string | null; region: string | null; demo: boolean;
   indexed?: boolean; index_stale?: boolean; index_built?: string | null; index_path?: string | null;
@@ -86,7 +89,9 @@ export interface TableData {
   table: TableInfo; rows: string[]; cols: string[]; unit: string | null; help: string | null; values: Cell[]; original: Cell[];
   room: number[]   // the most bytes each string takes; empty for a table of numbers
  
-  locked: number[]; editable: boolean; why_not: string | null; by: CodeUse[]; by_total: number
+  locked: number[]; editable: boolean; why_not: string | null;
+  shared: string[]; shared_count: number   // the other releases a change reaches too, and how many of the values
+  by: CodeUse[]; by_total: number
 }
 export interface StatChange { row: number; field: string; value: number }
 const send = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -109,6 +114,7 @@ export const api = {
   emulator: () => j<EmulatorState>('/api/emulator'),
   setEmulator: (path: string) => j<EmulatorState>('/api/emulator?path=' + encodeURIComponent(path), { method: 'POST' }),
   build: () => j<{ job: string }>('/api/build', { method: 'POST' }),
+  setRelease: (key: string) => j<GameInfo>('/api/decomp/release?key=' + encodeURIComponent(key), { method: 'POST' }),
   extractDisc: (path: string) => j<{ job: string }>('/api/decomp/extract', { method: 'POST', body: path }),
   play: () => j<{ pid: number; emulator: string; target: string }>('/api/play', { method: 'POST' }),
   catalog: () => j<Catalog>('/api/catalog'),

@@ -16,8 +16,8 @@ editing it as what it is.
 | Pictures and textures | replace with a PNG, any size | |
 | Character stats | edit | |
 | Character slots | clone one onto another | |
-| Game values | edit tables of plain numbers and of text | tables of names or structs, other versions |
-| Text | edit, any length | the Japanese version and the demos |
+| Game values | edit tables of plain numbers and of text | tables of names or structs, the European version |
+| Text | edit, any length | the demos |
 | Sound effects and voices | replace with any audio file | |
 | Stadiums, props, collision | view, export | importing |
 | Character models | view, export | importing |
@@ -127,8 +127,9 @@ What it takes:
       code, the assets and the ISO here (`decomp.rs`).
 - [x] The game still runs with about 16 KB more code and data in main.dol and in
       each REL. The added code was never called.
-- [ ] The Japanese version, once its list of files has the `slot` and `rel`
-      columns.
+- [x] The Japanese version, beside the American one in the same folder.
+- [ ] The European version. The code takes any release in `decomp::RELEASES`;
+      its text, sounds and file list still need checking.
 - [ ] *Start a code mod* in the editor: fork or download the decomp, extract the
       disc into it, open it.
 - [ ] Decide what `assets/` holds: the game's own formats, as now, or PNG, glTF
@@ -276,7 +277,9 @@ they mod the game or only want a model, texture or song.
       and 0x2ed..), so `text.is_table` now recognises the table by its shape;
       each of the five builds indexes exactly its six tables. The EU disc
       decodes and draws like the US one.
-- [ ] **Japanese text and the demos.** The JP disc and both kiosk demos
+- [x] **Japanese text** shows as characters, draws as the game does, and can
+      be edited.
+- [ ] **The demos' text.** Both kiosk demos
       encode their strings as proportional-font cells (the US demo too, at
       cell ids from 0x154 up), and `Store.font` does not find their font
       pages, so they show as `<cell N>` with no "as drawn" view. Needs the

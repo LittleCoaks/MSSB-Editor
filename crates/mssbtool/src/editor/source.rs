@@ -1,5 +1,5 @@
-//! `update-source-index`: rebuild `index/source_GYQE01.json` from a mssb-dtk
-//! checkout. The file says where each data symbol is defined and which C files use it.
+//! `update-source-index`: rebuild `index/source_<ID>.json`, one for each release, from a
+//! mssb-dtk checkout. A file says where each data symbol is defined and which C files use it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,9 +9,6 @@ use anyhow::{Context, Result};
 
 use mssb_core::config::package_data_dir;
 use mssb_core::srcindex::{self, SourceIndex};
-
-/// The build the index is for.
-const VERSION: &str = "GYQE01";
 
 /// The commit of a checkout: `git rev-parse HEAD` when it is a git repo, else its COMMIT file.
 fn commit_of(folder: &Path) -> Result<String> {
@@ -57,8 +54,15 @@ fn write_index(index: &SourceIndex, dest: &Path) -> Result<usize> {
 /// `mssbtool editor update-source-index <folder>`.
 pub fn update_source_index(folder: PathBuf) -> Result<()> {
     let commit = commit_of(&folder)?;
-    let index = SourceIndex::build(&folder, commit)?;
-    let dest = srcindex::path(VERSION);
+    for key in srcindex::VERSIONS {
+        update_one(&folder, commit.clone(), key)?;
+    }
+    Ok(())
+}
+
+fn update_one(folder: &Path, commit: String, key: &str) -> Result<()> {
+    let index = SourceIndex::build(folder, commit, key)?;
+    let dest = srcindex::path(key);
     let bytes = write_index(&index, &dest)?;
 
     let with_def = index.symbols.iter().filter(|s| s.file.is_some()).count();

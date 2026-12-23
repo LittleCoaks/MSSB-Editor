@@ -24,6 +24,7 @@
   let edit = $state<string[]>([])          // each string as text to edit
   let locked = $state<number[]>([])
   let whyNot = $state<string | null>(null)
+  let japanese = $state(false)
   let drafts = $state<Record<number, Draft>>({})
   let busy = $state(false)
   let saveErr = $state('')
@@ -33,7 +34,7 @@
       const r = await api.text(cur)
       if (cur !== entry) return
       strings = r.strings; hasFont = r.font; colours = r.colours
-      edit = r.edit; locked = r.locked; whyNot = r.why_not
+      edit = r.edit; locked = r.locked; whyNot = r.why_not; japanese = r.japanese
       if (!r.font) drawn = false
     } catch (e: any) { if (cur === entry) err = e.message }
   }
@@ -80,6 +81,8 @@
     ['Filled in by the game', ['value 1', 'value 2', 'value 3', 'value 4', 'string 1', 'string 2', 'string 3', 'string 4']],
   ]
   const TAG_NAMES: Record<string, string> = { '/colour': 'back to the usual colour', '/large': 'back to the usual size', 'grid font': 'narrow font', 'prop font': 'wide font', lt: 'the sign <' }
+  // the Japanese release has no font switches, and writes the wide space as a character
+  const tags = $derived(japanese ? TAGS.map(([name, all]): [string, string[]] => [name, all.filter(t => !['grid font', 'prop font', 'wide space'].includes(t))]) : TAGS)
   function insert(n: number, sel: HTMLSelectElement) {
     const box = sel.closest('.editor')?.querySelector('textarea')
     const d = drafts[n]
@@ -144,6 +147,7 @@
     <span style="flex:1"></span>
     <a class="btn" href={urls.textTxt(entry)}>Download .txt</a>
   </div>
+  {#if japanese && canEdit}<p class="dim small">Full-width characters (あ, Ａ, １, ！) are the game's usual letters. Plain ones (A, 1, !) are drawn half as wide. The font has the kana and a limited set of kanji.</p>{/if}
   {#if whyNot && app.canEdit}<p class="dim small">{whyNot}</p>{/if}
   <details class="block small">
     <summary class="dim">Details</summary>
@@ -179,8 +183,8 @@
                   <div class="row">
                     <select onchange={(e) => insert(s.n, e.currentTarget)} disabled={busy} aria-label="Insert">
                       <option value="">Insert…</option>
-                      {#each TAGS as [group, tags]}
-                        <optgroup label={group}>{#each tags as t}<option value={t}>{TAG_NAMES[t] ?? t}</option>{/each}</optgroup>
+                      {#each tags as [group, names]}
+                        <optgroup label={group}>{#each names as t}<option value={t}>{TAG_NAMES[t] ?? t}</option>{/each}</optgroup>
                       {/each}
                     </select>
                     {#if copies.length}<label class="dim small"><input type="checkbox" bind:checked={d.copies} disabled={busy}> also change the same text in {list(copies)}</label>{/if}

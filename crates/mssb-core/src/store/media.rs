@@ -23,7 +23,7 @@ use crate::game::{Archive, Game, ARCHIVE_NAME};
 use crate::index::{self, Entry};
 use crate::render::{self, Bank};
 use crate::song::{self, Song};
-use crate::text::Extent;
+use crate::text::{Extent, Script};
 use crate::textrender::{self, Font};
 use crate::{catalog, lzss, musyx, sf2, text, thumbs, twins};
 
@@ -150,12 +150,24 @@ impl thumbs::ThumbStore for Store {
 impl Store {
     // -------------------------------------------------------------- text --
 
+    /// What this game writes its text in.
+    pub fn script(&self) -> Script {
+        match self.layout.key.as_str() {
+            "GYQJ01" => Script::Japanese,
+            _ => Script::Latin,
+        }
+    }
+
     /// The text table the engine reads its own font data from.
     pub fn text_bank0(&self) -> Result<Option<&Entry>> {
+        let is_bank0 = match self.script() {
+            Script::Latin => text::is_bank0,
+            Script::Japanese => text::is_japanese_bank0,
+        };
         for e in &self.entries {
             if e.kind == "text"
                 && e.archive == ARCHIVE_NAME
-                && text::is_bank0(&text::codes_of(&self.data(e)?)?)
+                && is_bank0(&text::codes_of(&self.data(e)?)?)
             {
                 return Ok(Some(e));
             }
@@ -211,7 +223,10 @@ impl Store {
         let metrics = if dol.is_empty() {
             None
         } else {
-            textrender::Metrics::find(&dol)?
+            match self.script() {
+                Script::Latin => textrender::Metrics::find(&dol)?,
+                Script::Japanese => textrender::Metrics::find_japanese(&dol),
+            }
         };
         let (Some(pages_e), Some(icons_e), Some(metrics)) = (pages_e, icons_e, metrics) else {
             return Ok(None);
@@ -237,7 +252,11 @@ impl Store {
         }
         let pages: Vec<_> = pages.into_iter().take(4).collect();
         let icons: Vec<_> = icons.into_iter().take(9).collect();
-        Ok(Some(Font::from_bank0(pages, icons, metrics, &strings)?))
+        let font = match self.script() {
+            Script::Latin => Font::from_bank0,
+            Script::Japanese => Font::japanese,
+        };
+        Ok(Some(font(pages, icons, metrics, &strings)?))
     }
 
     /// One string of a text table as a PNG (`n` is the string's index).
@@ -258,17 +277,17 @@ impl Store {
         if !self.game.writable() {
             return Ok(Some("This game is view only.".into()));
         }
-        // without it the engine's own strings can't be told from text (Japan and the demos,
-        // which write with cell numbers and not letters)
+        // without it the engine's own strings can't be told from text (the demos, which write
+        // with cell numbers whose characters aren't known)
         Ok(match self.text_bank0()? {
             Some(_) => None,
-            None => Some("Text can be edited in the American and European versions only.".into()),
+            None => Some("Text in the kiosk demos can't be edited yet.".into()),
         })
     }
 
     /// An edited string drawn with the game's font: the PNG and its size. None without a font.
     pub fn text_preview(&self, s: &str, style: usize) -> Result<Option<(Vec<u8>, Extent)>> {
-        let codes = text::encode(s)?;
+        let codes = text::encode(s, self.script())?;
         let Some(font) = self.font()? else {
             return Ok(None);
         };
@@ -294,7 +313,7 @@ impl Store {
                 continue;
             }
             for (n, codes) in text::codes_of(&self.data(e)?)?.iter().enumerate() {
-                let t = text::plain(codes);
+                let t = text::plain(codes, self.script());
                 if t.to_lowercase().contains(&ql) {
                     out.push(TextHit {
                         entry: e.id,
