@@ -141,7 +141,7 @@
     {#each rows as r (r.key)}
       <tr class:on={now?.key === r.key} class:off={r.sample === null} tabindex={r.sample === null ? -1 : 0} onclick={() => play(r)} onkeydown={e => e.key === 'Enter' && e.target === e.currentTarget && play(r)}>
         <td><span class="pl">{now?.key === r.key && !paused ? '⏸' : '▶'}</span></td>
-        <td class:mono={/^(sfx|sample|stream)/.test(r.name)} title={r.when}>{r.name}{#if r.probable} <span class="dim small">probable</span>{/if}</td>
+        <td class:mono={/^(sfx|sample|stream)/.test(r.name)} title={r.when}>{r.name}{#if r.probable}<span class="dim small">{" (probable)"}</span>{/if}</td>
         <td class="dim small">{#if isChanged(r)}<span class="changed">changed</span> · {/if}{r.note}</td>
         <td class="num">{r.sample !== null ? secs(r.seconds) : ''}</td>
         <td class="num dim">{r.sample !== null ? (r.rate / 1000).toFixed(1) + ' kHz' : ''}</td>

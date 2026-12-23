@@ -125,7 +125,7 @@
   }
   // what the game plays a clip for; a clip can have more than one use
   const usesOf = (n: number) => (d?.sounds?.sfx ?? []).filter(f => f.name && f.streams.includes(n))
-  const clipName = (n: number) => [...new Set(usesOf(n).map(f => f.name))].join(', ') || `Clip ${n + 1}`
+  const clipName = (n: number) => [...new Set(usesOf(n).map(f => f.name))].join(' / ') || `Clip ${n + 1}`
   const clipNote = (n: number) => usesOf(n).map(f => f.symbol + (f.note ? `: ${f.note}` : '') + (f.probable ? ' (probable)' : '')).join('\n')
   // a replace is done: the form closes and the character is read again
   async function clipDone(text: string) {
