@@ -96,13 +96,14 @@
     </a>
   </nav>
   <main>
-    {#key gameKey}
     {#if app.error}<div class="card warn" style="margin:16px">{app.error}</div>{/if}
     {#if router.page === 'settings' || (!ok && !app.loading)}
       <GameSetup />
     {:else if !ok}
       <p class="dim" style="padding:24px">Opening the game…</p>
-    {:else if router.page === 'characters'}<Characters />
+    {:else}
+    {#key gameKey}
+    {#if router.page === 'characters'}<Characters />
     {:else if router.page === 'stadiums'}<Stadiums />
     {:else if router.page === 'objects'}<Objects />
     {:else if router.page === 'pictures'}<Pictures />
@@ -116,6 +117,7 @@
     {:else if router.page === 'changes'}<Changes />
     {:else}<Home />{/if}
     {/key}
+    {/if}
   </main>
 </div>
 

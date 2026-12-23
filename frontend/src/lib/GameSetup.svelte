@@ -307,7 +307,7 @@
     {/if}
     <div class="row" style="margin-top:8px">
       <button onclick={pickEmu}>Choose Dolphin or Rio…</button>
-      <input style="flex:1" bind:value={emuPath} placeholder="…or paste the path of Dolphin.exe / Project Rio.exe" />
+      <input type="text" style="flex:1" bind:value={emuPath} placeholder="…or paste the path of Dolphin.exe / Project Rio.exe" />
       <button class="primary" onclick={() => setEmu(emuPath)}>Use</button>
       {#if emu?.configured}<button onclick={() => setEmu('')} title="forget it and look in the usual places">Reset</button>{/if}
     </div>

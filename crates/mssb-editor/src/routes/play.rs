@@ -50,8 +50,8 @@ pub fn post_play(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
     }))
 }
 
-/// True when the built ISO is older than the newest change to the decomp folder: an asset
-/// that differs from the original, or a file in src/, include/ or mod.toml.
+/// True when the built ISO is older than the newest file the build reads: an asset, also one
+/// that was put back, the source, or mod.toml.
 fn iso_is_stale(ctx: &Ctx, iso: &Path) -> bool {
     let Some(built) = mtime(iso) else {
         return false;
@@ -69,12 +69,10 @@ fn iso_is_stale(ctx: &Ctx, iso: &Path) -> bool {
             newest = Some(newest.map_or(t, |n| n.max(t)));
         }
     };
-    for id in st.modified_ids().unwrap_or_default() {
-        if let Some(path) = project.paths.get(&id) {
-            keep(mtime(&project.assets.join(path)));
-        }
+    for path in project.original.keys() {
+        keep(mtime(&project.assets.join(path)));
     }
-    for dir in ["src", "include"] {
+    for dir in ["src", "include", "libs"] {
         newest_in(&project.root.join(dir), &mut keep);
     }
     keep(mtime(&project.root.join("mod.toml")));

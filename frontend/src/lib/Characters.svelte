@@ -256,10 +256,10 @@
           <h2>Textures</h2>
           {#if texDetail}
             <p class="dim small" style="margin-top:0">
-              These textures are in {app.nameOf(texDetail)}{texVariant ? `, for the colour ${texVariant.name}` : ''}. {#if hasLowDetail}The low-detail model, used far from the camera, has its own textures.{/if}
+              These textures are in {app.nameOf(texDetail)}{texVariant ? `, for the colour ${texVariant.name}` : ''}.{#if hasLowDetail}{' '}The low-detail model, used far from the camera, has its own textures.{/if}
             </p>
             {#if texDetail.textures.length}
-              <FileTextures d={texDetail} onchanged={textureChanged} />
+              {#key texDetail.id}<FileTextures d={texDetail} onchanged={textureChanged} />{/key}
             {:else}
               <div class="dim small">No textures are in this file.</div>
             {/if}
@@ -290,7 +290,7 @@
           {#if replacing !== null}
             {@const s = d.sounds.samples.find(x => x.n === replacing)}
             {#if s}
-              <ReplaceSound entry={d.sounds.entry} sample={s.n} stereo={false} rate={s.rate} name={`Clip ${s.n + 1}`} oncancel={() => (replacing = null)} ondone={clipDone} />
+              {#key s.n}<ReplaceSound entry={d.sounds.entry} sample={s.n} stereo={false} rate={s.rate} name={`Clip ${s.n + 1}`} oncancel={() => (replacing = null)} ondone={clipDone} />{/key}
             {/if}
           {/if}
           {#if voiceNote}<p class={voiceNote.bad ? 'warn small' : 'ok small'} style="margin:6px 0 0">{voiceNote.text}</p>{/if}
@@ -367,10 +367,11 @@
   .chip { padding: 4px 10px; border-radius: 14px; font-size: 13px; }
   .chip.on { border-color: var(--acc); background: var(--sel); }
   .small { font-size: 12px; }
-  .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
+  .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 6px; }
   .clip { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 8px; }
   .clip.on { border-color: var(--acc); }
-  .clip .nm { flex: 1; white-space: nowrap; }
+  .clip .nm { flex: 1; }
+  .clip > * { white-space: nowrap; flex-shrink: 0; }
   .play { width: 30px; height: 30px; padding: 0; border-radius: 15px; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: #3fb950; margin-left: 6px; vertical-align: 1px; }
   table { width: 100%; }

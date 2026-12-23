@@ -246,7 +246,7 @@
           {#each d.stats as p (p.char_id)}
             <tr class:sel={sel === p.char_id} class:editing={editRow === p.char_id} tabindex="0"
               onclick={() => { if (editRow !== p.char_id) sel = sel === p.char_id ? null : p.char_id }}
-              onkeydown={e => { if (e.key === 'Enter' && editRow !== p.char_id) sel = sel === p.char_id ? null : p.char_id }}>
+              onkeydown={e => { if (e.key === 'Enter' && e.target === e.currentTarget && editRow !== p.char_id) sel = sel === p.char_id ? null : p.char_id }}>
               <td class="dim">{p.char_id}</td><td class="l nowrap">{p.name}</td>
               {#each COLS as [k, , plain]}
                 {@const f = apiField(k)}

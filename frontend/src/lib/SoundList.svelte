@@ -115,7 +115,7 @@
   <thead><tr><th style="width:34px"></th><th>{view === 'sfx' ? 'sound effect' : 'sample'}</th><th>details</th><th class="num">length</th><th class="num">rate</th><th></th></tr></thead>
   <tbody>
     {#each rows as r (r.key)}
-      <tr class:on={now?.key === r.key} class:off={r.sample === null} tabindex={r.sample === null ? -1 : 0} onclick={() => play(r)} onkeydown={e => e.key === 'Enter' && play(r)}>
+      <tr class:on={now?.key === r.key} class:off={r.sample === null} tabindex={r.sample === null ? -1 : 0} onclick={() => play(r)} onkeydown={e => e.key === 'Enter' && e.target === e.currentTarget && play(r)}>
         <td><span class="pl">{now?.key === r.key && !paused ? '⏸' : '▶'}</span></td>
         <td class="mono">{r.name}</td>
         <td class="dim small">{#if isChanged(r)}<span class="changed">changed</span> · {/if}{r.note}</td>

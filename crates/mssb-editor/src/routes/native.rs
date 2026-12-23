@@ -46,16 +46,13 @@ pub fn post_pick(_ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
             .add_filter("All files", &["*"])
             .blocking_pick_file(),
         "pick_emulator" => {
-            // Dolphin is an .exe on Windows and an .app on macOS
-            if cfg!(target_os = "macos") {
-                d.add_filter("Dolphin", &["app"])
-                    .add_filter("All files", &["*"])
-                    .blocking_pick_file()
-            } else {
-                d.add_filter("Dolphin or Rio", &["exe"])
-                    .add_filter("All files", &["*"])
-                    .blocking_pick_file()
-            }
+            // elsewhere than on Windows and macOS a program has no ending to look for
+            let d = match std::env::consts::OS {
+                "windows" => d.add_filter("Dolphin or Rio", &["exe"]),
+                "macos" => d.add_filter("Dolphin or Rio", &["app"]),
+                _ => d,
+            };
+            d.add_filter("All files", &["*"]).blocking_pick_file()
         }
         other => return Err(ApiError::not_found(format!("no dialog {other:?}"))),
     };
