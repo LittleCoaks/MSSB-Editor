@@ -850,7 +850,7 @@ Index entries are classified by content:
 | `hvqm4` | 3 | Nintendo HVQM4 1.3 movies (intro 82 MB, 23 MB, 3 MB) |
 | `rel` | 3 | `menus.rel`, `game.rel`, `debug.rel` in `aaaa.dat` (listed for completeness) |
 | `adgc` | 1 | the DSP-ADPCM sound bank |
-| `songs` | 2 | MusyX song containers (19 + 1 sequenced songs), exported as MIDI |
+| `songs` | 2 | MusyX song containers (19 + 1 sequenced songs), played with the game's own instruments and exported as MIDI |
 | `text` | 6 | text string tables, decoded to strings (see below) |
 | `roster` | 1 | the character stat table and preset line-ups |
 | `musyx` | 48 | MusyX sound groups from the `audioFileTable` table: 47 sound-effect groups (875 effects, 1,300 samples) and one instrument bank |
@@ -1028,15 +1028,16 @@ editor.
 
 ### Sequenced songs
 
-The menu themes, jingles and results music are not recordings: they are
-MusyX sequences played on the instrument bank (sound group 31). They live in
-two files referenced from game.rel, a 19-song container and a one-song
-container, and `src/menus/rep_01A0.c` in the decomp shows the menus using
-the first two songs of the 19. `crates/mssb-core/src/song.rs` documents the arrangement
+The jingles of a match, such as those for a home run or the end of the game,
+are not recordings. They are MusyX sequences in two files that game.rel names:
+one with the 19 songs of a match and its minigames, and one with the single song
+of practice. A match plays them with the instruments of sound group 29, in
+`group_28.dat`, and practice with those of group 54, in `group_28_practice.dat`.
+The names come from `MUSIC_TRACK` in the decomp. `crates/mssb-core/src/song.rs` documents the arrangement
 layout (an older MusyX version: track table at 0x18, no loop-point table),
 decodes the 4- and 6-byte pattern events and writes standard MIDI files
 with the tempo track and one track per channel at 384 ticks per quarter.
-Program numbers are the bank's instrument slots, so a General MIDI player
+Program numbers are the group's instrument slots, so a General MIDI player
 substitutes its own sounds. The Songs tab can also *play* a song:
 `crates/mssb-core/src/render.rs` resolves each note through the bank's pages, layers,
 keymaps and macros to a sample, pitch-shifts it against the sample's base
@@ -1223,7 +1224,7 @@ crates/mssb-core/src/
   text.rs         text string tables -> strings (glyph codes and control words)
   presets.rs      the character stat table and preset line-ups
   structview.rs   stride and column guesses for undecoded files (the Data tab)
-  render.rs       plays songs with the instrument bank's samples
+  render.rs       plays songs with the game's own samples
   resident.rs     warns when edits move the code modules in memory, where Rio's codes look
   c3.rs           C3 GeoPalette model parsing, actors, OBJ and glTF export (rigged)
   dae.rs          COLLADA export: geometry, skeleton, skin, animation clips

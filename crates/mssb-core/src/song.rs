@@ -37,6 +37,54 @@ use anyhow::{anyhow, bail, Context, Result};
 
 pub const PPQ: u32 = 384;
 
+/// When a match plays each song of its file, from `MUSIC_TRACK` in the decomp.
+const MATCH_SONGS: [&str; 19] = [
+    "Game start",
+    "Game end",
+    "Inning change",
+    "Home run",
+    "Cutscene",
+    "Minigame won",
+    "Minigame start",
+    "Minigame lost",
+    "Star chance cutscene",
+    "Scout mission, versus screen",
+    "Scout mission won",
+    "Scout mission failed",
+    "Challenge minigame won",
+    "Challenge minigame lost",
+    "New record, first place",
+    "New record",
+    "Star chance, versus screen",
+    "Batter celebration",
+    "Scout mission, at bat",
+];
+
+/// A file of songs: the sound file whose instruments play them, and when the game plays each.
+pub struct Use {
+    pub path: &'static str,
+    pub sounds: &'static str,
+    pub names: &'static [&'static str],
+}
+
+const USES: [Use; 2] = [
+    Use {
+        path: "audio/sequenced_songs.dat",
+        sounds: "audio/group_28.dat",
+        names: &MATCH_SONGS,
+    },
+    Use {
+        path: "audio/sequenced_songs_practice.dat",
+        sounds: "audio/group_28_practice.dat",
+        names: &["Home run"],
+    },
+];
+
+/// How the game uses the song file at `path`, if it is one of the game's own.
+pub fn use_of(path: &str) -> Option<&'static Use> {
+    USES.iter().find(|u| u.path == path)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventKind {
     Note,
