@@ -1,0 +1,358 @@
+//! A session of edits through the app's routes: change one of everything, look at each change,
+//! undo them in another order, and compare every file of the game with how it was.
+//!
+//! Skips unless `MSSB_GAME` names a disc image of the American release. It extracts the disc into
+//! a temporary folder (0.7 GB) and edits that copy. Run it in release:
+//! `MSSB_GAME=... cargo test --release -p mssb-editor --test edit_and_undo`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use mssb_core::game::{dump_iso, Game};
+use mssb_editor::app_ctx;
+use mssb_editor::http::{Req, Resp};
+use mssb_editor::routes;
+use serde_json::{json, Value};
+
+fn send(method: &str, path: &str, ctype: &str, body: Vec<u8>) -> (u16, Vec<u8>) {
+    let request = tauri::http::Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", ctype)
+        .body(body)
+        .expect("a request");
+    let r =
+        routes::dispatch(app_ctx(), &Req::from_http(&request)).unwrap_or_else(|e| Resp::error(&e));
+    (r.status, r.body)
+}
+
+fn get(path: &str) -> Vec<u8> {
+    let (status, body) = send("GET", path, "", Vec::new());
+    assert_eq!(status, 200, "{path}: {}", String::from_utf8_lossy(&body));
+    body
+}
+
+fn get_json(path: &str) -> Value {
+    serde_json::from_slice(&get(path)).unwrap()
+}
+
+fn post(path: &str, body: &Value) -> Value {
+    let (status, out) = send("POST", path, "application/json", body.to_string().into());
+    assert_eq!(status, 200, "{path}: {}", String::from_utf8_lossy(&out));
+    serde_json::from_slice(&out).unwrap()
+}
+
+/// Sends a form with a file, as the page does.
+fn upload(path: &str, fields: &[(&str, &str)], name: &str, file: &[u8]) -> (u16, Value) {
+    let mut b = Vec::new();
+    for (k, v) in fields {
+        b.extend(
+            format!("--XX\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").bytes(),
+        );
+    }
+    let head = format!(
+        "--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n"
+    );
+    b.extend(head.bytes());
+    b.extend(file);
+    b.extend(b"\r\n--XX--\r\n");
+    let (status, out) = send("POST", path, "multipart/form-data; boundary=XX", b);
+    (status, serde_json::from_slice(&out).unwrap())
+}
+
+fn uploaded(path: &str, fields: &[(&str, &str)], name: &str, file: &[u8]) -> Value {
+    let (status, out) = upload(path, fields, name, file);
+    assert_eq!(status, 200, "{path}: {out}");
+    out
+}
+
+/// One colour, so it survives the game's texture compression.
+fn picture(w: u32, h: u32, colour: [u8; 4]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_color(png::ColorType::Rgba);
+    let mut wr = enc.write_header().unwrap();
+    wr.write_image_data(&colour.repeat((w * h) as usize))
+        .unwrap();
+    wr.finish().unwrap();
+    out
+}
+
+/// The size of a PNG and the colour in its middle.
+fn middle(png_file: &[u8]) -> (u32, u32, [u8; 4]) {
+    let mut d = png::Decoder::new(std::io::Cursor::new(png_file));
+    d.set_transformations(
+        png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
+    );
+    let mut r = d.read_info().unwrap();
+    let mut px = vec![0; r.output_buffer_size().unwrap()];
+    let i = r.next_frame(&mut px).unwrap();
+    let n = i.color_type.samples();
+    let at = ((i.height / 2 * i.width + i.width / 2) as usize) * n;
+    let p = &px[at..at + n];
+    let c = if n == 4 {
+        [p[0], p[1], p[2], p[3]]
+    } else {
+        [p[0], p[0], p[0], p[1]]
+    };
+    (i.width, i.height, c)
+}
+
+fn near(a: [u8; 4], b: [u8; 4]) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 8)
+}
+
+/// A square wave.
+fn sound(rate: u32, seconds: f64) -> Vec<u8> {
+    let n = (f64::from(rate) * seconds) as u32;
+    let mut w = b"RIFF".to_vec();
+    w.extend((36 + n * 2).to_le_bytes());
+    w.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    w.extend(rate.to_le_bytes());
+    w.extend((rate * 2).to_le_bytes());
+    w.extend(b"\x02\0\x10\0data");
+    w.extend((n * 2).to_le_bytes());
+    for i in 0..n {
+        let v: i16 = if i / 40 % 2 == 0 { 9000 } else { -9000 };
+        w.extend(v.to_le_bytes());
+    }
+    w
+}
+
+/// Every file of the game, except the originals the editor keeps.
+fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut todo = vec![root.to_path_buf()];
+    while let Some(dir) = todo.pop() {
+        for e in fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            if name.contains("backup") {
+                continue;
+            }
+            if p.is_dir() {
+                todo.push(p);
+            } else {
+                let mut b = Vec::new();
+                fs::File::open(&p).unwrap().read_to_end(&mut b).unwrap();
+                out.insert(p.strip_prefix(root).unwrap().to_path_buf(), b);
+            }
+        }
+    }
+    out
+}
+
+/// `longer`: ZZZZ.dat may have grown, with everything it had still in place.
+fn same_files(root: &Path, before: &BTreeMap<PathBuf, Vec<u8>>, longer: bool, when: &str) {
+    let now = files(root);
+    let names = |m: &BTreeMap<PathBuf, Vec<u8>>| m.keys().cloned().collect::<Vec<_>>();
+    assert_eq!(names(before), names(&now), "{when}: the files");
+    for (p, old) in before {
+        let new = &now[p];
+        let same = if longer && p.ends_with("ZZZZ.dat") {
+            new.starts_with(old)
+        } else {
+            new == old
+        };
+        assert!(
+            same,
+            "{when}: {} differs ({} bytes, was {})",
+            p.display(),
+            new.len(),
+            old.len()
+        );
+    }
+}
+
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn every_kind_of_edit_can_be_undone() {
+    let Ok(iso) = std::env::var("MSSB_GAME") else {
+        eprintln!("MSSB_GAME not set, skipping");
+        return;
+    };
+    let tmp = Folder(std::env::temp_dir().join(format!("mssb_undo_{}", std::process::id())));
+    let game = tmp.0.join("game");
+    // the app reads these; this file has one test, so nothing else is running
+    std::env::set_var("MSSB_EDITOR_HOME", tmp.0.join("home"));
+    let image = Game::detect(Some(Path::new(&iso)), None);
+    assert!(image.iso.is_some(), "MSSB_GAME has to be a disc image here");
+    dump_iso(Some(&game), None, &mut |_| {}, None, Some(&image)).unwrap();
+    std::env::set_var("MSSB_GAME", &game);
+
+    let before = files(&game);
+    let modified = || get_json("/api/modified");
+    let nothing = |when: &str| {
+        let m = modified();
+        for k in ["ids", "edited", "tables", "clones"] {
+            assert_eq!(m[k], json!([]), "{when}: {k}");
+        }
+    };
+    nothing("at the start");
+    let index = get_json("/api/index");
+    let index = index["entries"].as_array().unwrap();
+    let id_of = |path: &str| {
+        let e = index.iter().find(|e| e["path"] == path);
+        e.unwrap_or_else(|| panic!("no {path}"))["id"]
+            .as_u64()
+            .unwrap()
+    };
+
+    // a picture of the same size, then a bigger one, which moves the file
+    let red = [200, 30, 40, 255];
+    let hands = id_of("tex/hand_and_glove_textures_vssituations.dat");
+    let tex = format!("/api/entry/{hands}/tex/0");
+    uploaded(
+        &format!("{tex}/replace"),
+        &[],
+        "a.png",
+        &picture(64, 32, red),
+    );
+    let (w, h, c) = middle(&get(&format!("{tex}.png")));
+    assert!((w, h) == (64, 32) && near(c, red), "{w}x{h} {c:?}");
+    let green = [20, 180, 60, 255];
+    let big = picture(256, 128, green);
+    uploaded(&format!("{tex}/replace"), &[("resize", "1")], "a.png", &big);
+    let (w, h, c) = middle(&get(&format!("{tex}.png")));
+    assert!((w, h) == (256, 128) && near(c, green), "{w}x{h} {c:?}");
+
+    // a character's model has a copy in audio memory, and both change
+    let mario = id_of("char/mario/model.dat");
+    let copy = id_of("aram/char/mario/model.dat");
+    let size = middle(&get(&format!("/api/entry/{mario}/tex/2.png")));
+    let shirt = picture(size.0, size.1, red);
+    uploaded(
+        &format!("/api/entry/{mario}/tex/2/replace"),
+        &[],
+        "b.png",
+        &shirt,
+    );
+    let data = |id: u64| get(&format!("/api/entry/{id}/data"));
+    assert_eq!(data(mario), data(copy));
+
+    // text, longer than it was
+    let menus = id_of("text/menus.dat");
+    let longer = "A much longer name than before";
+    post(
+        &format!("/api/entry/{menus}/text"),
+        &json!({"changes": {"8": longer}}),
+    );
+    assert!(get_json(&format!(
+        "/api/text/search?q={}",
+        longer.replace(' ', "%20")
+    ))
+    .to_string()
+    .contains(longer));
+
+    // the stat table, as a file
+    let stats = id_of("data/character_stats_and_lineups.dat");
+    let mut table = data(stats);
+    table[100] ^= 1;
+    uploaded(&format!("/api/entry/{stats}/replace"), &[], "c.dat", &table);
+    assert_eq!(data(stats), table);
+
+    // a value in the code
+    let tables = get_json("/api/tables");
+    let tables = tables["tables"].as_array().unwrap();
+    let (key, old) = tables
+        .iter()
+        .filter_map(|t| {
+            let key = format!("/api/table?key={}", t["key"].as_str()?);
+            let t = get_json(&key);
+            let ok = t["editable"] == json!(true) && t["locked"] == json!([]);
+            let v = t["values"][0]
+                .as_f64()
+                .filter(|v| (0.0..100.0).contains(v))?;
+            ok.then_some((key, v))
+        })
+        .next()
+        .expect("a table of numbers");
+    let t = post(&key, &json!({"changes": {"0": old + 1.0}}));
+    assert_eq!(t["values"][0].as_f64(), Some(old + 1.0), "{key}");
+
+    // a sound effect and a music track
+    let group = 30;
+    let was = get(&format!("/api/entry/{group}/audio/0.wav"));
+    let wav = sound(16000, 0.1);
+    uploaded(
+        &format!("/api/entry/{group}/audio/0/replace"),
+        &[],
+        "d.wav",
+        &wav,
+    );
+    assert_ne!(get(&format!("/api/entry/{group}/audio/0.wav")), was);
+    let music = get_json("/api/music");
+    let track = music["tracks"].as_array().unwrap()[0]["file"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let job = uploaded(
+        "/api/music/install",
+        &[("track", &track)],
+        "e.wav",
+        &sound(32000, 1.0),
+    );
+    let job = format!("/api/job/{}", job["job"].as_str().unwrap());
+    let state = loop {
+        let j = get_json(&job);
+        if j["state"] != "running" {
+            break j;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(state["state"], "done", "{state}");
+    let named = |m: &BTreeMap<PathBuf, Vec<u8>>| {
+        let p = m.keys().find(|p| p.ends_with(&track)).expect("the track");
+        m[p].clone()
+    };
+    assert_ne!(named(&files(&game)), named(&before));
+
+    // what can't be done changes nothing
+    let now = files(&game);
+    let mut huge = data(copy);
+    // noise, so that packing it doesn't make it smaller
+    huge.extend((0..3u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8));
+    let (status, out) = upload(&format!("/api/entry/{copy}/replace"), &[], "f.dat", &huge);
+    assert_eq!(status, 400, "{out}");
+    let (status, _) = upload(&format!("{tex}/replace"), &[], "g.png", b"not a picture");
+    assert_ne!(status, 200);
+    same_files(&game, &now, false, "after refused edits");
+
+    let edited = modified()["edited"].clone();
+    for id in [hands, mario, copy, menus, stats, group] {
+        assert!(
+            edited.as_array().unwrap().contains(&json!(id)),
+            "{id} in {edited}"
+        );
+    }
+
+    // undone in another order than made
+    let restore = |id: u64| post(&format!("/api/entry/{id}/restore"), &json!({}));
+    restore(mario);
+    post(&key.replace("table?", "table/restore?"), &json!({}));
+    restore(hands);
+    post(&format!("/api/music/restore?track={track}"), &json!({}));
+    restore(group);
+    restore(menus);
+    restore(stats);
+    nothing("after the undo");
+    same_files(&game, &before, false, "after the undo");
+
+    // one character in another's place
+    let slots = |s: usize, t: usize| format!("/api/characters/clone?source={s}&target={t}");
+    post(&slots(2, 30), &json!({}));
+    assert_eq!(modified()["clones"].as_array().unwrap().len(), 1);
+    post("/api/characters/restore?target=30", &json!({}));
+    nothing("after undoing the clone");
+    same_files(&game, &before, true, "after undoing the clone");
+}
