@@ -11,10 +11,19 @@
 //!
 //! ```toml
 //! copy = "stadium/mario_stadium.dat"   # one of the game's own files, by its path in assets/
+//! [pictures]                           # if any of its pictures are the mod's own
+//! 12 = "sign.png"
+//! ```
+//!
+//! or
+//!
+//! ```toml
+//! pictures = ["my_logo.png"]           # a new texture table made of these
+//! format = "CMPR"                      # RGB5A3 without this line
 //! ```
 //!
 //! A `[GYQJ01]` table replaces those lines for that release. `compress = false` stores a
-//! `file` as it is, for code that streams it from the disc.
+//! `file` or `pictures` as they are, for code that streams them from the disc.
 //!
 //! The game finds a file by a 16-byte record in its code (see [`crate::assets`]). C code
 //! gets the record from a macro in `build/<ID>/include/added_assets.h`, which
@@ -29,8 +38,8 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use sha1::{Digest, Sha1};
 
-use crate::assets;
-use crate::versions;
+use crate::formats::{self, Texture};
+use crate::{assets, gx, image, texedit, versions};
 
 pub const FOLDER: &str = "added";
 pub const HEADER: &str = "added_assets.h";
@@ -47,8 +56,125 @@ pub const REPEAT: u32 = 4;
 pub enum Source {
     /// A file in the game's format.
     File { path: PathBuf, compress: bool },
-    /// One of the game's files, by its path in assets/, as the original disc has it.
-    Copy(String),
+    /// One of the game's files, by its path in assets/, as the original disc has it but for
+    /// these pictures: a texture's number and a PNG file.
+    Copy {
+        path: String,
+        pictures: Vec<(usize, PathBuf)>,
+    },
+    /// A texture table made from PNG files.
+    Pictures {
+        files: Vec<PathBuf>,
+        format: u32,
+        compress: bool,
+    },
+}
+
+/// The texture formats a new picture can have, the first one unless a description says.
+pub const FORMATS: [u32; 10] = [
+    gx::GX_TF_RGB5A3,
+    gx::GX_TF_CMPR,
+    gx::GX_TF_RGBA8,
+    gx::GX_TF_RGB565,
+    gx::GX_TF_C8,
+    gx::GX_TF_C4,
+    gx::GX_TF_IA8,
+    gx::GX_TF_IA4,
+    gx::GX_TF_I8,
+    gx::GX_TF_I4,
+];
+
+impl Source {
+    /// The file's contents, decompressed. `original` reads one of the game's files by its path
+    /// in assets/, as the original disc has it.
+    pub fn contents(&self, original: impl FnOnce(&str) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+        match self {
+            Source::File { path, .. } => read(path),
+            Source::Copy { path, pictures } => {
+                let mut data = original(path)?;
+                for (n, png) in pictures {
+                    let fi = formats::identify(&data)?;
+                    let new = texedit::replace_texture(&data, &fi, *n as i64, &read(png)?, true);
+                    data = new.with_context(|| format!("picture {}", png.display()))?.0;
+                }
+                Ok(data)
+            }
+            Source::Pictures { files, format, .. } => texture_table(files, *format),
+        }
+    }
+}
+
+fn read(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).with_context(|| format!("can't read {}", path.display()))
+}
+
+/// Checks that a picture is there and can be one.
+pub fn check_png(path: &Path) -> Result<()> {
+    read_picture(path).map(|_| ())
+}
+
+/// A PNG's width, height and pixels.
+fn read_picture(path: &Path) -> Result<(usize, usize, Vec<u8>)> {
+    let shown = || format!("picture {}", path.display());
+    let (w, h, rgba) = image::read_png(&read(path)?).with_context(shown)?;
+    if !(1..=1024).contains(&w) || !(1..=1024).contains(&h) {
+        bail!(
+            "{}: it is {w}×{h}, and a side can be 1 to 1024 pixels",
+            shown()
+        );
+    }
+    Ok((w, h, rgba))
+}
+
+/// A texture table with a picture per file, laid out like the game's own: the records, then
+/// each picture's palette and pixels.
+fn texture_table(files: &[PathBuf], format: u32) -> Result<Vec<u8>> {
+    const RECORD: usize = 0x20;
+    let align = |n: usize| n.next_multiple_of(0x20);
+    let colours = match format {
+        gx::GX_TF_C4 => 16,
+        gx::GX_TF_C8 => 256,
+        _ => 0,
+    };
+    let mut out = vec![0; files.len() * RECORD];
+    for (index, path) in files.iter().enumerate() {
+        let (width, height, rgba) = read_picture(path)?;
+        let tlut_offset = if colours > 0 { out.len() } else { 0 };
+        let t = Texture {
+            index,
+            base: 0,
+            data_offset: out.len() + colours * 2,
+            tlut_offset,
+            width,
+            height,
+            flags: [0, 0, 1, 1], // smooth when drawn larger or smaller
+            fmt: format,
+            tlut_count: colours,
+            tlut_fmt: gx::GX_TL_RGB5A3,
+            mips: 0,
+            lod_bias: 0.0,
+        };
+        let (pixels, tlut, ..) = texedit::encode_texture(&t, &rgba, width, height)
+            .with_context(|| format!("picture {}", path.display()))?;
+        if let Some(tlut) = tlut {
+            out.extend(tlut);
+            out.resize(tlut_offset + colours * 2, 0);
+        }
+        out.extend(pixels);
+        out.resize(align(out.len()), 0);
+        let count = if index == 0 { files.len() as u16 } else { 0 };
+        let r = &mut out[index * RECORD..][..RECORD];
+        r[..2].copy_from_slice(&count.to_be_bytes());
+        r[4..8].copy_from_slice(&(t.data_offset as u32).to_be_bytes());
+        r[8..12].copy_from_slice(&(t.tlut_offset as u32).to_be_bytes());
+        r[12..14].copy_from_slice(&(height as u16).to_be_bytes());
+        r[14..16].copy_from_slice(&(width as u16).to_be_bytes());
+        r[16..20].copy_from_slice(&t.flags);
+        r[27] = format as u8;
+        r[28..30].copy_from_slice(&(colours as u16).to_be_bytes());
+        r[30] = if colours > 0 { t.tlut_fmt as u8 } else { 0 };
+    }
+    Ok(out)
 }
 
 /// A file a mod adds.
@@ -150,7 +276,7 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
         None => &doc,
     };
     // a line that is skipped would give the game something else than the mod asks for
-    let known = |k: &str| matches!(k, "file" | "copy" | "compress");
+    let known = |k: &str| matches!(k, "file" | "copy" | "compress" | "pictures" | "format");
     let mut keys = doc.keys().filter(|k| !is_release(k)).chain(own.keys());
     if let Some(k) = keys.find(|k| !known(k) && !is_release(k)) {
         bail!("this version of the editor doesn't know {k:?}");
@@ -165,26 +291,86 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
         Some(toml::Value::Boolean(b)) => Some(*b),
         Some(_) => bail!("compress has to be true or false"),
     };
-    match (string("file")?, string("copy")?) {
-        (Some(f), None) => {
-            let plain = |c: Component| matches!(c, Component::Normal(_));
-            if f.contains(['\\', ':']) || !Path::new(f).components().all(plain) {
-                bail!("file {f:?} has to be beside the description or in a folder there, with / between folders");
+    let here = |f: &str| {
+        let plain = |c: Component| matches!(c, Component::Normal(_));
+        if f.is_empty() || f.contains(['\\', ':']) || !Path::new(f).components().all(plain) {
+            bail!("file {f:?} has to be beside the description or in a folder there, with / between folders");
+        }
+        Ok(beside.join(f))
+    };
+    let format = match string("format")? {
+        None => None,
+        Some(f) => Some(format_by_name(f)?),
+    };
+    let pictures = own.get("pictures");
+    if format.is_some() && !matches!(pictures, Some(toml::Value::Array(_))) {
+        bail!("format is for a file made with pictures = [...]");
+    }
+    match (string("file")?, string("copy")?, pictures) {
+        (Some(f), None, None) => Ok(Source::File {
+            path: here(f)?,
+            compress: compress.unwrap_or(true),
+        }),
+        (None, Some(_), _) if compress.is_some() => {
+            bail!("a copy is stored the way the game's own file is: remove the compress line")
+        }
+        (None, Some(c), pictures) => {
+            let mut list = Vec::new();
+            match pictures {
+                None => {}
+                Some(toml::Value::Table(t)) => {
+                    for (n, f) in t {
+                        let (Ok(n), Some(f)) = (n.parse(), f.as_str()) else {
+                            bail!("under [pictures], a line is a texture's number and a PNG file: 12 = \"sign.png\"");
+                        };
+                        list.push((n, here(f)?));
+                    }
+                }
+                Some(_) => bail!(
+                    "the pictures of a copy go in a table, by their numbers: [pictures], then 12 = \"sign.png\""
+                ),
             }
-            Ok(Source::File {
-                path: beside.join(f),
+            list.sort();
+            if let Some(w) = list.windows(2).find(|w| w[0].0 == w[1].0) {
+                bail!("picture {} is there twice", w[0].0);
+            }
+            Ok(Source::Copy {
+                path: c.to_string(),
+                pictures: list,
+            })
+        }
+        (None, None, Some(toml::Value::Array(a))) if !a.is_empty() => {
+            let names = a.iter().map(|f| match f.as_str() {
+                Some(f) => here(f),
+                None => bail!("pictures has to be a list of PNG files: [\"my_logo.png\"]"),
+            });
+            Ok(Source::Pictures {
+                files: names.collect::<Result<_>>()?,
+                format: format.unwrap_or(FORMATS[0]),
                 compress: compress.unwrap_or(true),
             })
         }
-        (None, Some(_)) if compress.is_some() => {
-            bail!("a copy is stored the way the game's own file is: remove the compress line")
+        (None, None, Some(_)) => {
+            bail!("pictures has to be a list of PNG files: [\"my_logo.png\"]")
         }
-        (None, Some(c)) => Ok(Source::Copy(c.to_string())),
-        (None, None) => {
-            bail!("it has to say file = \"...\" or copy = \"...\"")
+        (None, None, None) => {
+            bail!("it has to say file = \"...\", copy = \"...\" or pictures = [\"...\"]")
         }
-        (Some(_), Some(_)) => bail!("it can't have both file and copy"),
+        _ => bail!("it can have only one of file, copy and pictures = [...]"),
     }
+}
+
+/// One of [`FORMATS`] by its name.
+pub fn format_by_name(name: &str) -> Result<u32> {
+    let names = || FORMATS.into_iter().filter_map(gx::format_name);
+    let same = |f: &u32| gx::format_name(*f) == Some(name);
+    FORMATS.into_iter().find(same).with_context(|| {
+        let all: Vec<_> = names().collect();
+        format!(
+            "there is no picture format {name:?}: choose one of {}",
+            all.join(", ")
+        )
+    })
 }
 
 /// The four words C code holds in place of the file's record until the code is linked.
@@ -376,6 +562,100 @@ pub fn create(root: &Path, name: &str, data: &[u8]) -> Result<()> {
     write_new(&toml, format!("file = \"{leaf}\"\n").as_bytes())
 }
 
+/// Adds a file made of one PNG picture under a new name.
+pub fn create_picture(root: &Path, name: &str, png: &[u8], format: u32) -> Result<()> {
+    check_free(root, name, None)?;
+    let toml = toml_of(root, name);
+    let file = toml.with_extension("png");
+    write_new(&file, png)?;
+    let leaf = file.file_name().unwrap_or_default().to_string_lossy();
+    let mut text = format!("pictures = [\"{leaf}\"]\n");
+    if format != FORMATS[0] {
+        let f = gx::format_name(format).unwrap_or_default();
+        text.push_str(&format!("format = \"{f}\"\n"));
+    }
+    // a picture that can't be used leaves nothing behind
+    let made = texture_table(std::slice::from_ref(&file), format).map(|_| ());
+    let made = made.and_then(|()| write_new(&toml, text.as_bytes()));
+    if made.is_err() {
+        let _ = fs::remove_file(&file);
+        forget_empty(root, &toml);
+    }
+    made
+}
+
+/// Gives a copy a picture of the mod's own in place of texture `n`, or the game's own again
+/// when `png` is None. The other release keeps what it has when the two have lines of their own.
+pub fn set_copy_picture(
+    root: &Path,
+    name: &str,
+    base: &str,
+    n: usize,
+    png: Option<&[u8]>,
+) -> Result<()> {
+    let toml = toml_of(root, name);
+    let old = fs::read_to_string(&toml).with_context(|| format!("reading {}", toml.display()))?;
+    let old_text = old.trim_start_matches('\u{FEFF}').to_string();
+    // the other release may use the same picture, which then has to stay
+    let twice = |text: &str, f: &str| text.matches(&format!("\"{f}\"")).count() > 1;
+    let mut doc: toml_edit::DocumentMut = old_text.parse()?;
+    let table = match doc.get_mut(base).and_then(|t| t.as_table_mut()) {
+        Some(t) => t,
+        None => doc.as_table_mut(),
+    };
+    let key = n.to_string();
+    let had = table.get("pictures").and_then(|p| p.get(&key));
+    let had = had.and_then(|f| f.as_str()).map(str::to_string);
+    let mut gone = None;
+    match png {
+        Some(png) => {
+            let file = match had {
+                Some(f) if own_files(root, name)?.contains(&f) && !twice(&old_text, &f) => f,
+                _ => {
+                    let leaf = name.rsplit('/').next().unwrap_or(name);
+                    let free = |f: &String| !toml.with_file_name(f).exists();
+                    let first = std::iter::once(format!("{leaf}.{n}.png"));
+                    let more = (2..).map(|i| format!("{leaf}.{n}-{i}.png"));
+                    first.chain(more).find(free).unwrap_or_default()
+                }
+            };
+            write_over(&toml.with_file_name(&file), png)?;
+            let pictures = table
+                .entry("pictures")
+                .or_insert(toml_edit::Item::Table(toml_edit::Table::new()));
+            pictures[&key] = toml_edit::value(file);
+        }
+        None => {
+            let own = own_files(root, name)?;
+            let pictures = table
+                .get_mut("pictures")
+                .and_then(|p| p.as_table_like_mut());
+            let Some(pictures) = pictures.filter(|p| p.contains_key(&key)) else {
+                bail!("picture {n} is the game's own already");
+            };
+            pictures.remove(&key);
+            if pictures.is_empty() {
+                table.remove("pictures");
+            }
+            gone = had.filter(|f| own.contains(f));
+        }
+    }
+    let text = doc.to_string();
+    write_over(&toml, text.as_bytes())?;
+    if let Some(f) = gone.filter(|f| !named_files(&toml).unwrap_or_default().contains(f)) {
+        fs::remove_file(toml.with_file_name(f))?;
+    }
+    Ok(())
+}
+
+/// Writes a file in one step, so that a failure leaves the old one.
+pub fn write_over(path: &Path, data: &[u8]) -> Result<()> {
+    let mut tmp = path.to_path_buf().into_os_string();
+    tmp.push(".tmp");
+    fs::write(&tmp, data).with_context(|| format!("writing {}", path.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
+}
+
 /// Adds a copy of one of the game's files, by its path in assets/.
 pub fn create_copy(root: &Path, name: &str, of: &str) -> Result<()> {
     check_free(root, name, None)?;
@@ -392,7 +672,15 @@ fn named_files(toml: &Path) -> Result<Vec<String>> {
     let tables = doc.values().filter_map(|v| v.as_table());
     let mut out: Vec<String> = std::iter::once(&doc)
         .chain(tables)
-        .filter_map(|t| Some(t.get("file")?.as_str()?.to_string()))
+        .flat_map(|t| {
+            let pictures: Vec<&toml::Value> = match t.get("pictures") {
+                Some(toml::Value::Array(a)) => a.iter().collect(),
+                Some(toml::Value::Table(t)) => t.values().collect(),
+                _ => Vec::new(),
+            };
+            t.get("file").into_iter().chain(pictures)
+        })
+        .filter_map(|f| Some(f.as_str()?.to_string()))
         .collect();
     out.sort();
     out.dedup();
@@ -443,7 +731,7 @@ pub fn rename(root: &Path, name: &str, new: &str) -> Result<()> {
         if renamed != f {
             let (old, new) = (format!("\"{f}\""), format!("\"{renamed}\""));
             if !text.contains(&old) {
-                bail!("{FOLDER}/{name}.toml has to be renamed by hand: its file line isn't in plain quotes");
+                bail!("{FOLDER}/{name}.toml has to be renamed by hand: a file in it isn't in plain quotes");
             }
             text = text.replace(&old, &new);
         }
@@ -573,6 +861,13 @@ mod tests {
         root
     }
 
+    fn copy(path: &str) -> Source {
+        Source::Copy {
+            path: path.into(),
+            pictures: Vec::new(),
+        }
+    }
+
     fn get(text: &str, base: &str) -> Result<Source> {
         parse(text, base, Path::new("x"))
     }
@@ -603,7 +898,7 @@ mod tests {
         let list = load(&root, "GYQE01").unwrap().unwrap();
         let names: Vec<_> = list.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["field", "tex/my_logo"]);
-        assert_eq!(list[0].source, Source::Copy("stadium/a.dat".into()));
+        assert_eq!(list[0].source, copy("stadium/a.dat"));
         let path = root.join("added/tex").join("my_logo.dat");
         let compress = true;
         assert_eq!(list[1].source, Source::File { path, compress });
@@ -614,12 +909,9 @@ mod tests {
     #[test]
     fn a_release_can_have_lines_of_its_own() {
         let t = "copy = \"a.dat\"\n[GYQJ01]\ncopy = \"b.dat\"\n";
-        assert_eq!(get(t, "GYQE01").unwrap(), Source::Copy("a.dat".into()));
-        assert_eq!(get(t, "GYQJ01").unwrap(), Source::Copy("b.dat".into()));
-        assert_eq!(
-            get("copy = \"a.dat\"", "GYQJ01").unwrap(),
-            Source::Copy("a.dat".into())
-        );
+        assert_eq!(get(t, "GYQE01").unwrap(), copy("a.dat"));
+        assert_eq!(get(t, "GYQJ01").unwrap(), copy("b.dat"));
+        assert_eq!(get("copy = \"a.dat\"", "GYQJ01").unwrap(), copy("a.dat"));
     }
 
     #[test]
@@ -636,6 +928,17 @@ mod tests {
             "file = \"a\"\ncompress = 1",
             "copy = \"a\"\ncompress = false",
             "file = \"a\"\ntextures = [\"b.png\"]",
+            "file = \"a\"\npictures = [\"b.png\"]",
+            "file = \"a\"\nformat = \"CMPR\"",
+            "copy = \"a\"\npictures = [\"b.png\"]",
+            "copy = \"a\"\nformat = \"CMPR\"",
+            "copy = \"a\"\n[pictures]\nx = \"b.png\"",
+            "copy = \"a\"\n[pictures]\n1 = \"b.png\"\n01 = \"c.png\"",
+            "copy = \"a\"\n[pictures]\n1 = \"../b.png\"",
+            "[pictures]\n1 = \"b.png\"",
+            "pictures = []",
+            "pictures = [1]",
+            "pictures = [\"a.png\"]\nformat = \"PNG\"",
             "file = \"a\"\n[GYQE01]\nfile = \"b\"\nsounds = 1",
             "file = \"a\"\nGYQE01 = 1",
         ] {
@@ -660,7 +963,7 @@ mod tests {
         let a = |name: &str| Added {
             name: name.into(),
             toml: PathBuf::new(),
-            source: Source::Copy("a".into()),
+            source: copy("a"),
         };
         let build = folder("header", &[]);
         let path = write_header(&build, Some(&[])).unwrap().unwrap();
@@ -746,7 +1049,7 @@ mod tests {
         assert_eq!(
             names(&root),
             [
-                ("park".into(), Source::Copy("stadium/a.dat".into())),
+                ("park".into(), copy("stadium/a.dat")),
                 ("ui/new".into(), file)
             ]
         );
@@ -759,6 +1062,97 @@ mod tests {
         remove(&root, "ui/new").unwrap();
         remove(&root, "park").unwrap();
         assert!(names(&root).is_empty() && !root.join("added/ui").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn png(w: usize, h: usize, rgba: [u8; 4]) -> Vec<u8> {
+        gx::to_png(w, h, &rgba.repeat(w * h)).unwrap()
+    }
+
+    #[test]
+    fn pictures_become_a_texture_table() {
+        let root = folder("pictures", &[]);
+        let red = [255, 0, 0, 255];
+        fs::write(root.join("a.png"), png(20, 10, red)).unwrap();
+        fs::write(root.join("b.png"), png(8, 8, [0, 0, 255, 255])).unwrap();
+        let files = vec![root.join("a.png"), root.join("b.png")];
+        for format in FORMATS {
+            let compress = true;
+            let s = Source::Pictures {
+                files: files.clone(),
+                format,
+                compress,
+            };
+            let data = s.contents(|_| unreachable!()).unwrap();
+            assert_eq!(data.len() % 32, 0);
+            let texs = formats::parse_texture_table(&data, 0);
+            let sizes: Vec<_> = texs.iter().map(|t| (t.width, t.height, t.fmt)).collect();
+            assert_eq!(sizes, [(20, 10, format), (8, 8, format)]);
+            let gray = [gx::GX_TF_I4, gx::GX_TF_I8, gx::GX_TF_IA4, gx::GX_TF_IA8];
+            if !gray.contains(&format) {
+                let pixels = texs[0].decode_rgba(&data).unwrap();
+                assert_eq!(pixels[..4], red, "{format}");
+            }
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_picture_is_added_as_a_png() {
+        let root = folder("picture", &[]);
+        create_picture(&root, "ui/sign", &png(8, 8, [9; 4]), gx::GX_TF_CMPR).unwrap();
+        let text = fs::read_to_string(root.join("added/ui/sign.toml")).unwrap();
+        assert_eq!(text, "pictures = [\"sign.png\"]\nformat = \"CMPR\"\n");
+        assert_eq!(files_of(&root, "ui/sign").unwrap().len(), 2);
+        rename(&root, "ui/sign", "x/board").unwrap();
+        assert!(root.join("added/x/board.png").is_file());
+        // too large, and nothing stays of it
+        let wide = png(1032, 8, [9; 4]);
+        assert!(create_picture(&root, "big/one", &wide, FORMATS[0]).is_err());
+        assert!(!root.join("added/big").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_copy_takes_pictures_and_gives_them_back() {
+        let text = "# the park\ncopy = \"a.dat\" # mine\n";
+        let root = folder("copy-pictures", &[("added/f/park.toml", text)]);
+        let toml = root.join("added/f/park.toml");
+        let red = png(8, 8, [255, 0, 0, 255]);
+        set_copy_picture(&root, "f/park", "GYQE01", 3, Some(&red)).unwrap();
+        set_copy_picture(&root, "f/park", "GYQE01", 12, Some(&red)).unwrap();
+        let written = fs::read_to_string(&toml).unwrap();
+        assert!(written.starts_with(text), "{written}");
+        let list = load(&root, "GYQJ01").unwrap().unwrap();
+        let at = |f: &str| root.join("added").join("f").join(f);
+        let pictures = vec![(3, at("park.3.png")), (12, at("park.12.png"))];
+        let path = "a.dat".to_string();
+        assert_eq!(list[0].source, Source::Copy { path, pictures });
+        rename(&root, "f/park", "f/field").unwrap();
+        assert!(at("field.3.png").is_file() && at("field.12.png").is_file());
+
+        let restore = |n| set_copy_picture(&root, "f/field", "GYQE01", n, None);
+        restore(3).unwrap();
+        assert!(!at("field.3.png").exists() && restore(3).is_err());
+        restore(12).unwrap();
+        assert_eq!(fs::read_to_string(at("field.toml")).unwrap(), text);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_release_with_its_own_lines_changes_alone() {
+        let text = "copy = \"a.dat\"\n[pictures]\n1 = \"p.png\"\n\
+                    [GYQJ01]\ncopy = \"b.dat\"\n[GYQJ01.pictures]\n1 = \"p.png\"\n";
+        let root = folder(
+            "own-lines",
+            &[("added/a.toml", text), ("added/p.png", "old")],
+        );
+        let new = png(8, 8, [1; 4]);
+        set_copy_picture(&root, "a", "GYQJ01", 1, Some(&new)).unwrap();
+        assert_eq!(fs::read(root.join("added/p.png")).unwrap(), b"old");
+        assert_eq!(fs::read(root.join("added/a.1.png")).unwrap(), new);
+        set_copy_picture(&root, "a", "GYQE01", 1, None).unwrap();
+        assert!(!root.join("added/p.png").exists() && root.join("added/a.1.png").is_file());
         fs::remove_dir_all(&root).unwrap();
     }
 

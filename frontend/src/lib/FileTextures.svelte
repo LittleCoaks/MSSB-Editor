@@ -15,7 +15,16 @@
   const scroller = () => document.querySelector('main') as HTMLElement | null
 
   const cur = $derived(big === null ? null : d.textures.find(t => t.n === big) ?? null)
-  const canReplace = $derived(app.canEditFile(d.id) && (d.archive === 'ZZZZ.dat' || d.archive === 'added'))
+  // an added copy, or one made of PNGs, can't be replaced as a whole, but its pictures can
+  const canReplace = $derived(app.canEdit && (d.archive === 'ZZZZ.dat' || d.archive === 'added'))
+  // the textures of a copy that have a picture of the mod's own
+  let own = $state<number[]>([])
+  $effect(() => {
+    const id = d.id
+    void app.version
+    if (app.entries.get(id)?.tag !== 'added:copy') { own = []; return }
+    api.added(id).then(a => { if (id === d.id) own = a.pictures.map(p => p[0]) }).catch(() => {})
+  })
   // Thumbnails and the big view reload after a change, because the version goes up.
   const img = (n: number) => urls.tex(d.id, n) + '&v=' + app.version
 
@@ -31,6 +40,15 @@
     await tick()
     const m = scroller()
     if (m) m.scrollTop = scrollBack
+  }
+
+  async function restore(n: number) {
+    busy = true; note = null
+    try {
+      await api.restorePicture(d.id, n)
+      note = { text: "The game's own picture is back.", bad: false }
+      await onchanged()
+    } catch (e: any) { note = { text: e.message, bad: true } } finally { busy = false }
   }
 
   async function replace(n: number, f: File | null) {
@@ -72,11 +90,12 @@
       <code class="dim" style="font-size:11px">{d.dolphin_names[cur.n]}.png</code>
       {#if canReplace}
         <label class="btn">Replace with PNG… <input type="file" accept="image/png,.png" hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; replace(cur.n, el.files?.[0] ?? null); el.value = '' }}></label>
+        {#if own.includes(cur.n)}<button class="danger" disabled={busy} onclick={() => restore(cur.n)}>Restore original</button>{/if}
       {/if}
     </div>
     {#if note}<div class="small {note.bad ? 'warn' : note.text === 'encoding…' ? 'dim' : 'ok'}" style="margin-top:6px" title={note.detail ?? ''}>{note.text}</div>{/if}
     {#if canReplace}
-      <div class="dim small" style="margin-top:4px">The PNG is converted to this texture's format ({cur.fmt}){#if keepSize} at the PNG's own size; the file is rebuilt around it{:else} and resampled to {cur.width}×{cur.height} to fit in place{/if}.
+      <div class="dim small" style="margin-top:4px">The PNG is converted to this texture's format ({cur.fmt}) {#if keepSize}at the PNG's own size; the file is rebuilt around it{:else}and resampled to {cur.width}×{cur.height} to fit in place{/if}.
         <label style="margin-left:8px"><input type="checkbox" bind:checked={keepSize}> keep the PNG's size</label></div>
     {/if}
     <div class="checker" style="margin-top:8px;display:inline-block"><img src={img(cur.n)} alt="" style="max-width:100%;image-rendering:pixelated"></div>

@@ -94,6 +94,11 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/added/{id}", added::get_one),
     ("POST", "/api/added/{id}/rename", added::post_rename),
     ("POST", "/api/added/{id}/remove", added::post_remove),
+    (
+        "POST",
+        "/api/added/{id}/pictures/{n}/restore",
+        added::post_restore_picture,
+    ),
     // decoded media
     ("GET", "/api/thumb/{id}.png", media::get_thumb),
     ("GET", "/api/thumb/{id}", media::get_thumb),

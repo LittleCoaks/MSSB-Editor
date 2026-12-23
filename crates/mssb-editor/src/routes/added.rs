@@ -35,9 +35,14 @@ pub fn get_one(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         .get(&id)
         .ok_or_else(|| ApiError::not_found("this is not an added file"))?;
     let root = st.game.project_root().ok_or_else(|| no_game(ctx))?;
-    let copy = match &a.source {
-        Source::Copy(path) => Some(path),
-        Source::File { .. } => None,
+    let (copy, own): (_, Vec<_>) = match &a.source {
+        Source::Copy { path, pictures } => {
+            let leaf = |p: &std::path::Path| p.file_name().map(|f| f.to_string_lossy().into());
+            let named = pictures.iter().map(|(n, p)| (*n, leaf(p)));
+            let named: Vec<(usize, Option<String>)> = named.collect();
+            (Some(path), named)
+        }
+        _ => (None, Vec::new()),
     };
     let c_name = a.macro_name();
     Resp::json(&json!({
@@ -46,6 +51,8 @@ pub fn get_one(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         "header": added::HEADER,
         "copy": copy,
         "copy_id": copy.and_then(|c| st.game_file(c)).map(|e| e.id),
+        // the copy's pictures that aren't the game's: number and file
+        "pictures": own,
         "files": added::files_of(root, &a.name).map_err(bad)?,
         "used_in": added::used_in(root, &c_name),
         // how many places the last build put it in; null when it isn't in one
@@ -65,8 +72,24 @@ fn change(ctx: &Ctx, f: impl FnOnce(&mut Store) -> anyhow::Result<Option<u64>>) 
 pub fn post_added(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let form = req.form()?;
     let data = payload(&form)?;
-    let name = form.get("name").and_then(Field::text).unwrap_or("").trim();
-    change(ctx, |st| st.add_file(name, &data).map(Some))
+    let text = |key: &str| form.get(key).and_then(Field::text).unwrap_or("").trim();
+    let name = text("name");
+    if !data.starts_with(b"\x89PNG") {
+        return change(ctx, |st| st.add_file(name, &data).map(Some));
+    }
+    let format = match text("format") {
+        "" => added::FORMATS[0],
+        f => added::format_by_name(f).map_err(bad)?,
+    };
+    change(ctx, |st| st.add_picture(name, &data, format).map(Some))
+}
+
+/// Gives a copy the game's own picture again.
+pub fn post_restore_picture(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let (id, n) = (number(p)?, super::digits_param(p, "n")?);
+    change(ctx, |st| {
+        st.set_added_picture(id, n, None).map(|_| Some(id))
+    })
 }
 
 #[derive(Deserialize)]

@@ -101,6 +101,7 @@ const send = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Cont
 export interface AddedFile {
   name: string; c_name: string; header: string
   copy: string | null; copy_id: number | null
+  pictures: [number, string][]      // of a copy: the textures with a PNG of the mod's own
   files: string[]; used_in: string[]; built: number | null
 }
 interface Changed { ok: boolean; id: number | null }
@@ -172,6 +173,7 @@ export const api = {
   addFile: (fd: FormData) => j<Changed>('/api/added', { method: 'POST', body: fd }),
   copyFile: (of: number, name: string) => j<Changed>('/api/added/copy', { method: 'POST', body: JSON.stringify({ of, name }) }),
   renameAdded: (id: number, name: string) => j<Changed>(`/api/added/${id}/rename`, { method: 'POST', body: JSON.stringify({ name }) }),
+  restorePicture: (id: number, n: number) => j<Changed>(`/api/added/${id}/pictures/${n}/restore`, { method: 'POST' }),
   removeAdded: (id: number) => j<Changed>(`/api/added/${id}/remove`, { method: 'POST' }),
   restoreEntry: (id: number) => j<{ ok: boolean }>(`/api/entry/${id}/restore`, { method: 'POST' }),
   roster: () => j<{ characters: RosterEntry[] }>('/api/roster'),

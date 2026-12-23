@@ -60,8 +60,9 @@ In this order:
   - [x] Stage 1: files already in the game's format, and copies of the game's files
         ([docs/added-assets.md](docs/added-assets.md)).
   - [x] Pages for added files in the editor.
-  - [ ] Stage 2: pictures, sounds, songs and animations from PNG, WAV, MIDI and
-        glTF, and new streamed music.
+  - [x] Stage 2, pictures: added files made of PNGs, and other pictures in a copy.
+  - [ ] Stage 2, the rest: sounds, songs and animations from WAV, MIDI and glTF,
+        and new streamed music.
 
 Small things:
 

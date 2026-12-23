@@ -15,6 +15,19 @@ fn sample() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/added-logo")
 }
 
+/// The sample's picture in the game's format.
+fn logo() -> Vec<u8> {
+    let list = added::load(&sample(), "GYQE01").unwrap().unwrap();
+    list[0].source.contents(|_| unreachable!()).unwrap()
+}
+
+fn copy(path: &str) -> Source {
+    Source::Copy {
+        path: path.into(),
+        pictures: Vec::new(),
+    }
+}
+
 fn word(b: &[u8], n: usize) -> u32 {
     u32::from_be_bytes(b[n * 4..n * 4 + 4].try_into().unwrap())
 }
@@ -24,10 +37,10 @@ fn the_sample_is_what_its_picture_shows() {
     let list = added::load(&sample(), "GYQE01").unwrap().unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].macro_name(), "ADDED_ASSET_TEX_MY_LOGO");
-    let Source::File { path, .. } = &list[0].source else {
-        panic!("not a file")
+    let Source::Pictures { files, .. } = &list[0].source else {
+        panic!("not made of pictures")
     };
-    let data = fs::read(path).unwrap();
+    let data = logo();
     // one RGB5A3 texture: 256 by 128, its pixels after a 32-byte record
     let (w, h) = (256, 128);
     let half = |at: usize| u16::from_be_bytes([data[at], data[at + 1]]);
@@ -37,7 +50,7 @@ fn the_sample_is_what_its_picture_shows() {
         (h, w, 5)
     );
     assert_eq!(data.len(), 0x20 + w * h * 2);
-    let png = fs::File::open(path.with_extension("png")).unwrap();
+    let png = fs::File::open(&files[0]).unwrap();
     let mut png = png::Decoder::new(std::io::BufReader::new(png))
         .read_info()
         .unwrap();
@@ -78,7 +91,8 @@ fn added_files_go_after_the_games_own() {
 
     let out = std::env::temp_dir().join(format!("mssb-added-pack-{}", std::process::id()));
     fs::create_dir_all(&out).unwrap();
-    let logo = sample().join("added/tex/my_logo.dat");
+    let logo_dat = out.join("logo.dat");
+    fs::write(&logo_dat, logo()).unwrap();
     let add = |name: &str, source: Source| Added {
         name: name.into(),
         toml: PathBuf::new(),
@@ -89,11 +103,11 @@ fn added_files_go_after_the_games_own() {
         compress,
     };
     let list = [
-        add("copy/aram", Source::Copy(in_aram.path.clone())),
-        add("copy/packed", Source::Copy(packed.path.clone())),
-        add("copy/stored", Source::Copy(stored.path.clone())),
-        add("tex/logo", file(&logo, true)),
-        add("tex/logo_stored", file(&logo, false)),
+        add("copy/aram", copy(&in_aram.path)),
+        add("copy/packed", copy(&packed.path)),
+        add("copy/stored", copy(&stored.path)),
+        add("tex/logo", file(&logo_dat, true)),
+        add("tex/logo_stored", file(&logo_dat, false)),
     ];
     assets::check_added(&manifest, &hashes, &list).unwrap();
     let assets_dir = root.join("assets");
@@ -127,7 +141,7 @@ fn added_files_go_after_the_games_own() {
             raw[..size].to_vec()
         }
     };
-    let logo = fs::read(logo).unwrap();
+    let logo = logo();
     assert!(read("tex/logo") == logo && read("tex/logo_stored") == logo);
     for (name, a) in [
         ("copy/aram", in_aram),
@@ -151,9 +165,38 @@ fn added_files_go_after_the_games_own() {
     let check = |s: Source| assets::check_added(&manifest, &hashes, &[add("x", s)]);
     let e = check(file(&own, true)).unwrap_err().to_string();
     assert!(e.contains("copy = "), "{e}");
-    assert!(check(Source::Copy("no/such.dat".into())).is_err());
+    assert!(check(copy("no/such.dat")).is_err());
     assert!(check(file(&out.join("gone.dat"), true)).is_err());
     fs::remove_dir_all(&out).unwrap();
+}
+
+/// What Build packs for `zz_test/park`, which has to be `want`: the files the pages show and
+/// the ones the game gets are made in two places.
+fn pack_one(root: &Path, want: &[u8]) -> Vec<u8> {
+    let orig = root.join("orig/GYQE01");
+    let disc = fs::read_to_string(orig.join("disc_path.txt")).unwrap();
+    let list = added::load(root, "GYQE01").unwrap().unwrap();
+    let list: Vec<_> = list
+        .into_iter()
+        .filter(|a| a.name == "zz_test/park")
+        .collect();
+    let out = std::env::temp_dir().join(format!("mssb-added-one-{}", std::process::id()));
+    assets::pack_with(
+        Path::new(disc.trim()),
+        &root.join("config/GYQE01/assets.txt"),
+        &root.join("assets"),
+        &orig.join("assets.sha1"),
+        &out,
+        &list,
+    )
+    .unwrap();
+    let r = added::read_records(&out).unwrap()["zz_test/park"];
+    let patch = assets::read_patch(&out.join("zzzz.patch")).unwrap();
+    let raw = &patch.iter().find(|p| p.0 == word(&r, 2) as u64).unwrap().1;
+    fs::remove_dir_all(&out).unwrap();
+    assert_eq!(word(&r, 1) >> 28, 4);
+    let raw = &raw[..word(&r, 3) as usize];
+    lzss::decompress(raw, word(&r, 0) & 0xFF, word(&r, 0) >> 8, want.len()).unwrap()
 }
 
 /// Adds, copies, replaces, renames and removes files through the open game, as the pages do.
@@ -167,7 +210,7 @@ fn added_files_are_entries_like_the_games_own() {
     let had_folder = root.join(added::FOLDER).is_dir();
     let mut st = Store::open(None, None, Some(Game::open_project(&root, None))).unwrap();
     let before = st.entries.len();
-    let logo = fs::read(sample().join("added/tex/my_logo.dat")).unwrap();
+    let logo = logo();
 
     let id = st.add_file("zz_test/logo", &logo).unwrap();
     let e = st.get(&id.to_string()).unwrap();
@@ -191,6 +234,37 @@ fn added_files_are_entries_like_the_games_own() {
     let copy = st.add_copy("zz_test/park", park.id).unwrap();
     assert!(*st.data(st.get(&copy.to_string()).unwrap()).unwrap() == own);
     assert!(st.replace_added(copy, &logo).is_err());
+
+    // a picture of the copy's own, and the game's again
+    let sign = mssb_core::gx::to_png(8, 8, &[255, 0, 0, 255].repeat(64)).unwrap();
+    let content = |st: &Store, id: u64| st.data(st.get(&id.to_string()).unwrap()).unwrap();
+    st.set_added_picture(copy, 5, Some(&sign)).unwrap();
+    let changed = content(&st, copy);
+    let red = |data: &[u8]| {
+        let fi = mssb_core::formats::identify(data).unwrap();
+        let t = fi.all_textures()[5].1;
+        (
+            t.width,
+            t.decode_rgba(data).unwrap()[..4] == [255, 0, 0, 255],
+        )
+    };
+    assert_eq!(red(&changed), (8, true));
+    let packed = pack_one(&root, &changed);
+    assert!(packed == *changed);
+    st.set_added_picture(copy, 5, None).unwrap();
+    assert!(*content(&st, copy) == own);
+
+    // a file made of a PNG
+    let cmpr = added::format_by_name("CMPR").unwrap();
+    let made = st.add_picture("zz_test/sign", &sign, cmpr).unwrap();
+    assert_eq!(st.get(&made.to_string()).unwrap().ntex, 1);
+    let was = content(&st, made);
+    let blue = mssb_core::gx::to_png(8, 8, &[0, 0, 255, 255].repeat(64)).unwrap();
+    st.set_added_picture(made, 0, Some(&blue)).unwrap();
+    assert!(content(&st, made) != was);
+    assert!(st.set_added_picture(made, 0, None).is_err());
+    assert!(st.replace_added(made, &logo).is_err());
+    st.remove_added(made).unwrap();
     assert!(st.add_copy("zz_test/again", id).is_err());
     let again = st.add_copy("zz_test/again", copy).unwrap();
 

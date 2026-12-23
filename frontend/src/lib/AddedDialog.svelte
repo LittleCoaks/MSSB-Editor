@@ -5,7 +5,7 @@
   let { title, action, name = '', pick = false, onsave, onclose }: {
     title: string; action: string; name?: string
     pick?: boolean                                      // also asks for the file
-    onsave: (name: string, file: File | null) => Promise<void>; onclose: () => void
+    onsave: (name: string, file: File | null, format: string) => Promise<void>; onclose: () => void
   } = $props()
 
   // svelte-ignore state_referenced_locally
@@ -16,6 +16,21 @@
   let box: HTMLInputElement | undefined = $state()
   $effect(() => { box?.focus(); box?.select() })
 
+  const FORMATS = [
+    ['RGB5A3', 'good for most pictures'],
+    ['CMPR', 'a quarter of the size, less exact'],
+    ['RGBA8', 'exact, twice the size'],
+    ['RGB565', 'finer colours, nothing see-through'],
+    ['C8', '256 colours, half the size'],
+    ['C4', '16 colours, a quarter of the size'],
+    ['IA8', 'greys, fully see-through'],
+    ['IA4', 'few greys, half the size'],
+    ['I8', 'brightness only, half the size'],
+    ['I4', 'brightness only, a quarter of the size'],
+  ]
+  let format = $state('RGB5A3')
+  const picture = $derived(!!file && /\.png$/i.test(file.name))
+
   const clean = $derived(value.trim())
   function choose(f: File | null) {
     file = f
@@ -25,7 +40,7 @@
   async function save(e: Event) {
     e.preventDefault()
     busy = true; error = ''
-    try { await onsave(clean, file) } catch (x: any) { error = x.message } finally { busy = false }
+    try { await onsave(clean, file, picture ? format : '') } catch (x: any) { error = x.message } finally { busy = false }
   }
 </script>
 
@@ -38,8 +53,13 @@
     {#if pick}
       <div class="row">
         <label class="btn">Choose a file… <input type="file" hidden onchange={e => choose((e.target as HTMLInputElement).files?.[0] ?? null)}></label>
-        <span class="small" class:dim={!file}>{file ? file.name : "It has to be in the game's own format, like the files here."}</span>
+        <span class="small" class:dim={!file}>{file ? file.name : "A PNG picture, or a file in the game's own format."}</span>
       </div>
+      {#if picture}
+        <label class="name">Stored as
+          <select bind:value={format}>{#each FORMATS as [f, about]}<option value={f}>{f}: {about}</option>{/each}</select>
+        </label>
+      {/if}
     {/if}
     <label class="name">Name <input type="text" bind:this={box} bind:value placeholder="tex/my_logo" spellcheck="false" autocomplete="off"></label>
     <p class="dim small">
@@ -59,7 +79,7 @@
   .dialog { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; width: min(480px, calc(100vw - 40px)); }
   h2 { margin: 0 0 14px; font-size: 16px; }
   .name { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
-  .name input { flex: 1; }
+  .name input, .name select { flex: 1; min-width: 0; }
   p { margin: 8px 0 0; overflow-wrap: anywhere; }
   .buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 </style>

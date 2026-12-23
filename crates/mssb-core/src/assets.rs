@@ -438,14 +438,22 @@ pub fn check_added(manifest: &Path, hashes: &Path, files: &[Added]) -> Result<()
     for a in files {
         let shown = format!("{}/{}.toml", added::FOLDER, a.name);
         match &a.source {
-            Source::Copy(path) => {
+            Source::Copy { path, pictures } => {
                 if m.assets.iter().any(|x| &x.path == path) {
+                    for (_, png) in pictures {
+                        added::check_png(png).with_context(|| shown.clone())?;
+                    }
                     continue;
                 }
                 if vanilla.contains_key(path) {
                     bail!("{shown}: {path} is a file of its own on the disc, which can't be copied yet");
                 }
                 bail!("{shown}: the game has no file {path}");
+            }
+            Source::Pictures { files, .. } => {
+                for png in files {
+                    added::check_png(png).with_context(|| shown.clone())?;
+                }
             }
             Source::File { path, .. } => {
                 let data = fs::read(path)
@@ -668,25 +676,52 @@ fn write_pack(
     if !files.is_empty() {
         let mut arc = ArchiveReader::open(disc)?;
         for a in files {
-            let (mut blob, size, disc_size, lookback, repeat) = match &a.source {
-                Source::Copy(path) => {
+            let of = match &a.source {
+                Source::Copy { path, .. } => {
                     let o = m.assets.iter().find(|x| &x.path == path);
-                    let o = o.with_context(|| format!("the game has no file {path}"))?;
-                    let raw = arc.read(o.offset, o.disc_size)?;
+                    Some(o.with_context(|| format!("the game has no file {path}"))?)
+                }
+                _ => None,
+            };
+            let raw = match of {
+                Some(o) => arc.read(o.offset, o.disc_size)?,
+                None => Vec::new(),
+            };
+            let as_it_is =
+                |s: &Source| matches!(s, Source::Copy { pictures, .. } if pictures.is_empty());
+            let (mut blob, size, disc_size, lookback, repeat) = match of {
+                Some(o) if as_it_is(&a.source) => {
                     (raw, o.flags_size, o.disc_size, o.lookback, o.repeat)
                 }
-                Source::File { path, compress } => {
+                _ => {
+                    let data = a.source.contents(|_| match of {
+                        Some(o) if o.compressed() => {
+                            lzss::decompress(&raw, o.lookback, o.repeat, o.size())
+                        }
+                        Some(o) => Ok(raw.get(..o.size()).unwrap_or(&raw).to_vec()),
+                        None => Ok(Vec::new()),
+                    });
                     let data =
-                        fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+                        data.with_context(|| format!("{}/{}.toml", added::FOLDER, a.name))?;
+                    if data.len() > SIZE_MASK as usize {
+                        bail!("{} is too large ({} bytes)", a.name, data.len());
+                    }
                     let size = data.len() as u32;
-                    if *compress {
-                        let (look, rep) = (added::LOOKBACK, added::REPEAT);
-                        let mut z = lzss::compress_with(&data, look, rep);
-                        z.resize(align(z.len() as u64, 32) as usize, 0);
-                        let n = z.len() as u32;
-                        (z, FLAG_COMPRESSED | size, n, look, rep)
-                    } else {
-                        (data, size, size, 0, 0)
+                    let settings = match (&a.source, of) {
+                        (_, Some(o)) => o.compressed().then_some((o.lookback, o.repeat)),
+                        (Source::File { compress, .. } | Source::Pictures { compress, .. }, _) => {
+                            compress.then_some((added::LOOKBACK, added::REPEAT))
+                        }
+                        _ => None,
+                    };
+                    match settings {
+                        Some((look, rep)) => {
+                            let mut z = lzss::compress_with(&data, look, rep);
+                            z.resize(align(z.len() as u64, 32) as usize, 0);
+                            let n = z.len() as u32;
+                            (z, FLAG_COMPRESSED | size, n, look, rep)
+                        }
+                        None => (data, size, size, 0, 0),
                     }
                 }
             };

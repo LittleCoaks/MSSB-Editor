@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use mssb_core::buffers;
 use mssb_core::copies::{copies_of, in_aram};
+use mssb_core::gx::to_png;
+use mssb_core::image::{read_png, resize as resize_image};
 use mssb_core::index::Entry;
 use mssb_core::project::{editor_for, Replaced};
 use mssb_core::resident;
@@ -265,7 +267,22 @@ pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
         replace_texture(&original, &fi, n as i64, &image, resize)
             .map_err(|e| ApiError::bad(format!("{e:#}")))?
     };
-    let r = replace_all(ctx, st, id, &data)?;
+    let r = if st.added_has_pngs(id) {
+        // the folder keeps the PNG, at the size the texture gets
+        let png = if resize {
+            image
+        } else {
+            let (w, h, rgba) = read_png(&image)?;
+            let rgba = resize_image(&rgba, w, h, info.width, info.height)?;
+            to_png(info.width, info.height, &rgba)?
+        };
+        let r = st.set_added_picture(id, n, Some(&png));
+        new_thumbs(st, &[id]);
+        ctx.invalidate();
+        Replaced::Project(r?)
+    } else {
+        replace_all(ctx, st, id, &data)?
+    };
     // Python: {**r, "texture": info.as_dict()}
     let mut out = match serde_json::to_value(r)? {
         Value::Object(m) => m,

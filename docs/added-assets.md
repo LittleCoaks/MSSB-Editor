@@ -8,18 +8,24 @@ it. The game's own files keep their places.
 
 ## Add a file
 
-In the editor, **All files** has **Add a file…**, for a file already in the game's
-format. **Make a copy…** on the page of one of the game's files adds a second file
-like it. Added files are in the `added` folder there. Each has a page with its C
-name, the places your code uses it, and Replace, Rename and Remove. Commit the
-folder's `added/` with your code.
+In the editor, **All files** has **Add a file…**, for a PNG picture or a file
+already in the game's format. **Make a copy…** on the page of one of the game's
+files adds a second file like it, and you can replace the pictures in the copy.
+Added files are in the `added` folder there. Each has a page with its C name, the
+places your code uses it, and Rename and Remove. Commit the folder's `added/` with
+your code.
 
 The editor writes the files below, and you can also write them yourself.
 
 ### By hand
 
 Put a description in the folder's `added/` and commit it. Its path is the file's
-name: `added/tex/my_logo.toml` adds `tex/my_logo`. It has one of these lines:
+name: `added/tex/my_logo.toml` adds `tex/my_logo`. It says one of these:
+
+```toml
+pictures = ["my_logo.png"]           # beside the description
+format = "CMPR"                      # how to store them; RGB5A3 without this line
+```
 
 ```toml
 file = "my_logo.dat"                 # beside the description, already in the game's format
@@ -27,7 +33,16 @@ file = "my_logo.dat"                 # beside the description, already in the ga
 
 ```toml
 copy = "stadium/mario_stadium.dat"   # one of the game's files, by its path in assets/
+
+[pictures]                           # only if you change any
+12 = "sign.png"                      # a texture's number on the file's page, and a PNG
 ```
+
+- `pictures` makes a texture table, as the game's own picture files are, with the
+  PNGs in the order of the list. A side can be up to 1,024 pixels. The formats are
+  RGB5A3, CMPR, RGBA8, RGB565, C8, C4, IA8, IA4, I8 and I4.
+- A picture in a copy keeps the format of the one it replaces and takes the size
+  of the PNG.
 
 - A copy is taken from your disc image when you build, as the original has it.
   Your changes in `assets/` are not in it. Use `copy` for the game's own files, so
@@ -35,7 +50,7 @@ copy = "stadium/mario_stadium.dat"   # one of the game's files, by its path in a
   same as one of them.
 - Names have letters, digits, `_` and `-`, with `/` between folders. Two names
   that would be the same in C, such as `my-logo` and `my_logo`, are refused.
-- `compress = false` under a `file` stores it uncompressed, for code that streams
+- `compress = false` under `file` or `pictures` stores it uncompressed, for code that streams
   it from the disc.
 - Both releases of the game use the same lines. A table such as `[GYQJ01]` holds
   different ones for that release.
@@ -101,8 +116,8 @@ find added files. Build with the editor or `mssbtool decomp build`.
 
 ## Planned
 
-- **Stage 2:** make added files from PNG, WAV, MIDI and glTF, change pictures in a
-  copy, and add streamed music, which is separate files on the disc.
+- **The rest of stage 2:** make added files from WAV, MIDI and glTF, and add
+  streamed music, which is separate files on the disc.
 - **Stage 3, after v1.0:** new stadiums and characters. They need new rows in many
   of the code's tables, and a new character changes the save's layout. mssb-dtk's
   [Getting started](https://github.com/ProjectRio/mssb-dtk/blob/main/docs/getting_started.md#adding-a-character-or-a-stadium-what-the-compiler-will-point-to)

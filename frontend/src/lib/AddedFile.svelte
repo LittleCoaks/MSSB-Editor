@@ -58,7 +58,7 @@
       <p class="dim small">No code uses it yet, so nothing loads it. Build still packs it.</p>
     {/if}
     {#if a.copy}
-      <p class="dim small">A copy of {#if a.copy_id !== null}<a href={to('file', a.copy_id)}>{a.copy}</a>{:else}{a.copy}{/if}, taken from your disc when you build. Your changes to that file are not in it.</p>
+      <p class="dim small">A copy of {#if a.copy_id !== null}<a href={to('file', a.copy_id)}>{a.copy}</a>{:else}{a.copy}{/if}, taken from your disc when you build. Your changes to that file are not in it. The pictures below can be changed for the copy alone.</p>
     {/if}
     <div class="row">
       <button onclick={() => renaming = true}>Rename…</button>
