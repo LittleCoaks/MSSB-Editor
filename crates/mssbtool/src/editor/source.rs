@@ -43,7 +43,15 @@ fn write_index(index: &SourceIndex, dest: &Path) -> Result<usize> {
         }
         out.push_str(&serde_json::to_string(sym)?);
     }
-    out.push_str("\n]}\n");
+    out.push_str("\n],\"structs\":{\n");
+    for (i, (name, s)) in index.structs.iter().enumerate() {
+        if i > 0 {
+            out.push_str(",\n");
+        }
+        let name = serde_json::to_string(name)?;
+        out.push_str(&format!("{name}:{}", serde_json::to_string(s)?));
+    }
+    out.push_str("\n}}\n");
     if let Some(dir) = dest.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -61,6 +69,7 @@ pub fn update_source_index(folder: PathBuf) -> Result<()> {
 }
 
 fn update_one(folder: &Path, commit: String, key: &str) -> Result<()> {
+    let old = srcindex::load(key)?;
     let index = SourceIndex::build(folder, commit, key)?;
     let dest = srcindex::path(key);
     let bytes = write_index(&index, &dest)?;
@@ -78,5 +87,32 @@ fn update_one(folder: &Path, commit: String, key: &str) -> Result<()> {
         index.symbols.len(),
         folder.display()
     );
+    if !old.symbols.is_empty() {
+        report(&srcindex::compare(&old, &index), key);
+    }
     Ok(())
+}
+
+/// Says which tables the new index takes out of editing. A cleanup in the decomp can do that
+/// without anyone noticing.
+fn report(m: &srcindex::Moves, key: &str) {
+    let list = |what: &str, names: &[String]| {
+        if !names.is_empty() {
+            println!("{key}: {} {what}: {}", names.len(), names.join(", "));
+        }
+    };
+    let renamed: Vec<String> = m
+        .renamed
+        .iter()
+        .map(|(a, b)| format!("{a} -> {b}"))
+        .collect();
+    list("renamed", &renamed);
+    println!(
+        "{key}: {} tables can be edited that couldn't before",
+        m.gained.len()
+    );
+    list("CAN'T BE EDITED ANY MORE", &m.lost);
+    if m.lost.is_empty() {
+        println!("{key}: no table was lost");
+    }
 }

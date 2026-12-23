@@ -86,6 +86,12 @@ shows how many bytes it uses and how many it can have. The game stores text as
 Shift-JIS, so a Japanese character takes two bytes. What is left of a string's
 place is filled with zeros.
 
+A table of C structs has a row for each struct and a column for each of its
+fields, such as `pos.x` or `bonus[1]`. `cstruct.rs` works out where the fields
+are from the decomp's declarations. Pointers are left out. A field the source
+sets with a name or a macro is shown and can't be changed. In a folder that
+declares the struct in another way than the index, the whole table can't be.
+
 On an extracted game a saved table is written into `main.dol` or its REL, and
 the original bytes are kept for Restore. In a decomp folder the numbers are
 rewritten in the C source, leaving the rest of the file alone; a table whose
@@ -102,7 +108,9 @@ says so above the table when the folder is open as the Japanese release, or when
 another release has been extracted into it too.
 
 To refresh the index from a decomp checkout, run
-`mssbtool editor update-source-index`.
+`mssbtool editor update-source-index`. It lists the tables that could be edited
+in a decomp folder with the old index and can't with the new one, so check that
+list before committing: a cleanup in the decomp can take a table away.
 
 ## Setup: choosing the game
 

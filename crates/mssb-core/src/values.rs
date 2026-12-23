@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::chars;
+use crate::cstruct::{self, FileDecls, Shape, POINTER};
 use crate::ctable::{self, Cell, Literal};
 use crate::ctext;
 use crate::cver;
@@ -29,7 +30,7 @@ use crate::edit::{self, edit_error, Editor, Ref};
 use crate::game::Game;
 use crate::index::{self, Binary};
 use crate::layout::Layout;
-use crate::srcindex::{self, SourceIndex, Symbol, Use};
+use crate::srcindex::{self, SourceIndex, Symbol, Use, HEADER_DIRS};
 use crate::stadiums;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -279,7 +280,7 @@ pub struct Table {
     /// Row by row: numbers, null for one JSON has no word for, or strings.
     pub values: Vec<Value>,
     pub original: Vec<Value>,
-    /// The most bytes each string takes. Empty for a table of numbers.
+    /// The most bytes each string takes, 0 for a number. Empty for a table of numbers.
     pub room: Vec<usize>,
     /// Elements that can be seen but not changed.
     pub locked: Vec<usize>,
@@ -308,16 +309,49 @@ pub struct FileUse {
 /// A symbol that can be shown as numbers or strings.
 struct Spec<'a> {
     sym: &'a Symbol,
-    kind: Kind,
     ty: &'a str,
-    /// The shape of its cells. A string is one cell, so its length isn't here.
+    /// The shape of its elements. A string is one element, so its length isn't here.
     dims: Vec<usize>,
+    /// What each element holds, and how many bytes one takes.
+    fields: Vec<FieldKind>,
+    stride: usize,
+    /// How the source nests a struct's values.
+    shape: Option<Shape>,
     curated: Option<&'static Curated>,
 }
 
+/// One value of a table's element. A plain table has one without a name.
+struct FieldKind {
+    name: String,
+    kind: Kind,
+    at: usize,
+    /// Its place among all the struct's values, pointers included.
+    index: usize,
+}
+
 impl Spec<'_> {
-    fn count(&self) -> usize {
+    fn elements(&self) -> usize {
         self.dims.iter().product::<usize>()
+    }
+
+    /// The number of cells.
+    fn count(&self) -> usize {
+        self.elements() * self.fields.len()
+    }
+
+    fn field(&self, cell: usize) -> &FieldKind {
+        &self.fields[cell % self.fields.len()]
+    }
+
+    fn kind(&self, cell: usize) -> Kind {
+        self.field(cell).kind
+    }
+
+    /// Where a cell's bytes are in the table.
+    fn at(&self, cell: usize) -> std::ops::Range<usize> {
+        let f = self.field(cell);
+        let at = cell / self.fields.len() * self.stride + f.at;
+        at..at + f.kind.size()
     }
 
     fn key(&self) -> String {
@@ -326,7 +360,7 @@ impl Spec<'_> {
     }
 
     fn bytes(&self) -> usize {
-        self.count() * self.kind.size()
+        self.elements() * self.stride
     }
 
     fn address(&self) -> Ref {
@@ -338,15 +372,15 @@ impl Spec<'_> {
     }
 
     fn decode(&self, b: &[u8]) -> Vec<Val> {
-        b.chunks_exact(self.kind.size())
-            .map(|c| self.kind.read(c))
+        (0..self.count())
+            .map(|i| self.kind(i).read(&b[self.at(i)]))
             .collect()
     }
 
     fn info(&self, changed: bool) -> TableInfo {
         let c = self.curated;
         let mut dims = self.dims.clone();
-        if let Kind::Text(n) = self.kind {
+        if let (None, Kind::Text(n)) = (&self.shape, self.kind(0)) {
             dims.push(n);
         }
         TableInfo {
@@ -374,7 +408,8 @@ impl Spec<'_> {
         if let Some(c) = self.curated {
             let cols_n = match &c.cols {
                 Labels::List(v) => v.len(),
-                _ if matches!(self.kind, Kind::Text(_)) => 1,
+                _ if self.shape.is_some() => self.fields.len(),
+                _ if matches!(self.kind(0), Kind::Text(_)) => 1,
                 _ => self.dims.last().copied().unwrap_or(1),
             };
             return (
@@ -392,7 +427,15 @@ impl Spec<'_> {
             parts.reverse();
             parts.join(", ")
         };
-        match (self.kind, self.dims.as_slice()) {
+        if self.shape.is_some() {
+            let names = self.fields.iter().map(|f| f.name.clone()).collect();
+            // one struct on its own reads better as a list of its fields
+            return match self.elements() {
+                1 => (names, vec!["Value".into()]),
+                n => ((0..n).map(|i| row(&self.dims, i)).collect(), names),
+            };
+        }
+        match (self.kind(0), self.dims.as_slice()) {
             (Kind::Text(_), lead) => ((0..n).map(|i| row(lead, i)).collect(), vec!["Text".into()]),
             (_, []) => (vec![String::new()], vec!["Value".into()]),
             (_, [n]) => (numbers(*n), vec!["Value".into()]),
@@ -426,7 +469,7 @@ fn is_bss(s: &Symbol) -> bool {
 }
 
 /// The spec of a symbol, when its type is known and it fits its place.
-fn spec(sym: &Symbol) -> Option<Spec<'_>> {
+fn spec<'a>(ix: &'a SourceIndex, sym: &'a Symbol) -> Option<Spec<'a>> {
     if is_bss(sym) {
         return None;
     }
@@ -436,7 +479,48 @@ fn spec(sym: &Symbol) -> Option<Spec<'_>> {
     let ty = curated.and_then(|c| c.ty.as_deref());
     let dims = curated.and_then(|c| c.dims.clone());
     // the shape written by hand is the American table's; another release's can be smaller
-    shaped(sym, curated, ty, dims).or_else(|| shaped(sym, curated, None, None))
+    shaped(sym, curated, ty, dims)
+        .or_else(|| shaped(sym, curated, None, None))
+        .or_else(|| records(ix, sym, curated))
+}
+
+/// The spec of a table of structs. A pointer's value means nothing outside the running game,
+/// so it isn't shown.
+fn records<'a>(
+    ix: &'a SourceIndex,
+    sym: &'a Symbol,
+    curated: Option<&'static Curated>,
+) -> Option<Spec<'a>> {
+    let name = sym.record.as_deref()?;
+    let (all, shape) = cstruct::leaves(&ix.structs, name)?;
+    let fields: Vec<FieldKind> = all
+        .into_iter()
+        .enumerate()
+        .filter(|(_, l)| l.ty != POINTER)
+        .filter_map(|(index, l)| {
+            let kind = match l.text {
+                Some(n) => Kind::Text(n),
+                None if l.ty == "char" => Kind::Num(Num::parse("s8")?),
+                None => Kind::Num(Num::parse(&l.ty)?),
+            };
+            Some(FieldKind {
+                name: l.name,
+                kind,
+                at: l.at as usize,
+                index,
+            })
+        })
+        .collect();
+    let s = Spec {
+        sym,
+        ty: name.split('@').next()?.trim_start_matches("struct "),
+        dims: sym.dims.clone(),
+        fields,
+        stride: ix.structs.get(name)?.size as usize,
+        shape: Some(shape),
+        curated,
+    };
+    (s.count() > 0 && s.bytes() as u64 <= sym.size).then_some(s)
 }
 
 fn shaped<'a>(
@@ -458,16 +542,23 @@ fn shaped<'a>(
     };
     let s = Spec {
         sym,
-        kind,
         ty,
         dims,
+        stride: kind.size(),
+        fields: vec![FieldKind {
+            name: String::new(),
+            kind,
+            at: 0,
+            index: 0,
+        }],
+        shape: None,
         curated,
     };
     (s.count() > 0 && s.bytes() as u64 <= sym.size).then_some(s)
 }
 
 fn all_specs(ix: &SourceIndex) -> impl Iterator<Item = Spec<'_>> {
-    ix.symbols.iter().filter_map(spec)
+    ix.symbols.iter().filter_map(|s| spec(ix, s))
 }
 
 fn find<'a>(ix: &'a SourceIndex, key: &str) -> Result<Spec<'a>> {
@@ -477,7 +568,7 @@ fn find<'a>(ix: &'a SourceIndex, key: &str) -> Result<Spec<'a>> {
             .iter()
             .find(|s| s.addr == r.addr && s.module == r.module && s.section == r.section)
     })
-    .and_then(spec)
+    .and_then(|s| spec(ix, s))
     .ok_or_else(|| anyhow!("table \"{key}\" is not in the game"))
 }
 
@@ -530,9 +621,7 @@ type SourceCache = HashMap<(PathBuf, i64), (Stamp, Arc<Source>)>;
 
 static SOURCES: LazyLock<Mutex<SourceCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn source(path: &Path, version: i64) -> Result<Arc<Source>> {
-    let m = fs::metadata(path)?;
-    let stamp = (m.modified().ok(), m.len());
+fn source(path: &Path, stamp: Stamp, version: i64) -> Result<Arc<Source>> {
     let mut cache = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
     let key = (path.to_path_buf(), version);
     if let Some((s, src)) = cache.get(&key) {
@@ -548,19 +637,72 @@ fn source(path: &Path, version: i64) -> Result<Arc<Source>> {
     Ok(src)
 }
 
+type DeclCache = HashMap<(PathBuf, i64), (Stamp, Arc<FileDecls>)>;
+
+static DECLS: LazyLock<Mutex<DeclCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The declarations of one file, read again only when it changes on disk.
+fn declarations(path: &Path, stamp: Stamp, version: i64) -> Result<Arc<FileDecls>> {
+    let mut cache = DECLS.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (path.to_path_buf(), version);
+    if let Some((s, d)) = cache.get(&key) {
+        if *s == stamp {
+            return Ok(d.clone());
+        }
+    }
+    let text = String::from_utf8_lossy(&fs::read(path)?).into_owned();
+    let d = Arc::new(FileDecls::scan(&ctable::blank(&cver::active(
+        &text, version,
+    ))));
+    cache.insert(key, (stamp, d.clone()));
+    Ok(d)
+}
+
+/// The folder the last request was about.
+struct LastTree {
+    version: i64,
+    files: Vec<(PathBuf, Stamp)>,
+    tree: Arc<Tree>,
+}
+
+static LAST_TREE: Mutex<Option<LastTree>> = Mutex::new(None);
+
 /// The C files of a decomp folder, and which of them define each name.
 struct Tree {
     root: PathBuf,
+    /// The structs its headers and C files declare.
+    decls: cstruct::Decls,
     by_name: HashMap<String, Vec<Arc<Source>>>,
 }
 
 impl Tree {
-    fn open(root: &Path, version: i64) -> Tree {
+    /// The folder as it is now. It is put together again only when a file has changed.
+    fn open(root: &Path, version: i64) -> Arc<Tree> {
         let mut files = Vec::new();
-        walk(&root.join("src"), &mut files);
+        walk(&root.join("src"), "c", &mut files);
+        let mut decls = cstruct::Decls::default();
+        let mut headers = files.clone();
+        for dir in HEADER_DIRS {
+            walk(&root.join(dir), "h", &mut headers);
+        }
+        let mut last = LAST_TREE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = last.as_ref() {
+            if l.version == version && l.tree.root == root && l.files == headers {
+                return l.tree.clone();
+            }
+        }
+        for (f, stamp) in &headers {
+            let decl = declarations(f, *stamp, version);
+            if let (Ok(d), Ok(rel)) = (decl, f.strip_prefix(root)) {
+                decls.add(&rel.to_string_lossy().replace('\\', "/"), d);
+            }
+        }
         let mut by_name: HashMap<String, Vec<Arc<Source>>> = HashMap::new();
         // a file that isn't UTF-8 can't be edited safely, so its tables count as not there
-        for src in files.iter().filter_map(|f| source(f, version).ok()) {
+        for src in files
+            .iter()
+            .filter_map(|(f, s)| source(f, *s, version).ok())
+        {
             for name in src.text.names() {
                 by_name
                     .entry(name.to_string())
@@ -568,10 +710,44 @@ impl Tree {
                     .push(src.clone());
             }
         }
-        Tree {
+        let tree = Arc::new(Tree {
             root: root.to_path_buf(),
+            decls,
             by_name,
-        }
+        });
+        *last = Some(LastTree {
+            version,
+            files: headers,
+            tree: tree.clone(),
+        });
+        tree
+    }
+
+    /// The number type the source gives a table, by its own name or another one for it.
+    fn number_type(&self, src: &Source, name: &str) -> Option<&'static str> {
+        src.text.number_type(name).or_else(|| {
+            let ty = src.text.record_type(name)?;
+            let none = HashMap::new();
+            self.decls
+                .number(&ty, &self.rel(src), &none)
+                .map(|(t, _)| t)
+        })
+    }
+
+    fn rel(&self, src: &Source) -> String {
+        let file = src.path.strip_prefix(&self.root).unwrap_or(&src.path);
+        file.to_string_lossy().replace('\\', "/")
+    }
+
+    /// Whether the folder declares a struct of the index, and the structs in it, the same way.
+    fn same_struct(&self, ix: &SourceIndex, name: &str, file: &str) -> bool {
+        let Some(s) = ix.structs.get(name) else {
+            return false;
+        };
+        // a struct written inside another is part of that one's text
+        let same = name.contains('#') || self.decls.text(name, file) == Some(s.text.as_str());
+        let mut inner = s.fields.iter().filter(|f| ix.structs.contains_key(&f.ty));
+        same && inner.all(|f| self.same_struct(ix, &f.ty, file))
     }
 
     /// The file defining the table: the one the index names, or the only one that has it.
@@ -583,13 +759,27 @@ impl Tree {
     }
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
-    for p in rd.flatten().map(|e| e.path()) {
-        if p.is_dir() {
-            walk(&p, out);
-        } else if p.extension().is_some_and(|x| x == "c") {
-            out.push(p);
+/// The files below a folder, with what tells whether one has changed. The folder's own
+/// listing has both, which is much faster than asking for each file.
+fn walk(dir: &Path, ext: &str, out: &mut Vec<(PathBuf, Stamp)>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut all: Vec<_> = rd.flatten().collect();
+    all.sort_by_key(|e| e.path());
+    for e in all {
+        let p = e.path();
+        let linked = e.file_type().is_ok_and(|t| t.is_symlink());
+        let m = if linked {
+            fs::metadata(&p)
+        } else {
+            e.metadata()
+        };
+        let Ok(m) = m else { continue };
+        if m.is_dir() {
+            walk(&p, ext, out);
+        } else if p.extension().is_some_and(|x| x == ext) {
+            out.push((p, (m.modified().ok(), m.len())));
         }
     }
 }
@@ -625,7 +815,7 @@ pub struct Values<'a> {
     ix: Arc<SourceIndex>,
     /// The executables. A decomp folder's are the originals from the disc.
     bins: Vec<Binary>,
-    tree: Option<Tree>,
+    tree: Option<Arc<Tree>>,
     originals: BTreeMap<String, Vec<u8>>,
     ok: bool,
 }
@@ -722,82 +912,7 @@ impl<'a> Values<'a> {
                 shared: BTreeMap::new(),
             });
         };
-        // the disc's executables hold the original; the source holds what will be built
-        let mut out = Cells {
-            now: now.clone(),
-            original: now,
-            locked: Vec::new(),
-            why_not: None,
-            shared: BTreeMap::new(),
-        };
-        let Some(src) = tree.find(s.sym) else {
-            out.why_not = Some(
-                "This folder's source doesn't define this table, or defines it more than once, \
-                 so it can't be changed here."
-                    .into(),
-            );
-            return Ok(out);
-        };
-        // a folder made from another commit can store the same bytes as another type, and
-        // its numbers then mean something else
-        if s.sym.ty.is_some() && src.text.number_type(&s.sym.name) != s.sym.ty.as_deref() {
-            out.why_not = Some(
-                "This folder's source is from another version of the decomp and writes this \
-                 table in another form, so it can't be changed here."
-                    .into(),
-            );
-            return Ok(out);
-        }
-        let cells = match src.text.read(&s.sym.name, &s.dims) {
-            Ok(c) => c,
-            Err(e) => {
-                out.why_not = Some(format!("This table can't be changed here: {e}."));
-                return Ok(out);
-            }
-        };
-        // one macro or string can stand for many elements, and then what follows it isn't
-        // where it seems to be. The table comes up short in that case.
-        let plain = match s.kind {
-            Kind::Num(_) => "The source doesn't write this table as plain numbers.",
-            Kind::Text(_) => "The source doesn't write this table as plain text.",
-        };
-        let fits = |c: &Cell| match (s.kind, c) {
-            (_, Cell::Missing) | (Kind::Num(_), Cell::Number(_)) => true,
-            (Kind::Text(n), Cell::Text(_, b)) => b.len() <= n,
-            _ => false,
-        };
-        if !cells.iter().all(fits) && cells.contains(&Cell::Missing) {
-            out.why_not = Some(plain.into());
-            return Ok(out);
-        }
-        for (i, c) in cells.iter().enumerate() {
-            if let Cell::Number(Literal { at, .. }) | Cell::Text(at, _) = c {
-                for word in src.text.shared(at.start) {
-                    *out.shared.entry(word).or_default() += 1;
-                }
-            }
-            let mut b = vec![0; s.kind.size()];
-            match (s.kind, c) {
-                (Kind::Num(n), Cell::Number(l)) => {
-                    // through the stored form: 0xFFFFFFFF in an s32 table is -1
-                    n.write(l.value, &mut b);
-                    out.now[i] = s.kind.read(&b);
-                }
-                (Kind::Text(n), Cell::Text(_, t)) if t.len() <= n => {
-                    b[..t.len()].copy_from_slice(t);
-                    out.now[i] = s.kind.read(&b);
-                }
-                (_, Cell::Missing) => {
-                    out.now[i] = s.kind.read(&b);
-                    out.locked.push(i);
-                }
-                _ => out.locked.push(i),
-            }
-        }
-        if out.locked.len() == cells.len() {
-            out.why_not = Some(plain.into());
-        }
-        Ok(out)
+        Ok(from_source(tree, &self.ix, s, now))
     }
 
     fn changed(&self, s: &Spec<'_>) -> bool {
@@ -872,9 +987,10 @@ impl<'a> Values<'a> {
         let changed = differs(&s, &n);
         let json = |v: &[Val]| v.iter().map(Val::json).collect();
         let room = |v: &Val| match v {
-            Val::Text(b) => Some(ctext::room(b)),
-            Val::Num(_) => None,
+            Val::Text(b) => ctext::room(b),
+            Val::Num(_) => 0,
         };
+        let has_text = n.original.iter().any(|v| matches!(v, Val::Text(_)));
         let (rows, cols) = s.labels();
         let c = s.curated;
         let shared = if n.why_not.is_none() && self.tell_shared() {
@@ -890,7 +1006,11 @@ impl<'a> Values<'a> {
             help: c.map(|c| c.help.clone()).unwrap_or_default(),
             values: json(&n.now),
             original: json(&n.original),
-            room: n.original.iter().filter_map(room).collect(),
+            room: if has_text {
+                n.original.iter().map(room).collect()
+            } else {
+                Vec::new()
+            },
             locked: n.locked,
             editable: n.why_not.is_none(),
             why_not: n.why_not,
@@ -918,11 +1038,11 @@ impl<'a> Values<'a> {
                     s.sym.name
                 ));
             }
-            let v = match s.kind.take(c, &n.original[i]) {
+            let v = match s.kind(i).take(c, &n.original[i]) {
                 Ok(v) => v,
                 Err(why) => return edit_error(why),
             };
-            if !s.kind.same(&n.now[i], &v) {
+            if !s.kind(i).same(&n.now[i], &v) {
                 edits.push((i, v));
             }
         }
@@ -935,18 +1055,18 @@ impl<'a> Values<'a> {
                 .ok_or_else(|| anyhow!("{} isn't readable here", s.sym.name))?;
             let (mut numbers, mut texts) = (Vec::new(), Vec::new());
             for (i, v) in edits {
-                match v {
-                    Val::Num(v) => numbers.push((i, v)),
-                    Val::Text(b) => texts.push((i, b)),
+                match (v, s.kind(i)) {
+                    (Val::Num(v), Kind::Num(n)) => {
+                        numbers.push((i, v, (n == Num::F32, n.is_float())));
+                    }
+                    (Val::Text(b), _) => texts.push((i, b)),
+                    _ => {}
                 }
             }
-            let out = match s.kind {
-                Kind::Num(n) => {
-                    let kind = (n == Num::F32, n.is_float());
-                    src.text.write(&s.sym.name, &s.dims, kind, &numbers)?
-                }
-                Kind::Text(_) => src.text.write_text(&s.sym.name, &s.dims, &texts)?,
-            };
+            let cells = written_cells(&s, src)?;
+            let out = src
+                .text
+                .write_cells(&s.sym.name, &cells, &numbers, &texts)?;
             let tmp = src.path.with_extension("c.tmp");
             fs::write(&tmp, out)?;
             fs::rename(&tmp, &src.path)?;
@@ -954,10 +1074,9 @@ impl<'a> Values<'a> {
         }
         let now = self.bytes(&s)?;
         let mut new = now.to_vec();
-        let size = s.kind.size();
         for (i, v) in edits {
-            let to = &mut new[i * size..(i + 1) * size];
-            match (s.kind, v) {
+            let to = &mut new[s.at(i)];
+            match (s.kind(i), v) {
                 (Kind::Num(n), Val::Num(v)) => n.write(v, to),
                 (_, Val::Text(b)) => to.copy_from_slice(&b),
                 _ => {}
@@ -993,11 +1112,133 @@ impl<'a> Values<'a> {
     }
 }
 
+/// What the source writes for each cell.
+fn written_cells(s: &Spec<'_>, src: &Source) -> Result<Vec<Cell>> {
+    let Some(shape) = &s.shape else {
+        return src.text.read(&s.sym.name, &s.dims);
+    };
+    let all = src.text.read_records(&s.sym.name, &s.dims, shape)?;
+    let per = all.len() / s.elements();
+    let pick = |i: usize| all[i / s.fields.len() * per + s.field(i).index].clone();
+    Ok((0..s.count()).map(pick).collect())
+}
+
+/// A table's cells as the source writes them. `now` is what the original holds.
+fn from_source(tree: &Tree, ix: &SourceIndex, s: &Spec<'_>, now: Vec<Val>) -> Cells {
+    // the disc's executables hold the original; the source holds what will be built
+    let mut out = Cells {
+        now: now.clone(),
+        original: now,
+        locked: Vec::new(),
+        why_not: None,
+        shared: BTreeMap::new(),
+    };
+    let Some(src) = tree.find(s.sym) else {
+        out.why_not = Some(
+            "This folder's source doesn't define this table, or defines it more than once, \
+             so it can't be changed here."
+                .into(),
+        );
+        return out;
+    };
+    // a folder made from another commit can store the same bytes as another type, and
+    // its numbers then mean something else
+    if s.sym.ty.is_some() && tree.number_type(src, &s.sym.name) != s.sym.ty.as_deref() {
+        out.why_not = Some(
+            "This folder's source is from another version of the decomp and writes this \
+             table in another form, so it can't be changed here."
+                .into(),
+        );
+        return out;
+    }
+    if let (Some(name), Some(_)) = (&s.sym.record, &s.shape) {
+        let file = tree.rel(src);
+        let here = src.text.record_type(&s.sym.name);
+        let here = here.and_then(|n| tree.decls.behind(&n, &file));
+        let bare = name.split('@').next();
+        if here.as_deref() != bare || !tree.same_struct(ix, name, &file) {
+            out.why_not = Some(
+                "This folder's source declares this table's struct in another way than the \
+                 decomp the editor knows, so it can't be changed here."
+                    .into(),
+            );
+            return out;
+        }
+    }
+    let cells = match written_cells(s, src) {
+        Ok(c) => c,
+        Err(e) => {
+            out.why_not = Some(format!("This table can't be changed here: {e}."));
+            return out;
+        }
+    };
+    // one macro or string can stand for many elements, and then what follows it isn't
+    // where it seems to be. The table comes up short in that case.
+    let plain = match s.kind(0) {
+        _ if s.shape.is_some() => "The source doesn't write this table's values out.",
+        Kind::Num(_) => "The source doesn't write this table as plain numbers.",
+        Kind::Text(_) => "The source doesn't write this table as plain text.",
+    };
+    let fits = |(i, c): (usize, &Cell)| match (s.kind(i), c) {
+        (_, Cell::Missing) | (Kind::Num(_), Cell::Number(_)) => true,
+        (Kind::Text(n), Cell::Text(_, b)) => b.len() <= n,
+        _ => false,
+    };
+    // reading a struct already allows for macros
+    let sure = s.shape.is_some() || cells.iter().enumerate().all(fits);
+    if !sure && cells.contains(&Cell::Missing) {
+        out.why_not = Some(plain.into());
+        return out;
+    }
+    for (i, c) in cells.iter().enumerate() {
+        if let Cell::Number(Literal { at, .. }) | Cell::Text(at, _) = c {
+            for word in src.text.shared(at.start) {
+                *out.shared.entry(word).or_default() += 1;
+            }
+        }
+        let kind = s.kind(i);
+        let mut b = vec![0; kind.size()];
+        match (kind, c) {
+            (Kind::Num(n), Cell::Number(l)) => {
+                // through the stored form: 0xFFFFFFFF in an s32 table is -1
+                n.write(l.value, &mut b);
+                out.now[i] = kind.read(&b);
+            }
+            (Kind::Text(n), Cell::Text(_, t)) if t.len() <= n => {
+                b[..t.len()].copy_from_slice(t);
+                out.now[i] = kind.read(&b);
+            }
+            (_, Cell::Missing) => {
+                out.now[i] = kind.read(&b);
+                out.locked.push(i);
+            }
+            _ => out.locked.push(i),
+        }
+    }
+    if out.locked.len() == cells.len() {
+        out.why_not = Some(plain.into());
+    }
+    out
+}
+
+/// Whether a decomp folder's source writes out any value of each symbol of the index.
+pub(crate) fn written(ix: &SourceIndex, root: &Path, version: i64) -> Vec<bool> {
+    let tree = Tree::open(root, version);
+    let yes = |sym| {
+        spec(ix, sym).is_some_and(|s| {
+            let blank = s.decode(&vec![0; s.bytes()]);
+            from_source(&tree, ix, &s, blank).why_not.is_none()
+        })
+    };
+    ix.symbols.iter().map(yes).collect()
+}
+
 fn differs(s: &Spec<'_>, n: &Cells) -> bool {
     n.now
         .iter()
         .zip(&n.original)
-        .any(|(a, b)| !s.kind.same(a, b))
+        .enumerate()
+        .any(|(i, (a, b))| !s.kind(i).same(a, b))
 }
 
 /// What uses the tables holding an entry's records.
@@ -1058,6 +1299,11 @@ mod tests {
 
     #[test]
     fn text_has_one_cell_a_string() {
+        let none = SourceIndex {
+            commit: String::new(),
+            symbols: Vec::new(),
+            structs: Default::default(),
+        };
         let sym = |dims: &[usize], size| Symbol {
             module: "debug".into(),
             section: ".data".into(),
@@ -1068,22 +1314,22 @@ mod tests {
             ..Default::default()
         };
         let names = sym(&[2, 4], 8);
-        let s = spec(&names).unwrap();
+        let s = spec(&none, &names).unwrap();
         assert_eq!((s.count(), s.bytes()), (2, 8));
         assert_eq!(s.info(false).dims, [2, 4]);
         assert_eq!(s.labels().0, ["0", "1"]);
         let v = s.decode(b"ON\0\0OFF\0");
         assert_eq!(v[1].json(), "OFF");
-        let take = |t: &str| s.kind.take(&Change::Text(t.into()), &v[0]);
+        let take = |t: &str| s.kind(0).take(&Change::Text(t.into()), &v[0]);
         assert_eq!(take("MIX"), Ok(Val::Text(b"MIX\0".to_vec())));
         assert!(take("LONG").is_err());
-        assert!(s.kind.take(&Change::Num(1.0), &v[0]).is_err());
+        assert!(s.kind(0).take(&Change::Num(1.0), &v[0]).is_err());
 
         let title = sym(&[4], 4);
-        let s = spec(&title).unwrap();
+        let s = spec(&none, &title).unwrap();
         assert_eq!((s.count(), s.labels().0), (1, vec![String::new()]));
         let letter = sym(&[], 1);
-        assert_eq!(spec(&letter).unwrap().ty, "s8");
+        assert_eq!(spec(&none, &letter).unwrap().ty, "s8");
     }
 
     #[test]
@@ -1098,7 +1344,7 @@ mod tests {
                     .iter()
                     .find(|s| s.name == c.name && s.module == c.module)
                     .unwrap_or_else(|| panic!("{} is not in the {key} index", c.name));
-                let s = spec(sym).unwrap_or_else(|| panic!("{} has no type", c.name));
+                let s = spec(&ix, sym).unwrap_or_else(|| panic!("{} has no type", c.name));
                 let (rows, cols) = s.labels();
                 assert_eq!(rows.len() * cols.len(), s.count(), "{}", c.name);
                 // the headings are written for the American tables' shapes

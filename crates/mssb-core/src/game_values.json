@@ -54,5 +54,7 @@
   "help": "The second line shown for the save file on the memory card screen.",
   "rows": ["Japanese", "This release"], "cols": ["Text"]},
  {"name": "starPowerCosts", "module": "game", "group": "Star power", "title": "Star costs", "type": "u8", "dims": [1, 4],
-  "help": "How many stars each move uses.", "rows": ["Stars"], "cols": ["Moon shot", "Captain's star move", "Captain star move by another character", "Normal star move"]}
+  "help": "How many stars each move uses.", "rows": ["Stars"], "cols": ["Moon shot", "Captain's star move", "Captain star move by another character", "Normal star move"]},
+ {"name": "practiceModelAnimSpeed", "module": "game", "group": "Practice", "title": "Practice model animation speed", "type": "f32", "dims": [1],
+  "help": "How far the animation of the model shown in practice moves on each frame.", "rows": ["Speed"], "cols": ["Value"]}
 ]
