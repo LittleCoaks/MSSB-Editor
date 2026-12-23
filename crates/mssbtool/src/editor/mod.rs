@@ -161,7 +161,7 @@ pub enum EditorCmd {
     },
     /// Custom music: list, install, restore, export tracks (from MSSB-Custom-Music).
     Music {
-        /// Game folder with snd/my_snd_h (also sets the editor's game)
+        /// Game folder with snd/my_snd_h, for this command only
         #[arg(long)]
         root: Option<PathBuf>,
         #[command(subcommand)]
