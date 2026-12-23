@@ -23,6 +23,8 @@ pub const COPY_TAG: &str = "added:copy";
 pub const PICTURES_TAG: &str = "added:pictures";
 /// The tag of a sound group made from WAV files, which are changed one by one.
 pub const SOUNDS_TAG: &str = "added:sounds";
+/// The tag of a file the build makes, which can't be changed here. Its size is 0 until it is made.
+pub const BUILT_TAG: &str = "added:built";
 /// The tag of streamed music.
 pub const STREAM_TAG: &str = "added:stream";
 
@@ -101,6 +103,7 @@ impl Store {
             Source::Pictures { .. } => e.tag = PICTURES_TAG.to_string(),
             Source::Sounds { .. } => e.tag = SOUNDS_TAG.to_string(),
             Source::Stream(_) => e.tag = STREAM_TAG.to_string(),
+            Source::Built { .. } => e.tag = BUILT_TAG.to_string(),
             Source::File { .. } => {}
         }
         media::describe(&mut e, &fi);
@@ -113,8 +116,11 @@ impl Store {
         Ok(e)
     }
 
-    /// An added file's contents, decompressed.
+    /// An added file's contents, decompressed. Nothing for one the build hasn't made yet.
     pub(super) fn added_data(&self, a: &Added) -> Result<Vec<u8>> {
+        if a.built().is_some_and(|p| !p.is_file()) {
+            return Ok(Vec::new());
+        }
         a.source.contents(|path| {
             let e = self
                 .game_file(path)
@@ -296,6 +302,11 @@ impl Store {
                 Source::Copy { .. } => return edit_error(
                     "this is a copy of one of the game's files: only its pictures can be changed",
                 ),
+                Source::Built { .. } => {
+                    return edit_error(
+                        "the build makes this file: change what it is made from, then build again",
+                    )
+                }
                 Source::Sounds { .. } => {
                     return edit_error("this file is made from sounds: replace them one by one")
                 }

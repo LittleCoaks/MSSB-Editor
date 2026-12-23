@@ -461,17 +461,11 @@ fn characters_come_back_with_their_bones_and_faces() {
                 continue;
             }
             let glb = st.glb(e, s.index, &ModelOpts::default()).unwrap();
-            let glb = match skin.is_some() {
-                true => glb,
-                false => {
-                    let rig = ModelOpts {
-                        rig: true,
-                        ..ModelOpts::default()
-                    };
-                    st.glb(e, s.index, &rig).unwrap()
-                }
-            };
             let new = import(&st, e, s.index, &glb).unwrap();
+            // a hand is in two files on the disc and one in ARAM
+            if at.starts_with("char/mario/hand_") {
+                assert_eq!(new.files.len(), 3, "{at}");
+            }
             let data = &new.files[0].1;
             let after = identify(data).unwrap();
             let section = |n: Option<usize>| {

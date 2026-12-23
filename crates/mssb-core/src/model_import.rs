@@ -24,7 +24,8 @@ use crate::store::Store;
 /// A file with its new model.
 #[derive(Debug)]
 pub struct Imported {
-    /// The file, and then others that get the new textures too: a character's colours.
+    /// The file, and then others that change with it: the textures of a character's other colours,
+    /// or the other files with the same hand.
     pub files: Vec<(u64, Vec<u8>)>,
     pub triangles: usize,
     pub textures: usize,
@@ -43,6 +44,8 @@ struct Target {
     own: usize,
     /// the files with the textures of the character's other colours
     colours: Vec<u64>,
+    /// the other files that have the same hand in the same section
+    hands: Vec<u64>,
 }
 
 /// The model in a section.
@@ -55,6 +58,15 @@ fn read(st: &Store, e: &Entry, section: usize) -> Result<Palette> {
         .filter(|s| s.kind == "geopalette")
         .with_context(|| format!("section {section} is not a model"))?;
     Palette::read(&data[s.offset..(s.offset + s.size).min(data.len())])
+}
+
+/// The model of a section as it is stored, or None when it has none.
+fn bytes_of(st: &Store, e: &Entry, section: usize) -> Result<Option<Vec<u8>>> {
+    let info = st.info(e)?;
+    let data = st.data(e)?;
+    let s = info.sections.get(section);
+    let s = s.filter(|s| s.kind == "geopalette");
+    Ok(s.and_then(|s| Some(data.get(s.offset..s.offset + s.size)?.to_vec())))
 }
 
 /// The section with a model's textures, which are counted from its start.
@@ -89,7 +101,9 @@ fn target(st: &Store, e: &Entry, section: usize) -> Result<Target> {
     if !info.sections.iter().any(kind) {
         bail!("section {section} is not a model");
     }
-    let colours = match Files::new(st, &BTreeMap::new())?.colours_of(e.id) {
+    let none = BTreeMap::new();
+    let files = Files::new(st, &none)?;
+    let colours = match files.colours_of(e.id) {
         Colours::All(over) => over,
         Colours::SizeOnly(model) => {
             let path = model.and_then(|m| st.paths.get(&m));
@@ -190,6 +204,13 @@ fn target(st: &Store, e: &Entry, section: usize) -> Result<Target> {
             ground,
         }
     };
+    let mut hands = Vec::new();
+    for id in files.hands_of(e.id) {
+        let other = st.as_it_was(st.get(&id.to_string())?)?;
+        if bytes_of(st, &other, section)? == bytes_of(st, &was, section)? {
+            hands.push(id);
+        }
+    }
     let out = Target {
         old,
         rig,
@@ -199,6 +220,7 @@ fn target(st: &Store, e: &Entry, section: usize) -> Result<Target> {
         table,
         own,
         colours,
+        hands,
     };
     // a model whose export leaves something out would lose it
     replace(
@@ -324,6 +346,12 @@ pub fn import(st: &Store, e: &Entry, section: usize, glb: &[u8]) -> Result<Impor
     }
     let mut files = vec![(e.id, rebuild_container(&data, &info.sections, &changed)?)];
     files.extend(colours);
+    for id in t.hands {
+        let other = st.get(&id.to_string())?;
+        let all = st.info(other)?;
+        let new = rebuild_container(&st.data(other)?, &all.sections, &changed)?;
+        files.push((id, new));
+    }
     Ok(Imported {
         files,
         triangles: new

@@ -372,43 +372,6 @@ fn every_kind_of_edit_can_be_undone() {
     let t = post(&named.replace("table?", "table/restore?"), &json!({}));
     assert_eq!(t["values"], t["original"]);
 
-    // a sound effect and a music track
-    let group = 30;
-    let was = get(&format!("/api/entry/{group}/audio/0.wav"));
-    let wav = sound(16000, 0.1);
-    uploaded(
-        &format!("/api/entry/{group}/audio/0/replace"),
-        &[],
-        "d.wav",
-        &wav,
-    );
-    assert_ne!(get(&format!("/api/entry/{group}/audio/0.wav")), was);
-    let music = get_json("/api/music");
-    let track = music["tracks"].as_array().unwrap()[0]["file"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let job = uploaded(
-        "/api/music/install",
-        &[("track", &track)],
-        "e.wav",
-        &sound(32000, 1.0),
-    );
-    let job = format!("/api/job/{}", job["job"].as_str().unwrap());
-    let state = loop {
-        let j = get_json(&job);
-        if j["state"] != "running" {
-            break j;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    assert_eq!(state["state"], "done", "{state}");
-    let named = |m: &BTreeMap<PathBuf, Vec<u8>>| {
-        let p = m.keys().find(|p| p.ends_with(&track)).expect("the track");
-        m[p].clone()
-    };
-    assert_ne!(named(&files(&game)), named(&before));
-
     // a model from its own export, twice: the file must not grow each time
     let park = id_of("stadium/mario_stadium.dat");
     let field = format!("/api/entry/{park}/model/3");
@@ -453,6 +416,43 @@ fn every_kind_of_edit_can_be_undone() {
     );
     post(&format!("/api/entry/{park}/restore"), &json!({}));
 
+    // a sound effect and a music track
+    let group = 30;
+    let was = get(&format!("/api/entry/{group}/audio/0.wav"));
+    let wav = sound(16000, 0.1);
+    uploaded(
+        &format!("/api/entry/{group}/audio/0/replace"),
+        &[],
+        "d.wav",
+        &wav,
+    );
+    assert_ne!(get(&format!("/api/entry/{group}/audio/0.wav")), was);
+    let music = get_json("/api/music");
+    let track = music["tracks"].as_array().unwrap()[0]["file"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let job = uploaded(
+        "/api/music/install",
+        &[("track", &track)],
+        "e.wav",
+        &sound(32000, 1.0),
+    );
+    let job = format!("/api/job/{}", job["job"].as_str().unwrap());
+    let state = loop {
+        let j = get_json(&job);
+        if j["state"] != "running" {
+            break j;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(state["state"], "done", "{state}");
+    let named = |m: &BTreeMap<PathBuf, Vec<u8>>| {
+        let p = m.keys().find(|p| p.ends_with(&track)).expect("the track");
+        m[p].clone()
+    };
+    assert_ne!(named(&files(&game)), named(&before));
+
     // what can't be done changes nothing
     let now = files(&game);
     let mut huge = data(copy);
@@ -471,6 +471,50 @@ fn every_kind_of_edit_can_be_undone() {
             "{id} in {edited}"
         );
     }
+
+    // the Undo button, all the way back and forward again
+    let all = |ids: &Value| -> BTreeMap<u64, Vec<u8>> {
+        let ids = ids.as_array().unwrap().iter().map(|i| i.as_u64().unwrap());
+        ids.map(|i| (i, data(i))).collect()
+    };
+    let made = all(&edited);
+    let value = |k: &str| get_json(k)["values"].clone();
+    let song = |m: &BTreeMap<PathBuf, Vec<u8>>| named(m);
+    let steps = |way: &str| {
+        let mut n = 0;
+        while !get_json("/api/undo")[way].is_null() {
+            post(&format!("/api/{way}"), &json!({}));
+            n += 1;
+        }
+        n
+    };
+    let numbers = value(&key);
+    let n = steps("undo");
+    assert!(n > 20, "{n} steps");
+    nothing("after pressing Undo");
+    same_files(&game, &before, false, "after pressing Undo");
+    assert_eq!(steps("redo"), n);
+    assert_eq!(modified()["edited"], edited);
+    for (id, was) in &made {
+        assert!(data(*id) == *was, "{id} after pressing Redo");
+    }
+    assert_eq!(value(&key), numbers);
+    assert_eq!(song(&files(&game)), song(&now));
+
+    // what another program did since then is not undone
+    let last = get_json("/api/undo")["undo"].clone();
+    assert_eq!(last["name"], json!(track), "{last}");
+    let at = |m: &BTreeMap<PathBuf, Vec<u8>>| {
+        let p = m.keys().find(|p| p.ends_with(&track)).expect("the track");
+        game.join(p)
+    };
+    let mine = song(&now);
+    fs::write(at(&now), &mine[..mine.len() / 2]).unwrap();
+    let (status, out) = send("POST", "/api/undo", "", Vec::new());
+    let out = String::from_utf8_lossy(&out).into_owned();
+    assert!(status == 400 && out.contains(&track), "{out}");
+    assert_eq!(song(&files(&game)).len(), mine.len() / 2);
+    fs::write(at(&now), &mine).unwrap();
 
     // undone in another order than made
     let restore = |id: u64| post(&format!("/api/entry/{id}/restore"), &json!({}));
@@ -492,4 +536,34 @@ fn every_kind_of_edit_can_be_undone() {
     post("/api/characters/restore?target=30", &json!({}));
     nothing("after undoing the clone");
     same_files(&game, &before, true, "after undoing the clone");
+
+    // the same with the buttons, with a changed file of the clone's own
+    post(&slots(2, 30), &json!({}));
+    // a clone has files of its own, but none is edited yet
+    assert_eq!(modified()["edited"], json!([]));
+    let own = modified()["ids"].as_array().unwrap().clone();
+    let copy = own.iter().filter_map(Value::as_u64).find(|id| {
+        let e = get_json(&format!("/api/entry/{id}"));
+        e["textures"].as_array().is_some_and(|t| !t.is_empty())
+    });
+    let copy = copy.expect("a copied file with textures");
+    let (w, h, _) = middle(&get(&format!("{}.png", tex_of(copy))));
+    replace(copy, w, h, red);
+    let changed = data(copy);
+    assert_eq!(modified()["edited"], json!([copy]));
+    post("/api/characters/restore?target=30", &json!({}));
+    nothing("after undoing the second clone");
+    post("/api/undo", &json!({}));
+    assert_eq!(modified()["clones"].as_array().unwrap().len(), 1);
+    assert_eq!(data(copy), changed);
+    post("/api/undo", &json!({}));
+    assert_ne!(data(copy), changed);
+    post("/api/undo", &json!({}));
+    nothing("after pressing Undo on the clone");
+    same_files(&game, &before, true, "after pressing Undo on the clone");
+    post("/api/redo", &json!({}));
+    post("/api/redo", &json!({}));
+    assert_eq!(data(copy), changed);
+    post("/api/redo", &json!({}));
+    nothing("after pressing Redo to the end");
 }

@@ -19,8 +19,8 @@ editing it as what it is.
 | Game values | edit tables of numbers, text and structs, and pick names (`CHAR_ID_MARIO`) from a list | the European version |
 | Text | edit, any length | the demos |
 | Sound effects and voices | replace with any audio file | |
-| Stadiums, props, collision | view, export | importing |
-| Character models | view, export | importing |
+| Stadiums, props, collision | replace with a glTF file | hiding a park's own props |
+| Character models | replace with a glTF file | |
 | Animations | play, export | importing |
 | Sequenced songs | listen, export MIDI | importing |
 | Movies | play, export | replacing (not planned for v1.0) |
@@ -49,9 +49,10 @@ In this order:
 - [ ] **4. Stadiums and objects.** glTF into the game's model format, with its
       collision and props. The models and the collision are done (Model import
       below). Hiding a park's own props needs a change to the game's code.
-- [ ] **5. Character models.** The same importer plus the skeleton and skin
-      weights.
+- [x] **5. Character models.** The same importer plus the skeleton, the skin
+      weights and the shapes of faces and hands (`rigged.rs`).
 - [ ] **6. Animations and sequenced songs.** Tracks from glTF, songs from MIDI.
+- [x] **Undo and Redo** for every kind of edit, for as long as the editor is open.
 - [x] **Game values the source writes as names** are picked from a list.
 - [ ] **The European version's game values.**
 - [ ] **New assets in a decomp folder.** A mod adds a file to the game under a
@@ -182,7 +183,7 @@ they mod the game or only want a model, texture or song.
 
 ## Editing
 
-- [ ] **Model import.** Bring an edited glTF or OBJ back into a C3 GeoPalette
+- [x] **Model import.** Bring an edited glTF or OBJ back into a C3 GeoPalette
       section: quantised positions, normals, UVs and vertex colours, display
       lists, the texture table, and hand-pose vertex sets for hands. The
       section re-basing writer (`crates/mssb-core/src/rebase.rs`) already slides the rest
@@ -191,8 +192,8 @@ they mod the game or only want a model, texture or song.
       are replaced on the file's page (`model_import.rs`), and a stadium that is too
       large for the game is refused (`park_size.rs`). A stadium's collision comes from
       a glTF file whose materials are named after the surfaces, with warnings for what
-      goes wrong only in a match (`park_collision.rs`). Still to do: the skin weights of
-      characters.
+      goes wrong only in a match (`park_collision.rs`). Characters keep their bones, and
+      the shapes of their faces and hands (`rigged.rs`, `skin.rs`, `morph.rs`).
 - [x] **ARAM chunk rebuilder.** Character files can grow (`crates/mssb-core/src/aram.rs`).
 - [ ] **Song import** for the sequenced menu music (export to MIDI exists).
 - [ ] **Faster REL replacements.** Anything referenced from menus.rel takes

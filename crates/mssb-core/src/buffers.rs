@@ -16,7 +16,7 @@
 //! the American disc keeps them except two Piantas and two Hammer Bros., so a rule is
 //! only applied to a change that makes it worse.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -193,9 +193,7 @@ impl<'a> Files<'a> {
 
     /// The colours of a character: each one's textures and its own model.
     pub fn colours(&self) -> Vec<(u64, u64)> {
-        MODEL_PARTS
-            .into_iter()
-            .enumerate()
+        self.parts()
             .filter_map(|(slot, (_, v))| Some((self.aram(v?)?, self.disc(slot, 0)?)))
             .collect()
     }
@@ -203,7 +201,7 @@ impl<'a> Files<'a> {
     /// Which colours of a character a model file is for.
     pub fn colours_of(&self, id: u64) -> Colours {
         let mut over = Vec::new();
-        for (slot, (base, variant)) in MODEL_PARTS.into_iter().enumerate() {
+        for (slot, (base, variant)) in self.parts() {
             let model = self.aram(base);
             let own = self.disc(slot, 0) == Some(id);
             match variant {
@@ -216,6 +214,14 @@ impl<'a> Files<'a> {
             }
         }
         Colours::All(over)
+    }
+
+    /// Each slot with its model and textures. A clone can use those of its source.
+    fn parts(&self) -> impl Iterator<Item = (usize, (usize, Option<usize>))> + '_ {
+        (0..SLOTS).map(|slot| {
+            let from = self.st.model_of.get(&slot).copied().unwrap_or(slot);
+            (slot, MODEL_PARTS[from])
+        })
     }
 
     pub fn data(&self, id: u64) -> Result<Arc<Vec<u8>>> {
@@ -248,12 +254,33 @@ impl<'a> Files<'a> {
         self.at.get(&(self.layout.hand_table_va + n * 16)).copied()
     }
 
+    /// The other files with the hand or glove of this one. A match reads it from ARAM, together
+    /// with a file of poses. A disc file has one of each, and practice and minigames can read
+    /// those.
+    pub fn hands_of(&self, id: u64) -> BTreeSet<u64> {
+        let mut out = BTreeSet::new();
+        for slot in 0..SLOTS {
+            let sets = HAND_PARTS[usize::from(SECOND_PATTERN.contains(&slot))];
+            for hand in 0..ARAM_HANDS {
+                let disc = (0..DISC_HANDS).filter(|&n| sets[n].0 == hand);
+                let mut all: BTreeSet<u64> = disc.filter_map(|n| self.hand(slot, n)).collect();
+                if !all.is_empty() {
+                    all.extend(self.aram(SLOTS + slot * ARAM_HANDS + hand));
+                }
+                if all.remove(&id) {
+                    out.extend(all);
+                }
+            }
+        }
+        out
+    }
+
     /// Every rule, by a name that is the same before and after a change. Only rules
     /// about one of `about` are worked out.
     pub fn rules(&self, about: &[u64]) -> Result<BTreeMap<Key, Rule>> {
         let mut out = BTreeMap::new();
         let asked = |ids: &[u64]| ids.iter().any(|i| about.contains(i));
-        for (slot, (base, variant)) in MODEL_PARTS.into_iter().enumerate() {
+        for (slot, (base, variant)) in self.parts() {
             let (Some(a), Some(d)) = (self.aram(base), self.disc(slot, 0)) else {
                 continue;
             };

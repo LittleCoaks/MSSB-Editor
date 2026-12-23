@@ -12,7 +12,7 @@ use super::{dest_or, exit_with_message, flush_stdout, rsplit_stem, MusicCmd};
 /// Python's `cmd_music`.
 pub fn run(root: Option<PathBuf>, cmd: MusicCmd) -> Result<()> {
     let root = match root {
-        Some(r) if !r.as_os_str().is_empty() => Some(music::set_game_root(&r)?),
+        Some(r) if !r.as_os_str().is_empty() => Some(music::root_at(&r)?),
         _ => music::game_root(),
     };
     match cmd {
@@ -20,7 +20,7 @@ pub fn run(root: Option<PathBuf>, cmd: MusicCmd) -> Result<()> {
             match &root {
                 Some(r) => println!("{}", r.display()),
                 None => println!(
-                    "no game root found: run `mssbtool editor dump` or `mssbtool editor music root <folder>`"
+                    "no game root found: run `mssbtool editor dump` or `mssbtool editor game <folder>`"
                 ),
             }
             Ok(())

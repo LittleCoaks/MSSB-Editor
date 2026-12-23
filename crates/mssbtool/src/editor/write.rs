@@ -157,7 +157,8 @@ pub fn replace_model(entry: &str, section: usize, glb: &Path) -> Result<()> {
     let mut store = open()?;
     let e = store.get(entry)?.clone();
     let made = model_import::import(&store, &e, section, &fs::read(glb)?)?;
-    let done = change::replace_all(&mut store, &made.files)?;
+    let changes = change::replacing(&store, &made.files)?;
+    let done = change::change_all(&mut store, &changes)?;
     println!(
         "model {section} of entry {}: {} triangles, {} new texture(s)",
         e.id,
@@ -255,7 +256,8 @@ pub fn restore_character(target: usize) -> Result<()> {
 pub fn restore_entry(entry: &str) -> Result<()> {
     let mut store = open()?;
     let id = store.get(entry)?.id;
-    let done = change::restore(&mut store, id)?;
+    let changes = change::restoring(&store, id)?;
+    let done = change::change_all(&mut store, &changes)?;
     println!("restored entry {id}");
     others(&store, id, &done);
     Ok(())

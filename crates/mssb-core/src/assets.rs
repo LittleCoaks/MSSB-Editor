@@ -431,7 +431,7 @@ pub fn pack(disc: &Path, manifest: &Path, assets: &Path, hashes: &Path, out: &Pa
 }
 
 /// Checks the files a mod adds before anything is built: that they are there, and that none
-/// is one of the game's own.
+/// is one of the game's own. Those the build makes are for [`check_built`], after it.
 pub fn check_added(manifest: &Path, hashes: &Path, files: &[Added]) -> Result<()> {
     if files.is_empty() {
         return Ok(());
@@ -463,19 +463,11 @@ pub fn check_added(manifest: &Path, hashes: &Path, files: &[Added]) -> Result<()
                     added::check_sound(wav).with_context(|| shown.clone())?;
                 }
             }
+            Source::Built { .. } => {}
             Source::File { path, .. } | Source::Stream(path) => {
                 let data = fs::read(path)
                     .with_context(|| format!("{shown}: can't read {}", path.display()))?;
-                if data.is_empty() {
-                    bail!("{shown}: {} is empty", path.display());
-                }
-                if data.len() > SIZE_MASK as usize {
-                    bail!(
-                        "{shown}: {} is too large ({} bytes)",
-                        path.display(),
-                        data.len()
-                    );
-                }
+                check_size(&shown, path, data.len() as u64)?;
                 if matches!(a.source, Source::Stream(_)) {
                     added::check_stream(&data).with_context(|| shown.clone())?;
                 }
@@ -495,6 +487,30 @@ pub fn check_added(manifest: &Path, hashes: &Path, files: &[Added]) -> Result<()
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// Checks the added files the build makes, once it has run. Such a file may be the same as one
+/// of the game's: it is made from the user's own disc, and the mod doesn't hold it.
+pub fn check_built(files: &[Added]) -> Result<()> {
+    for a in files {
+        let Some(path) = a.built() else { continue };
+        let shown = format!("{}/{}.toml", added::FOLDER, a.name);
+        match fs::metadata(path) {
+            Ok(m) if m.is_file() => check_size(&shown, path, m.len())?,
+            _ => bail!("{shown}: the build didn't make {}", path.display()),
+        }
+    }
+    Ok(())
+}
+
+fn check_size(shown: &str, path: &Path, size: u64) -> Result<()> {
+    if size == 0 {
+        bail!("{shown}: {} is empty", path.display());
+    }
+    if size > u64::from(SIZE_MASK) {
+        bail!("{shown}: {} is too large ({size} bytes)", path.display());
     }
     Ok(())
 }
@@ -729,9 +745,12 @@ fn write_pack(
                     let size = data.len() as u32;
                     let settings = match (&a.source, of) {
                         (_, Some(o)) => o.compressed().then_some((o.lookback, o.repeat)),
-                        (Source::File { compress, .. } | Source::Pictures { compress, .. }, _) => {
-                            compress.then_some((added::LOOKBACK, added::REPEAT))
-                        }
+                        (
+                            Source::File { compress, .. }
+                            | Source::Built { compress, .. }
+                            | Source::Pictures { compress, .. },
+                            _,
+                        ) => compress.then_some((added::LOOKBACK, added::REPEAT)),
                         _ => None,
                     };
                     match settings {

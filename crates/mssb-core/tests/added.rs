@@ -5,11 +5,15 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use mssb_core::added::{self, Added, Source};
 use mssb_core::game::Game;
 use mssb_core::store::Store;
 use mssb_core::{assets, lzss};
+
+/// Held by each test that changes the decomp folder, so that they take turns.
+static FOLDER: Mutex<()> = Mutex::new(());
 
 fn sample() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/added-logo")
@@ -170,17 +174,18 @@ fn added_files_go_after_the_games_own() {
     fs::remove_dir_all(&out).unwrap();
 }
 
-/// What Build packs for `zz_test/park`, which has to be `want`: the files the pages show and
+/// What Build packs for the added file `name`, which has to be `want`: the files the pages show and
 /// the ones the game gets are made in two places.
-fn pack_one(root: &Path, want: &[u8]) -> Vec<u8> {
+fn pack_one(root: &Path, name: &str, want: &[u8]) -> Vec<u8> {
     let orig = root.join("orig/GYQE01");
     let disc = fs::read_to_string(orig.join("disc_path.txt")).unwrap();
     let list = added::load(root, "GYQE01").unwrap().unwrap();
-    let list: Vec<_> = list
-        .into_iter()
-        .filter(|a| a.name == "zz_test/park")
-        .collect();
-    let out = std::env::temp_dir().join(format!("mssb-added-one-{}", std::process::id()));
+    let list: Vec<_> = list.into_iter().filter(|a| a.name == name).collect();
+    let out = std::env::temp_dir().join(format!(
+        "mssb-added-one-{}-{}",
+        std::process::id(),
+        name.replace('/', "-")
+    ));
     assets::pack_with(
         Path::new(disc.trim()),
         &root.join("config/GYQE01/assets.txt"),
@@ -190,13 +195,54 @@ fn pack_one(root: &Path, want: &[u8]) -> Vec<u8> {
         &list,
     )
     .unwrap();
-    let r = added::read_records(&out).unwrap()["zz_test/park"];
+    let r = added::read_records(&out).unwrap()[name];
     let patch = assets::read_patch(&out.join("zzzz.patch")).unwrap();
     let raw = &patch.iter().find(|p| p.0 == word(&r, 2) as u64).unwrap().1;
     fs::remove_dir_all(&out).unwrap();
     assert_eq!(word(&r, 1) >> 28, 4);
     let raw = &raw[..word(&r, 3) as usize];
     lzss::decompress(raw, word(&r, 0) & 0xFF, word(&r, 0) >> 8, want.len()).unwrap()
+}
+
+/// A file the folder's own build makes: its entry before and after, and that Build packs what
+/// is in it now. It leaves the folder as it was.
+#[test]
+fn a_file_the_build_makes_is_packed_as_it_is_now() {
+    let Some(root) = std::env::var_os("MSSB_DECOMP").map(PathBuf::from) else {
+        eprintln!("skipped: set MSSB_DECOMP to a decomp folder with the disc extracted");
+        return;
+    };
+    let _turn = FOLDER.lock();
+    let toml = root.join("added/zz_built/park.toml");
+    let made = root.join("build/GYQE01/zz_built/font.dat");
+    fs::create_dir_all(toml.parent().unwrap()).unwrap();
+    fs::write(&toml, "built = \"zz_built/font.dat\"\n").unwrap();
+    let mut st = Store::open(None, None, Some(Game::open_project(&root, None))).unwrap();
+    let entry = |st: &Store| {
+        let e = st.entries.iter().find(|e| e.name == "zz_built/park");
+        e.unwrap().clone()
+    };
+    let e = entry(&st);
+    assert!(st.added_problems.is_empty(), "{:?}", st.added_problems);
+    assert_eq!((e.tag.as_str(), e.size, e.ntex), ("added:built", 0, 0));
+    assert!(st.data(&e).unwrap().is_empty());
+    st.info(&e).unwrap();
+
+    fs::create_dir_all(made.parent().unwrap()).unwrap();
+    let mut data = logo();
+    for fill in [0x11, 0x99] {
+        data[0x20..].fill(fill);
+        fs::write(&made, &data).unwrap();
+        st.refresh_added();
+        let e = entry(&st);
+        assert_eq!((e.size, e.ntex), (data.len() as u64, 1));
+        assert!(*st.data(&e).unwrap() == data);
+        assert!(st.replace_added(e.id, &data).is_err());
+        assert!(pack_one(&root, "zz_built/park", &data) == data);
+    }
+    fs::remove_dir_all(made.parent().unwrap()).unwrap();
+    st.remove_added(entry(&st).id).unwrap();
+    assert!(!root.join("added/zz_built").exists());
 }
 
 /// Adds, copies, replaces, renames and removes files through the open game, as the pages do.
@@ -207,6 +253,7 @@ fn added_files_are_entries_like_the_games_own() {
         eprintln!("skipped: set MSSB_DECOMP to a decomp folder with the disc extracted");
         return;
     };
+    let _turn = FOLDER.lock();
     let had_folder = root.join(added::FOLDER).is_dir();
     let mut st = Store::open(None, None, Some(Game::open_project(&root, None))).unwrap();
     let before = st.entries.len();
@@ -249,7 +296,7 @@ fn added_files_are_entries_like_the_games_own() {
         )
     };
     assert_eq!(red(&changed), (8, true));
-    let packed = pack_one(&root, &changed);
+    let packed = pack_one(&root, "zz_test/park", &changed);
     assert!(packed == *changed);
     st.set_added_picture(copy, 5, None).unwrap();
     assert!(*content(&st, copy) == own);

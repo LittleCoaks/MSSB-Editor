@@ -20,6 +20,8 @@
   import MovedNotice from './MovedNotice.svelte'
 
   let { id }: { id: number } = $props()
+  // an added file that the folder's own build makes
+  const isBuilt = $derived(app.entries.get(id)?.tag === 'added:built')
 
   type Note = { text: string; bad: boolean }
   let d = $state<EntryDetail | null>(null)
@@ -37,12 +39,23 @@
   // A new file: clear what the last one showed, then load this one.
   $effect(() => {
     const cur = id
+    if (isBuilt) void app.version // a build makes it again
     d = null; missing = false; uses = []; commit = null
     rawNote = null; restoreNote = null; exportNote = null
     // an id that is not a whole number (file/79/text) is no file at all
     if (!Number.isInteger(cur)) { missing = true; return }
     api.entry(cur).then(x => { if (cur === id) { section = x.models[0]?.section ?? 0; d = x } }).catch(() => { if (cur === id) missing = true })
     api.uses(cur).then(r => { if (cur === id) { uses = r.uses ?? []; commit = r.commit } }).catch(() => {})
+  })
+
+  // Undo changed something: the same file again, with the page left as it is.
+  let undos = app.undos
+  $effect(() => {
+    if (app.undos === undos) return
+    undos = app.undos
+    const cur = id
+    rawNote = null; restoreNote = null
+    api.entry(cur).then(x => { if (cur === id) { d = x; missing = false } }).catch(() => { if (cur === id) missing = true })
   })
 
   // The tabs are the things that decode from the file. Nothing decodes: the bytes are shown alone.
@@ -91,11 +104,13 @@
     if (d.text) p.push(plural(d.text.count, 'string'))
     if (d.roster) p.push(`${plural(d.roster.rows, 'character')}, ${plural(d.roster.lineups, 'line-up')}`)
     if (d.hvqm4) p.push(`${d.hvqm4.video_frames} frames`)
-    p.push(kb(d.size))
+    p.push(unmade ? 'not made yet' : kb(d.size))
     return p.join(' · ')
   })
 
   const isAdded = $derived(d?.archive === 'added')
+  // added, but the build hasn't made it yet
+  const unmade = $derived(isBuilt && d?.size === 0)
   const canReplace = $derived(app.canEditFile(id) && (d?.archive === 'ZZZZ.dat' || isAdded))
   const park = $derived(app.stadiums.some(s => s.files.some(f => f.entry === id)))
 
@@ -170,7 +185,7 @@
 
     <div class="row actions">
       {#if main}<a class="btn main-btn" href={main.href}>{main.label}</a>{/if}
-      <a class="btn" href={urls.data(d.id)}>Download raw file</a>
+      {#if !unmade}<a class="btn" href={urls.data(d.id)}>Download raw file</a>{/if}
       {#if canReplace}
         {#if app.entries.get(id)?.tag !== 'added:sounds'}<label class="btn">Replace… <input type="file" accept={isStream ? 'audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.opus,.wma,.adp' : undefined} hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; replaceRaw(el.files?.[0] ?? null); el.value = '' }}></label>{/if}
       {/if}
@@ -219,7 +234,7 @@
 
     <MovedNotice file={d.id} />
 
-    <section class="block viewer">
+    {#if !unmade}<section class="block viewer">
       {#if viewers.length > 1}
         <div class="tabs">
           {#each viewers as v}
@@ -228,7 +243,7 @@
         </div>
       {/if}
       {#if current === 'model'}
-        {#key loads}
+        {#key `${loads} ${app.undos}`}
           <ModelViewer entry={d.id} models={d.models} banks={d.banks} parts={d.parts} variants={d.variants} bind:section overlay={park ? urls.collision(d.id) : undefined} />
         {/key}
         {#if canReplace}
@@ -252,7 +267,7 @@
       {:else}
         <DataView entry={d.id} size={d.size} />
       {/if}
-    </section>
+    </section>{/if}
 
     {#if !isAdded}<UsedBy {uses} {commit} />{/if}
 

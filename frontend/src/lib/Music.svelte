@@ -23,6 +23,8 @@
     if (!track && info.tracks.length) track = info.tracks[0].file
   }
   onMount(load)
+  let undos = app.undos
+  $effect(() => { if (app.undos !== undos) { undos = app.undos; load() } })
 
   function chose(f: File | null, p: string | null) { file = f; filePath = p; step = 2; job = null }
   async function pickNative(e: Event) {

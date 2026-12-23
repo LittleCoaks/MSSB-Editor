@@ -5,7 +5,7 @@
 //! it replaces. That one's own export tells where each of its parts is and which material
 //! stands for which of its [`Look`]s, and the new file refers to both by name.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 
@@ -111,6 +111,8 @@ pub fn replace(
 
     // which part each mesh of the file goes to
     let mut hosts: Vec<usize> = Vec::new();
+    // the new meshes, by the part that takes them
+    let mut guests: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
     for m in &new.meshes {
         if let (Some(body), true) = (body, m.skeleton.is_some()) {
             hosts.push(body);
@@ -121,10 +123,7 @@ pub fn replace(
             continue;
         }
         if let Some(body) = body {
-            notes.push(format!(
-                "{} is new, and became a piece of the body.",
-                m.node
-            ));
+            guests.entry(body).or_default().push(&m.node);
             hosts.push(body);
             continue;
         }
@@ -138,11 +137,25 @@ pub fn replace(
         }
         let host = host(old, &places, m, &rules.ground)
             .context("the model has no part that can take a new one")?;
-        notes.push(format!(
-            "{} is new, and became a piece of the part {}.",
-            m.node, places[host].1.name
-        ));
+        guests.entry(host).or_default().push(&m.node);
         hosts.push(host);
+    }
+    for (host, names) in &guests {
+        let part = match body {
+            Some(b) if b == *host => "the body".to_string(),
+            _ => format!("the part {}", places[*host].1.name),
+        };
+        notes.push(match names.as_slice() {
+            [one] => format!("{one} is new, and became a piece of {part}."),
+            all => {
+                let first = all[..all.len().min(5)].join(", ");
+                let more = match all.len().saturating_sub(5) {
+                    0 => String::new(),
+                    n => format!(" and {n} more"),
+                };
+                format!("{first}{more} are new, and became pieces of {part}.")
+            }
+        });
     }
 
     let mut fresh = Fresh::default();

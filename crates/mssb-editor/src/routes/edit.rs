@@ -14,13 +14,14 @@ use mssb_core::resident;
 use mssb_core::store::Store;
 use mssb_core::texedit::replace_texture;
 use mssb_core::text;
-use mssb_core::together::Change;
+use mssb_core::together::{plan, Change};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{digits_param, entry, open};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
+use crate::undo::{self, Part, What};
 
 /// The payload of an upload: the `file` part, else the bytes of the `path` file.
 pub(super) fn payload(
@@ -58,26 +59,64 @@ fn new_thumbs(st: &Store, ids: &[u64]) {
 }
 
 /// Replaces an entry together with its identical copies: all of them change, or none.
+/// `what` names the edit for Undo.
 pub(super) fn replace_all(
     ctx: &Ctx,
     st: &mut Store,
     id: u64,
     data: &[u8],
+    what: &str,
 ) -> anyhow::Result<Replaced> {
-    let (own, done) = change::replace(st, id, data)?;
-    changed(ctx, st, &done);
-    Ok(own)
+    if let Some(name) = st.added.get(&id).map(|a| a.name.clone()) {
+        let what = What::file(what, st, id);
+        let before = undo::look(st, undo::added_parts(st, &name));
+        let (own, done) = change::replace(st, id, data)?;
+        undo::done(ctx, st, what, before);
+        changed(ctx, st, &done);
+        return Ok(own);
+    }
+    let done = replace_files(ctx, st, id, &[(id, data.to_vec())], what)?;
+    change::own_of(&done, id)
 }
 
-/// Changes every file and the ones that go with them, or none when one of them can't be.
+/// Replaces files that belong to one edit of `id`, each with its identical copies.
+fn replace_files(
+    ctx: &Ctx,
+    st: &mut Store,
+    id: u64,
+    new: &[(u64, Vec<u8>)],
+    what: &str,
+) -> anyhow::Result<change::Done> {
+    let what = What::file(what, st, id);
+    let changes = change::replacing(st, new)?;
+    change_all(ctx, st, changes, what)
+}
+
+/// Changes every file and the ones that go with them (`together.rs`), or none when one of
+/// them can't be.
 pub(super) fn change_all(
     ctx: &Ctx,
     st: &mut Store,
     changes: BTreeMap<u64, Change>,
-) -> anyhow::Result<()> {
-    let done = change::change_all(st, &changes)?;
+    what: What,
+) -> anyhow::Result<change::Done> {
+    let changes: Vec<(u64, Change)> = plan(st, &changes)?.into_iter().collect();
+    let parts = changes.iter().map(|(i, _)| Part::Entry(*i)).collect();
+    let before = undo::look(st, parts);
+    let made = apply_changes(ctx, st, changes)?;
+    undo::done(ctx, st, what, before);
+    Ok(made)
+}
+
+/// Changes exactly these files, or none when one of them can't be.
+pub(crate) fn apply_changes(
+    ctx: &Ctx,
+    st: &mut Store,
+    changes: Vec<(u64, Change)>,
+) -> anyhow::Result<change::Done> {
+    let done = change::change_these(st, changes)?;
     changed(ctx, st, &done);
-    Ok(())
+    Ok(done)
 }
 
 /// Forgets what was known of changed files.
@@ -102,7 +141,7 @@ pub fn post_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let mut w = ctx.write();
     let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
     let id = id_of(st, p.str("id"))?;
-    let r = replace_all(ctx, st, id, &data)?;
+    let r = replace_all(ctx, st, id, &data, "Replace")?;
     Resp::json(&serde_json::to_value(r)?)
 }
 
@@ -113,11 +152,13 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let e = st.get(&id.to_string())?;
     if e.archive == "disc" {
         let track = e.name.rsplit('/').next().unwrap_or("").to_string();
-        super::music::restore_track(st, &track)?;
+        super::music::restore_track(ctx, st, &track)?;
         return Resp::json(&json!({ "ok": true }));
     }
-    let done = change::restore(st, id)?;
-    changed(ctx, st, &done);
+    // the copies that were changed along with it go back along with it
+    let what = What::file("Restore", st, id);
+    let changes = change::restoring(st, id)?;
+    change_all(ctx, st, changes, what)?;
     Resp::json(&json!({ "ok": true }))
 }
 
@@ -140,7 +181,7 @@ pub fn post_text(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let new = text::with_strings(&now, &body.changes, st.script())?;
     let new = resident::keep_place(st, id, new)?;
     if new != *now {
-        replace_all(ctx, st, id, &new)?;
+        replace_all(ctx, st, id, &new, "Change text in")?;
     }
     Resp::json(&json!({ "ok": true }))
 }
@@ -187,10 +228,8 @@ pub fn post_model_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let id = id_of(st, p.str("id"))?;
     let made = model_import::import(st, st.get(&id.to_string())?, section, &file)
         .map_err(|e| ApiError::bad(format!("{e:#}")))?;
-    let done = change::replace_all(st, &made.files)?;
-    changed(ctx, st, &done);
-    let own = done.into_iter().find(|(i, _)| *i == id);
-    let mut out = match serde_json::to_value(own.and_then(|(_, r)| r))? {
+    let done = replace_files(ctx, st, id, &made.files, "Replace the model in")?;
+    let mut out = match serde_json::to_value(change::own_of(&done, id)?)? {
         Value::Object(m) => m,
         _ => serde_json::Map::new(),
     };
@@ -210,7 +249,7 @@ pub fn post_collision_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let id = id_of(st, p.str("id"))?;
     let made = park_collision::import(st, st.get(&id.to_string())?, &file)
         .map_err(|e| ApiError::bad(format!("{e:#}")))?;
-    let r = replace_all(ctx, st, id, &made.data)?;
+    let r = replace_all(ctx, st, id, &made.data, "Replace the walls and ground of")?;
     let mut out = match serde_json::to_value(r)? {
         Value::Object(m) => m,
         _ => serde_json::Map::new(),
@@ -241,6 +280,7 @@ pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
         replace_texture(&original, &fi, n as i64, &image, resize)
             .map_err(|e| ApiError::bad(format!("{e:#}")))?
     };
+    let label = format!("Replace texture {n} in");
     let r = if st.added_has_pngs(id) {
         // the folder keeps the PNG, at the size the texture gets
         let png = if resize {
@@ -250,12 +290,15 @@ pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
             let rgba = resize_image(&rgba, w, h, info.width, info.height)?;
             to_png(info.width, info.height, &rgba)?
         };
-        let r = st.set_added_picture(id, n, Some(&png));
+        let name = st.added.get(&id).map(|a| a.name.clone());
+        let r = undo::added(ctx, st, name.as_deref(), &label, |st| {
+            Ok((st.set_added_picture(id, n, Some(&png))?, name.clone()))
+        });
         new_thumbs(st, &[id]);
         ctx.invalidate();
         Replaced::Project(r?)
     } else {
-        replace_all(ctx, st, id, &data)?
+        replace_all(ctx, st, id, &data, &label)?
     };
     // Python: {**r, "texture": info.as_dict()}
     let mut out = match serde_json::to_value(r)? {

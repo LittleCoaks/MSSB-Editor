@@ -47,8 +47,8 @@ fn restore_one(st: &mut Store, id: u64) -> Result<()> {
     Ok(())
 }
 
-/// Replaces files, each together with its identical copies.
-pub fn replace_all(st: &mut Store, new: &[(u64, Vec<u8>)]) -> Result<Done> {
+/// The changes that replace files, each together with its identical copies.
+pub fn replacing(st: &Store, new: &[(u64, Vec<u8>)]) -> Result<BTreeMap<u64, Change>> {
     let mut changes = BTreeMap::new();
     for (id, data) in new {
         let data = Arc::new(data.clone());
@@ -57,35 +57,54 @@ pub fn replace_all(st: &mut Store, new: &[(u64, Vec<u8>)]) -> Result<Done> {
         }
         changes.insert(*id, Change::Write(data));
     }
-    change_all(st, &changes)
+    Ok(changes)
 }
 
-/// Replaces one file and its identical copies.
-pub fn replace(st: &mut Store, id: u64, data: &[u8]) -> Result<(Replaced, Done)> {
-    let done = replace_all(st, &[(id, data.to_vec())])?;
-    let own = done.iter().find(|(i, _)| *i == id);
-    let own = own.and_then(|(_, r)| r.clone());
-    let own = own.ok_or_else(|| anyhow!("entry {id} was not replaced"))?;
-    Ok((own, done))
-}
-
-/// Puts the original of a file back, and those of the copies that were changed along with it.
-pub fn restore(st: &mut Store, id: u64) -> Result<Done> {
+/// The changes that put the original of a file back, and those of the copies that were changed
+/// along with it.
+pub fn restoring(st: &Store, id: u64) -> Result<BTreeMap<u64, Change>> {
     let modified = st.modified_ids()?;
     let mut ids = copies_of(st, st.get(&id.to_string())?)?;
     ids.retain(|i| modified.contains(i));
     ids.push(id);
-    let changes = ids.into_iter().map(|i| (i, Change::Restore)).collect();
-    change_all(st, &changes)
+    Ok(ids.into_iter().map(|i| (i, Change::Restore)).collect())
+}
+
+/// Replaces one file and its identical copies.
+pub fn replace(st: &mut Store, id: u64, data: &[u8]) -> Result<(Replaced, Done)> {
+    if st.added.contains_key(&id) {
+        let r = replace_one(st, id, data)?;
+        return Ok((r.clone(), vec![(id, Some(r))]));
+    }
+    let changes = replacing(st, &[(id, data.to_vec())])?;
+    let done = change_all(st, &changes)?;
+    let own = own_of(&done, id)?;
+    Ok((own, done))
+}
+
+/// Where one of the changed files went.
+pub fn own_of(done: &Done, id: u64) -> Result<Replaced> {
+    let own = done.iter().find(|(i, _)| *i == id);
+    let own = own.and_then(|(_, r)| r.clone());
+    own.ok_or_else(|| anyhow!("entry {id} was not replaced"))
 }
 
 /// Changes every file and the ones that go with them (`together.rs`), or none when one of
 /// them can't be.
 pub fn change_all(st: &mut Store, changes: &BTreeMap<u64, Change>) -> Result<Done> {
-    let mut changes: Vec<(u64, Change)> = plan(st, changes)?.into_iter().collect();
+    let changes = plan(st, changes)?;
+    change_these(st, changes.into_iter().collect())
+}
+
+/// Changes exactly these files, or none when one of them can't be.
+pub fn change_these(st: &mut Store, mut changes: Vec<(u64, Change)>) -> Result<Done> {
     // a file in ARAM can only grow so far, so those go first and refuse before the others
-    // are written
-    changes.sort_by_key(|(i, _)| !in_aram(st, *i));
+    // are written; the ones that get smaller make room for the ones that grow
+    let growth = |id: u64, c: &Change| match c {
+        Change::Write(d) => d.len() as i64 - st.by_id(id).map_or(0, |e| e.size as i64),
+        Change::Restore => i64::MIN,
+    };
+    changes.sort_by_cached_key(|(i, c)| (!in_aram(st, *i), growth(*i, c)));
     let written = changes.iter().filter_map(|(i, c)| match c {
         Change::Write(data) => Some((*i, data.clone())),
         Change::Restore => None,

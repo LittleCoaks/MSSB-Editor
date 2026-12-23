@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 use super::arg;
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
+use crate::undo::{self, Part, What};
 
 const READ_ONLY: &str = "the game is read-only; extract it to a folder first";
 
@@ -96,15 +97,17 @@ pub fn post_restore(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let st = w
         .as_mut()
         .ok_or_else(|| ApiError::from(anyhow::Error::new(ctx.no_game())))?;
-    restore_track(st, track)?;
+    restore_track(ctx, st, track)?;
     Resp::json(&json!({ "ok": true }))
 }
 
 /// Puts a track's original back.
-pub(super) fn restore_track(st: &mut Store, track: &str) -> Result<(), ApiError> {
+pub(super) fn restore_track(ctx: &Ctx, st: &mut Store, track: &str) -> Result<(), ApiError> {
     let root = music::game_root().ok_or_else(|| ApiError::bad(READ_ONLY))?;
+    let before = undo::look(st, vec![Part::Track(track.to_string())]);
     music::restore(&root, track)?;
     st.refresh_disc_entries();
+    undo::done(ctx, st, What::new("Restore", track), before);
     Ok(())
 }
 
@@ -180,10 +183,14 @@ pub fn post_install(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         let run = || -> anyhow::Result<Value> {
             let mut progress =
                 |done: usize, total: usize| job.set_progress(done as u64, total as u64);
+            let part = vec![Part::Track(track_name.clone())];
+            let before = ctx_ptr.read().as_ref().map(|st| undo::look(st, part));
             let r = music::install(&src, &root, &track_name, Some(&mut progress))?;
             // only now: encoding takes a while, and the page keeps reading the game
             if let Some(st) = ctx_ptr.write().as_mut() {
                 st.refresh_disc_entries();
+                let what = What::new("Replace", &track_name);
+                undo::done(ctx_ptr, st, what, before.unwrap_or_default());
             }
             Ok(serde_json::to_value(r)?)
         };

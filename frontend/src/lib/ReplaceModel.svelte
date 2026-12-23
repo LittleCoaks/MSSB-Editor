@@ -47,11 +47,11 @@
     <p>Keep the names of the materials that the model already has, since a name says how the game draws the surface. A material with a new name brings its own picture or colour. Pictures of existing materials are changed on the Textures tab.</p>
     {#if info.skeleton}
       <p>The game's animations move the bones by number, so keep the skeleton with its bones and their names. Bones can't be added. Give new meshes an Armature modifier and vertex groups named after the bones, or make a bone their parent. A point can have up to four bones.</p>
-      <p>This file is one of several that show the character. A match uses model.dat up close and model_lod.dat farther away. The hands and the selection screens have files of their own. Replace each one that should change.</p>
-      <p>The characters of a match share one block of memory, and the largest one decides how much of it each gets. A model that is too large is refused.</p>
+      <p>This file is one of several that show the character. A match uses model.dat up close and model_lod.dat farther away. Even the pitcher that the batter sees is the second one. The hands, the selection screens and the challenge map have files of their own. Replace each one that should change.</p>
+      <p>The characters of a match share one block of memory, and the largest one decides how much of it each gets. A model that is too large is refused. Shade new parts smooth where you can: flat shading gives each triangle its own points, which makes the model several times larger.</p>
     {/if}
     {#if info.shapes}
-      <p>The shape keys are the expressions or the grips of this model. Keep their names (shape 1, shape 2, …), since the animations pick them by number. A mesh without them keeps one shape.</p>
+      <p>The shape keys are the expressions or the grips of this model. Keep their names (shape 1, shape 2, …), since the animations pick them by number. A mesh without them keeps one shape. The bat and the ball are part of the hand that holds them, and are shrunk to a point in the shapes without them. A hand is in more than one file, and those change together.</p>
     {/if}
     {#if info.stadium}
       <p>A stadium can also be made from nothing. Keep the original open in Blender as a guide to size and place. Players' shadows fall on surfaces that lie flat.</p>

@@ -1210,6 +1210,33 @@ impl<'a> Values<'a> {
         Editor::new(self.game)?.write_values(&s.address(), now, &new)
     }
 
+    /// The name people know a table by.
+    pub fn title(&self, key: &str) -> Result<String> {
+        let s = find(&self.ix, key)?;
+        let title = s.curated.map(|c| c.title.clone());
+        Ok(title.unwrap_or_else(|| s.sym.name.clone()))
+    }
+
+    /// The source file a decomp folder has the table in. None for an extracted game.
+    pub fn source_of(&self, key: &str) -> Result<Option<PathBuf>> {
+        let s = find(&self.ix, key)?;
+        let src = self.tree.as_ref().and_then(|t| t.find(s.sym));
+        Ok(src.map(|f| f.path.clone()))
+    }
+
+    /// A table's bytes in an extracted game's code.
+    pub fn raw(&self, key: &str) -> Result<Vec<u8>> {
+        self.check()?;
+        Ok(self.bytes(&find(&self.ix, key)?)?.to_vec())
+    }
+
+    /// Writes what [`Values::raw`] read.
+    pub fn set_raw(&self, key: &str, new: &[u8]) -> Result<()> {
+        self.check()?;
+        let s = find(&self.ix, key)?;
+        Editor::new(self.game)?.write_values(&s.address(), self.bytes(&s)?, new)
+    }
+
     /// Puts a table's original numbers back.
     pub fn restore(&self, key: &str) -> Result<()> {
         self.check()?;

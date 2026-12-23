@@ -43,6 +43,10 @@ what a thing is, and never need to know which file it is in:
   id (`#91`), offset (`0x9504800`) or symbol.
 - **Changes** (top bar, once something is changed) - everything that differs
   from the original game, each with Restore, and Restore everything.
+- **Undo and Redo** (top bar, Ctrl+Z and Ctrl+Y) - take back saved edits one at a
+  time, also Restore everything and changes to added files. They last until the
+  editor is closed or another game is opened. A file that another program changed
+  after the edit is left as it is.
 - **Game and settings** - choose the ISO or folder, extract it for editing,
   the emulator and updates.
 
@@ -384,6 +388,8 @@ entry can be replaced with new raw contents, from its page
 or from the command line:
 
 ```bash
+mssbtool editor replace-model 91 2 mario.glb   # one model of entry 91, from a glTF file
+mssbtool editor replace-collision 8 park.glb   # a stadium's walls and ground
 mssbtool editor replace 893 my_mario_pack.bin   # entry id + file with the raw (decompressed) contents
 mssbtool editor modified                        # what has been replaced
 mssbtool editor restore-entry 893               # undo
@@ -448,8 +454,7 @@ would be loaded into too little:
 For all but the last, the editor makes the other files larger along with the one
 you change (`crates/mssb-core/src/together.rs`). They are filled up with zeros and
 keep what is in them. They are listed on the Changes page, and go back to their
-originals once no file needs the room. `mssbtool` changes one file at a time, and
-its message names the file to make larger first.
+originals once no file needs the room. `mssbtool` does the same, and lists them.
 
 A colour's own `char/<colour>/model.dat` has the same textures as its
 `aram/char/<colour>/textures.dat`, and the game draws the second ones. Changing
@@ -599,7 +604,7 @@ mssbtool editor dump                  # or the whole disc (1.4 GB), the folder D
 mssbtool editor music list
 mssbtool editor music install song.mp3 --track mario_01_h.adp
 mssbtool editor music restore --track mario_01_h.adp
-mssbtool editor music --root "D:\dumps\GYQE01\files" list   # another dump (also sets the game)
+mssbtool editor music --root "D:\dumps\GYQE01\files" list   # another dump, for this command only
 ```
 
 Any audio the built-in decoder (symphonia) can open is conformed to 48 kHz
@@ -1137,6 +1142,31 @@ custom-texture pack; a single texture's
 Download PNG also saves under its Dolphin name. Edit the PNGs (same or larger
 size) and Dolphin loads them in place of the originals, no ISO change needed.
 
+### Replacing 3D models
+
+*Replace this model…* on a file's page and `mssbtool editor replace-model` put a
+binary glTF file (`.glb`) in place of a model. Start from the model's own
+download. In Blender's export settings, set Vertex Color to Active. The page has
+the details under *How to make a replacement*.
+
+- **Materials.** One with the original's name is drawn as the game draws it. One
+  with a new name brings its own picture or colour.
+- **Bones.** The game's animations move the bones by number, so the skeleton
+  keeps its bones and their names. A point has up to four bones.
+- **Expressions and grips** are shape keys, and keep their names. A hand's bat and
+  ball are part of its model: they are shrunk to a point in the shapes without them.
+- **A character is several files.** A match shows `model.dat` up close and
+  `model_lod.dat` from farther away, such as the pitcher seen by the batter.
+  Every colour gets a new model, and so do the other files with the same hand. The
+  selection screens and the challenge map have models of their own.
+- **Size.** Flat shading gives each triangle its own points, which makes a model
+  several times larger. A match sets memory aside by the largest file of each
+  kind (`crates/mssb-core/src/park_size.rs`), and a file that leaves too little is
+  refused. With the original stadiums, a character's `model.dat` can be about
+  355,000 bytes.
+
+Models that glTF can't hold can't be replaced. The page says so on those.
+
 ### Replacing a texture
 
 `replace-texture` (and *Replace with PNG* in the gallery) re-encodes a PNG in
@@ -1223,6 +1253,12 @@ crates/mssb-core/src/
   resident.rs     warns when edits move the code modules in memory, where Rio's codes look
   c3.rs           C3 GeoPalette model parsing, actors, OBJ and glTF export (rigged)
   dae.rs          COLLADA export: geometry, skeleton, skin, animation clips
+  glb.rs          reads glTF files; geo.rs and surface.rs write the game's models
+  remodel.rs      a new model from a glTF file; rigged.rs its bones and shapes
+  skin.rs         bone weights; morph.rs the shapes of faces and hands
+  model_import.rs puts a new model in a file; park_collision.rs walls and ground
+  park_size.rs    whether stadiums and characters fit in the game's memory
+  change.rs       writes all the files of one edit, or none
   anim.rs         ANIM banks and skin files
   store/          index + archive + cache + extraction
   catalog.rs      groups entries into characters / stadiums / menus / ... for the UI

@@ -1254,10 +1254,13 @@ impl Store {
         Ok((m, pngs, modes, bones))
     }
 
-    /// The options for a file that other programs open: a model that bends always has its skeleton.
+    /// The options for a file that other programs open. A model whose points move always has its
+    /// skeleton: without one its parts are turned into place, and its shapes would not be.
     fn with_skeleton(&self, e: &Entry, section: usize, opts: &ModelOpts) -> Result<ModelOpts> {
         Ok(ModelOpts {
-            rig: opts.rig || self.skin_section(e, section)?.is_some(),
+            rig: opts.rig
+                || self.skin_section(e, section)?.is_some()
+                || self.morph_section(e, section)?.is_some(),
             ..opts.clone()
         })
     }

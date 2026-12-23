@@ -50,15 +50,20 @@ pub fn game_root() -> Option<PathBuf> {
     tracks::find_root(&files)
 }
 
-/// Point the editor at a game folder, checking that it holds the game's music.
-pub fn set_game_root(path: &Path) -> Result<PathBuf> {
-    let Some(root) = tracks::find_root(path) else {
-        return Err(InstallError(format!(
+/// The game folder at a path, checking that it holds the game's music. Saves nothing.
+pub fn root_at(path: &Path) -> Result<PathBuf> {
+    tracks::find_root(path).ok_or_else(|| {
+        InstallError(format!(
             "{} does not contain snd/my_snd_h with the game's music",
             path.display()
         ))
-        .into());
-    };
+        .into()
+    })
+}
+
+/// Point the editor at a game folder, checking that it holds the game's music.
+pub fn set_game_root(path: &Path) -> Result<PathBuf> {
+    let root = root_at(path)?;
     let g = current_game();
     let named_files = root.file_name() == Some(OsStr::new("files"));
     let parent = root

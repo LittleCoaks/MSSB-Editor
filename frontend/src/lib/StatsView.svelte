@@ -29,6 +29,8 @@
     d = null; sel = null; editRow = null; chemOpen = false; drafts = {}; err = ''
     load()
   })
+  let undos = app.undos
+  $effect(() => { if (app.undos !== undos) { undos = app.undos; load() } })
 
   // [field on the row, short heading, plain label]. class_name shows the class name and is saved as character_class.
   const COLS: [string, string, string][] = [
