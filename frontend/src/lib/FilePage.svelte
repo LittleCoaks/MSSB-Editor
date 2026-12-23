@@ -52,7 +52,7 @@
   // "text:12" opens the text at string 12
   const part = $derived(tab.split(':'))
   const current = $derived(viewers.find(v => v.id === part[0])?.id ?? viewers[0]?.id ?? 'data')
-  function pick(t: string) { tab = t; setTab(t) }
+  async function pick(t: string) { if (await setTab(t)) tab = t }
 
   // The one download the file's open part offers, in the format that part is.
   const main = $derived.by((): { href: string; label: string } | null => {

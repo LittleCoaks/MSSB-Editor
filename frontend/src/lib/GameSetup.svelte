@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { app } from './state.svelte'
   import { to } from './router.svelte'
+  import { mayGo, OPEN_GAME, EXTRACT, SWITCH_RELEASE } from './unsaved.svelte'
   import { api, native, onDropPaths, kb, pollJob, type EmulatorState, type FsListing, type Job } from './api'
 
   // updates
@@ -46,7 +47,7 @@
   }
 
   async function use(p: string) {
-    if (!p) return
+    if (!p || !(await mayGo(OPEN_GAME))) return
     busy = true; msg = 'checking…'
     try {
       await api.setGame(p)
@@ -67,6 +68,7 @@
   function drop(e: DragEvent) { e.preventDefault(); over = false }
   onMount(() => onDropPaths(ps => { if (ps.length) use(ps[0]) }, on => (over = on)))
   async function extract(only: string) {
+    if (!(await mayGo(EXTRACT))) return
     try {
       const { job } = await api.dumpGame(only)
       dump = await pollJob(job, api.job, j => (dump = j))
@@ -78,7 +80,7 @@
   let discMsg = $state('')
   let discJob = $state<Job | null>(null)
   async function extractDisc(p: string) {
-    if (!p) return
+    if (!p || !(await mayGo(EXTRACT))) return
     discPath = p; discMsg = ''
     try {
       const { job } = await api.extractDisc(p)
@@ -96,6 +98,7 @@
   let relMsg = $state('')
   let relBusy = $state(false)
   async function setRelease(key: string) {
+    if (!(await mayGo(SWITCH_RELEASE))) return
     relBusy = true; relMsg = ''
     try { await api.setRelease(key); discJob = null; await app.refresh() } catch (e: any) { relMsg = e.message } finally { relBusy = false }
   }

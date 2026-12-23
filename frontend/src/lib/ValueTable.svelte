@@ -4,6 +4,8 @@
   import { api, type Cell, type TableData } from './api'
   import { app } from './state.svelte'
   import { to } from './router.svelte'
+  import { register } from './unsaved.svelte'
+  import { onMount } from 'svelte'
 
   let { key_, only, compact = false }: { key_: string; only?: number; compact?: boolean } = $props()
 
@@ -64,8 +66,10 @@
     return n === d.values[i] ? '' : 'edited'
   }
 
-  async function save() {
-    if (!d || bad || !pending.length) return
+  // true when saved (or nothing to save); false keeps the edits and shows why
+  async function save(): Promise<boolean> {
+    if (!d || !pending.length) return true
+    if (bad) { err = `${bad} ${bad === 1 ? 'edit' : 'edits'} can't be saved.`; return false }
     const changes: Record<number, number | string> = {}
     for (const p of pending) changes[p.i] = p.n as number | string
     const k = key_
@@ -75,10 +79,12 @@
       // another table can be open by now
       if (k === key_) { d = r; drafts = {} }
       await app.edited()
-    } catch (e: any) { err = e.message } finally { busy = false }
+      return true
+    } catch (e: any) { err = e.message; return false } finally { busy = false }
   }
 
   function cancel() { drafts = {}; err = '' }
+  onMount(() => register({ count: () => pending.length, save, discard: () => { drafts = {} } }))
 
   async function restore() {
     busy = true; err = ''
