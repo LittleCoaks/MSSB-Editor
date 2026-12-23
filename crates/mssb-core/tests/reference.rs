@@ -139,6 +139,27 @@ fn model_hash(m: &c3::Model) -> String {
             }
         }
     }
+    // nor how a draw lays another texture over its own
+    for mm in m
+        .meshes
+        .iter()
+        .filter(|mm| mm.draws.iter().any(|d| d.overlay.is_some()))
+    {
+        for q in mm.uvs1.iter().chain(&mm.uvs2) {
+            p.floats(q);
+        }
+        for o in mm.draws.iter().filter_map(|d| d.overlay.as_ref()) {
+            p.str(o.blend.name());
+            for l in std::iter::once(&o.picture).chain(&o.mask) {
+                p.int(l.texture as i64);
+                p.int(i64::from(l.wrap));
+                p.int(l.set as i64);
+                for v in l.uvs.iter().flatten() {
+                    p.opt_int(v.map(|x| x as i64));
+                }
+            }
+        }
+    }
     p.hash()
 }
 

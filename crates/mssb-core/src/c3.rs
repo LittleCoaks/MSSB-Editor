@@ -74,6 +74,8 @@ pub struct Draw {
     pub wrap: u32,
     /// the picture seen through `texture`, when that is only a mask
     pub picture: Option<Picture>,
+    /// what the game lays over the texture (or over the masked picture)
+    pub overlay: Option<Overlay>,
 }
 
 /// The second texture of a draw whose first is a mask.
@@ -86,6 +88,57 @@ pub struct Picture {
     pub mask: Option<usize>,
     /// each corner's index into the mesh's `uvs1`, in the order of the draw's `tris`
     pub uvs: Vec<[Option<usize>; 3]>,
+}
+
+/// A texture that a draw lays over its first one, on coordinates of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Overlay {
+    pub blend: TexBlend,
+    pub picture: Layer,
+    /// thins the picture out, on another set of coordinates
+    pub mask: Option<Layer>,
+}
+
+/// How an overlay joins what is below it. Its alpha says how much of it to use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TexBlend {
+    Mix,
+    Add,
+    Subtract,
+}
+
+impl TexBlend {
+    pub fn name(self) -> &'static str {
+        match self {
+            TexBlend::Mix => "mix",
+            TexBlend::Add => "add",
+            TexBlend::Subtract => "subtract",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layer {
+    pub texture: usize,
+    pub wrap: u32,
+    /// Its brightness is its alpha, as the console has it for the intensity formats. Known once
+    /// the textures are (`export_model`).
+    pub grey: bool,
+    /// the set of coordinates it uses: 1 for the mesh's `uvs1`, 2 for `uvs2`
+    pub set: usize,
+    /// each corner's index into that set, in the order of the draw's `tris`
+    pub uvs: Vec<[Option<usize>; 3]>,
+}
+
+/// The channels of the mask and the picture of a draw's overlay, by its texture stages: mode 7 of
+/// the game's `Custom_SetState` lays a texture over the ones before it, and mode 6 is its mask.
+fn overlay_channels(tev: u32) -> Option<(Option<usize>, usize)> {
+    match (tev & 0xF, tev >> 4 & 0xF, tev >> 8 & 0xF) {
+        (1..=4, 7, _) => Some((None, 1)),
+        (1..=4, 6, 7) => Some((Some(1), 2)),
+        (0xA, 0xC, 7) => Some((None, 2)),
+        _ => None,
+    }
 }
 
 /// The first two texture stages of a draw that takes its alpha from the first texture and its
@@ -107,6 +160,7 @@ impl Draw {
             tev: 1,
             wrap: 0x11,
             picture: None,
+            overlay: None,
         }
     }
 }
@@ -117,8 +171,10 @@ pub struct Mesh {
     pub positions: Vec<[f64; 3]>,
     pub normals: Vec<[f64; 3]>,
     pub uvs: Vec<[f64; 2]>,
-    /// a second set, for a draw's `picture`
+    /// a second set, for a draw's `picture` or `overlay`
     pub uvs1: Vec<[f64; 2]>,
+    /// a third set, for a draw's `overlay`
+    pub uvs2: Vec<[f64; 2]>,
     pub draws: Vec<Draw>,
     pub tpl_names: Vec<String>,
     /// bone id this mesh hangs from (attached parts such as hands)
@@ -142,6 +198,7 @@ impl Mesh {
             normals,
             uvs,
             uvs1: Vec::new(),
+            uvs2: Vec::new(),
             draws,
             tpl_names: Vec::new(),
             attach: None,
@@ -292,6 +349,7 @@ pub struct Layout {
     pub norm: (usize, usize),
     pub uv: (usize, usize),
     pub uv1: (usize, usize),
+    pub uv2: (usize, usize),
     pub col: (usize, usize),
 }
 
@@ -310,6 +368,7 @@ pub fn vertex_layout(setting: u32) -> Layout {
         norm: (offs[2], sizes[2]),
         uv: (offs[5], sizes[5]),
         uv1: (offs[6], sizes[6]),
+        uv2: (offs[7], sizes[7]),
         col: (offs[3], sizes[3]),
     }
 }
@@ -503,6 +562,7 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
         let mut normals = Vec::new();
         let mut uvs = Vec::new();
         let mut uvs1 = Vec::new();
+        let mut uvs2 = Vec::new();
         let mut cols = Vec::new();
         let mut tpl_names = Vec::new();
         if pcol != 0 {
@@ -542,6 +602,7 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
                 match t {
                     0 => uvs = array::<2>(data, dol + a, cnt, q, nc),
                     1 => uvs1 = array::<2>(data, dol + a, cnt, q, nc),
+                    2 => uvs2 = array::<2>(data, dol + a, cnt, q, nc),
                     _ => {}
                 }
             }
@@ -551,8 +612,8 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
             let pstates = n_u32(data, dol + pdisp + 4)? as usize;
             let nstates = usize::from(n_u16(data, dol + pdisp + 8)?);
             let mut layout: Option<Layout> = None;
-            // the texture and wrap modes bound to the first two channels
-            let mut bound: [Option<(usize, u32)>; 2] = [None; 2];
+            // the texture, wrap modes and way of blending bound to the first three channels
+            let mut bound: [Option<(usize, u32, TexBlend)>; 3] = [None; 3];
             let mut tev = 0;
             for s in 0..nstates {
                 let rec = dol + pstates + s * 16;
@@ -563,7 +624,13 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
                 if sid == 1 {
                     // the Chain Chomp's eyes and teeth clamp; most others repeat
                     if let Some(b) = bound.get_mut((setting >> 13) as usize & 7) {
-                        *b = Some(((setting & 0x1FFF) as usize, (setting >> 16) & 0xFF));
+                        let blend = match n_u16(data, rec + 2)? {
+                            1 => TexBlend::Add,
+                            2 => TexBlend::Subtract,
+                            _ => TexBlend::Mix,
+                        };
+                        let texture = (setting & 0x1FFF) as usize;
+                        *b = Some((texture, (setting >> 16) & 0xFF, blend));
                     }
                 } else if sid == 2 {
                     layout = Some(vertex_layout(setting));
@@ -575,28 +642,60 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
                     if tris.is_empty() {
                         continue;
                     }
+                    // each corner's place in the second or third set of coordinates
+                    let corners = |set: usize| -> Result<Vec<[Option<usize>; 3]>> {
+                        let other = Layout {
+                            uv: if set == 1 { lay.uv1 } else { lay.uv2 },
+                            ..lay.clone()
+                        };
+                        let tris = primitives(data, dol + plist, blen, &other)?;
+                        Ok(tris.iter().map(|t| t.map(|v| v.2)).collect())
+                    };
+                    let layer = |set: usize| -> Result<Option<Layer>> {
+                        let Some((texture, wrap, _)) = bound[set] else {
+                            return Ok(None);
+                        };
+                        Ok(Some(Layer {
+                            texture,
+                            wrap,
+                            grey: false,
+                            set,
+                            uvs: corners(set)?,
+                        }))
+                    };
                     let picture = match bound[1] {
-                        Some((texture, wrap)) if tev & 0xFF == TEV_MASKED => {
-                            let second = Layout {
-                                uv: lay.uv1,
-                                ..lay.clone()
-                            };
-                            let corners = primitives(data, dol + plist, blen, &second)?;
-                            Some(Picture {
-                                texture,
-                                wrap,
-                                mask: None,
-                                uvs: corners.iter().map(|t| t.map(|v| v.2)).collect(),
-                            })
-                        }
+                        Some((texture, wrap, _)) if tev & 0xFF == TEV_MASKED => Some(Picture {
+                            texture,
+                            wrap,
+                            mask: None,
+                            uvs: corners(1)?,
+                        }),
                         _ => None,
                     };
+                    let mut overlay = None;
+                    if let Some((mask, over)) = overlay_channels(tev) {
+                        let below = match mask {
+                            Some(set) => layer(set)?,
+                            None => None,
+                        };
+                        if let (Some(b), Some(picture)) = (bound[over], layer(over)?) {
+                            // a mask that is not bound leaves nothing to say where the picture goes
+                            if mask.is_none() || below.is_some() {
+                                overlay = Some(Overlay {
+                                    blend: b.2,
+                                    picture,
+                                    mask: below,
+                                });
+                            }
+                        }
+                    }
                     draws.push(Draw {
                         texture: bound[0].map(|b| b.0),
                         tris,
                         tev,
                         wrap: bound[0].map_or(0x11, |b| b.1),
                         picture,
+                        overlay,
                     });
                 }
             }
@@ -607,6 +706,7 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
             normals,
             uvs,
             uvs1,
+            uvs2,
             draws,
             tpl_names,
             attach: None,
@@ -1432,6 +1532,7 @@ pub(crate) mod tests {
             norm: (0, 0),
             uv: (0, 0),
             uv1: (0, 0),
+            uv2: (0, 0),
             col: (0, 0),
         };
         let data = [
@@ -1453,6 +1554,7 @@ pub(crate) mod tests {
             norm: (0, 0),
             uv: (0, 0),
             uv1: (0, 0),
+            uv2: (0, 0),
             col: (0, 0),
         };
         assert!(primitives(&[0x98, 0], 0, 2, &lay).is_err());
@@ -1532,6 +1634,53 @@ pub(crate) mod tests {
                 (Some(15), 0x01, None),
             ]
         );
+    }
+
+    #[test]
+    fn a_draw_keeps_what_it_lays_over_its_texture() {
+        let m = parse_geopalette(
+            &palette(&[
+                (2, 0x2808, false), // u8 position, two u8 texture coordinates
+                (1, 3 | 0x11 << 16, false),
+                (1, 8 | 1 << 13, false),
+                (3, 0x71, true),
+                (3, 0x1, true),
+                (3, 0x761, true), // the picture's own channel has nothing bound
+            ]),
+            0,
+        )
+        .expect("parse")
+        .expect("model");
+        let over = Overlay {
+            blend: TexBlend::Mix,
+            picture: Layer {
+                texture: 8,
+                wrap: 0,
+                grey: false,
+                set: 1,
+                uvs: vec![[Some(2), Some(1), Some(0)]],
+            },
+            mask: None,
+        };
+        let got: Vec<_> = m.meshes[0]
+            .draws
+            .iter()
+            .map(|d| (d.texture, d.overlay.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [(Some(3), Some(over)), (Some(3), None), (Some(3), None)]
+        );
+    }
+
+    #[test]
+    fn the_stages_say_which_channels_an_overlay_uses() {
+        assert_eq!(overlay_channels(0x71), Some((None, 1)));
+        assert_eq!(overlay_channels(0x764), Some((Some(1), 2)));
+        assert_eq!(overlay_channels(0x7CA), Some((None, 2)));
+        for plain in [0x1, 0x5, 0x11, 0xCA, 0x61] {
+            assert_eq!(overlay_channels(plain), None);
+        }
     }
 
     fn flat_mesh(heights: &[f64]) -> Mesh {

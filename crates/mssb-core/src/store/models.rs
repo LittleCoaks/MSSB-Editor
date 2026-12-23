@@ -245,6 +245,7 @@ fn rebuilt_mesh(mm: &Mesh, shift: usize, name: String, attach: Option<u16>) -> M
         normals: mm.normals.clone(),
         uvs: mm.uvs.clone(),
         uvs1: mm.uvs1.clone(),
+        uvs2: mm.uvs2.clone(),
         draws: mm
             .draws
             .iter()
@@ -256,6 +257,12 @@ fn rebuilt_mesh(mm: &Mesh, shift: usize, name: String, attach: Option<u16>) -> M
                 picture: d.picture.clone().map(|p| c3::Picture {
                     texture: p.texture + shift,
                     ..p
+                }),
+                overlay: d.overlay.clone().map(|mut o| {
+                    for l in std::iter::once(&mut o.picture).chain(o.mask.as_mut()) {
+                        l.texture += shift;
+                    }
+                    o
                 }),
             })
             .collect(),
@@ -283,6 +290,37 @@ fn decode(
     Ok((pngs, modes))
 }
 
+/// The textures `meshes` need: the ones they are drawn with, and the ones laid over those.
+fn textures_of(meshes: &[Mesh]) -> HashSet<usize> {
+    let draws = || meshes.iter().flat_map(|mm| &mm.draws);
+    let over = draws().filter_map(|d| d.overlay.as_ref());
+    draws()
+        .filter_map(|d| d.texture)
+        .chain(over.flat_map(|o| {
+            std::iter::once(&o.picture)
+                .chain(&o.mask)
+                .map(|l| l.texture)
+        }))
+        .collect()
+}
+
+/// Notes which overlay textures have their alpha in their brightness. The textures are numbered
+/// from `base` in the draws.
+fn grey_overlays(meshes: &mut [Mesh], texs: &[Tex<'_>], base: usize) {
+    for d in meshes.iter_mut().flat_map(|mm| &mut mm.draws) {
+        let Some(o) = &mut d.overlay else { continue };
+        for l in std::iter::once(&mut o.picture).chain(o.mask.as_mut()) {
+            let tex = l.texture.checked_sub(base).and_then(|i| texs.get(i));
+            l.grey = tex.is_some_and(|(_, t)| is_grey(t.fmt));
+        }
+    }
+}
+
+/// The console reads an intensity texture's brightness as its alpha too.
+fn is_grey(fmt: u32) -> bool {
+    matches!(fmt, gx::GX_TF_I4 | gx::GX_TF_I8)
+}
+
 /// Draws whose first texture is a mask for their second one, a picture on coordinates of its
 /// own. A plain model file has one texture for a surface, so the two become one: the picture's
 /// colours with the mask as alpha, on the mask's coordinates. A picture that repeats comes out
@@ -305,8 +343,7 @@ fn masked_layers(
             let (Some((_, mt)), Some((_, pt))) = (texs.get(key.0), texs.get(key.1)) else {
                 continue;
             };
-            // the console reads an intensity texture's brightness as its alpha too
-            let grey = matches!(mt.fmt, gx::GX_TF_I4 | gx::GX_TF_I8);
+            let grey = is_grey(mt.fmt);
             let new = match made.get(&key) {
                 Some(&n) => n,
                 None => {
@@ -1037,11 +1074,8 @@ impl Store {
                     .collect(),
             };
         }
-        let used: HashSet<usize> = m
-            .meshes
-            .iter()
-            .flat_map(|mm| mm.draws.iter().filter_map(|d| d.texture))
-            .collect();
+        let used = textures_of(&m.meshes);
+        grey_overlays(&mut m.meshes, &texs, 0);
         let (mut pngs, mut modes) = decode(&texs, &tex_data, &used)?;
         if base == 0 {
             masked_layers(&mut m, &texs, &tex_data, &mut pngs, &mut modes)?;
@@ -1070,10 +1104,8 @@ impl Store {
                 // hands and gloves carry no textures of their own: their draws index
                 // the character's body texture set (skin, glove leather)
                 let shift = if ptexs.is_empty() { 0 } else { next_tex };
-                let part_tex: HashSet<usize> = meshes
-                    .iter()
-                    .flat_map(|mm| mm.draws.iter().filter_map(|d| d.texture))
-                    .collect();
+                let part_tex = textures_of(&meshes);
+                let first = m.meshes.len();
                 for mm in &meshes {
                     // a table file's side is the file's, not its mesh name's:
                     // Dry Bones' R_glove01 names its mesh L_glove
@@ -1089,6 +1121,8 @@ impl Store {
                     let attach = part_bone(&name);
                     m.meshes.push(rebuilt_mesh(mm, shift, name, attach));
                 }
+                let own = if ptexs.is_empty() { &texs } else { &ptexs };
+                grey_overlays(&mut m.meshes[first..], own, shift);
                 if !ptexs.is_empty() {
                     let all: HashSet<usize> = (0..ptexs.len()).collect();
                     let (ppngs, pmodes) = decode(&ptexs, &pdata, &all)?;
@@ -1298,11 +1332,8 @@ impl Store {
             }
         }
         let mut m = Model { meshes };
-        let used: HashSet<usize> = m
-            .meshes
-            .iter()
-            .flat_map(|mm| mm.draws.iter().filter_map(|d| d.texture))
-            .collect();
+        let used = textures_of(&m.meshes);
+        grey_overlays(&mut m.meshes, &texs, 0);
         let (mut pngs, mut modes) = decode(&texs, &data, &used)?;
         masked_layers(&mut m, &texs, &data, &mut pngs, &mut modes)?;
         Ok((m, pngs, modes))

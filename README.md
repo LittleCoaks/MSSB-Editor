@@ -632,6 +632,17 @@ this, and also both originals: `extras.maskedLayer` holds the numbers of the
 `mask` and `picture` textures, and `TEXCOORD_1` places the picture. The viewer
 uses the originals. COLLADA and OBJ have the combined texture only.
 
+**Overlays.** Other draws lay a second texture over their own, again on
+coordinates of its own: the shade on the stands in Mario Stadium and Peach's
+Garden, the dirt around Yoshi Park. The overlay's alpha says how much of it to
+use, and it is mixed with, added to or subtracted from what is below. Some have
+a third texture that thins the overlay out. No single texture can stand for all
+this, so a glTF's material shows only the lowest one in other programs, and
+`extras.overlay` describes the rest: `blend` (`mix`, `add` or `subtract`), the
+`picture` and the `mask` if there is one, each with its glTF `texture`, its
+`texCoord` set and `alphaFromBrightness`. The viewer draws them. COLLADA and OBJ
+leave the overlay out, though its picture is among the exported textures.
+
 glTF and COLLADA also carry the skeleton, the skin and the animation banks (see
 below); OBJ is geometry only, so it comes out in the bind pose split into its
 named parts.
