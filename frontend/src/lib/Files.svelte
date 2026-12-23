@@ -4,10 +4,11 @@
   import { app } from './state.svelte'
   import { router, go } from './router.svelte'
   import { kindOf, isUnused } from './places'
-  import type { EntrySummary } from './api'
+  import { api, type EntrySummary } from './api'
   import FileList from './FileList.svelte'
   import FolderTree, { folderOf, NO_FOLDER } from './FolderTree.svelte'
   import ArchiveMap from './ArchiveMap.svelte'
+  import AddedDialog from './AddedDialog.svelte'
 
   const TECH_KEY = 'mssb.files.technical'
   let technical = $state(readTechnical())
@@ -54,6 +55,17 @@
       return sortDesc ? -c : c
     })
   })
+  let adding = $state(false)
+  async function add(name: string, file: File | null, options: Record<string, string>) {
+    const fd = new FormData()
+    fd.append('name', name)
+    if (file) fd.append('file', file)
+    for (const [k, v] of Object.entries(options)) fd.append(k, v)
+    const r = await api.addFile(fd)
+    await app.edited()
+    adding = false
+    go('file', r.id!)
+  }
   const hidden = $derived(all.filter(isUnused).length)
 </script>
 
@@ -65,8 +77,11 @@
       <select bind:value={kind} title="What the file is"><option value="">all types</option>{#each kinds as k}<option value={k}>{k}</option>{/each}</select>
       <label><input type="checkbox" bind:checked={onlyChanged}> changed only</label>
       <label><input type="checkbox" bind:checked={technical}> technical view</label>
-      <span class="dim small">{list.length} of {all.length} files{#if hidden} · {hidden} unused{/if}</span>
+      {#if app.canAdd}<button onclick={() => adding = true} title="Puts a file of your own in the game, for your C code to load">Add a file…</button>{/if}
+      <span class="dim small">{list.length} of {all.length} files{hidden ? ` · ${hidden} unused` : ''}</span>
     </div>
+
+    {#each app.addedProblems as p}<p class="warn small problem">{p}</p>{/each}
 
     {#if technical}
       <div class="toolbar">
@@ -83,13 +98,17 @@
       <ArchiveMap onpick={id => go('file', id)} />
     {/if}
 
-    <FileList entries={list} {technical} />
+    <FileList entries={list} {technical} empty={folder === 'added' && app.canAdd && !all.some(e => e.archive === 'added') ? 'Nothing is added yet. Add a file… puts a picture, a sound, a song or a file in the game’s own format here, for your C code to load.' : undefined} />
   </section>
 </div>
+{#if adding}
+  <AddedDialog title="Add a file to the game" action="Add" pick name={folder.startsWith('added/') ? folder.slice(6) + '/' : ''} onsave={add} onclose={() => adding = false} />
+{/if}
 
 <style>
   .files { flex: 1; display: flex; min-height: 0; }
   .list { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px 16px; min-height: 0; }
   .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .problem { margin: 0 0 10px; }
   .find { width: 320px; }
 </style>

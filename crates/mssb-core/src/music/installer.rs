@@ -5,11 +5,10 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use serde::Serialize;
 
 use super::audioin::{self, Probe};
-use super::dolinfo;
 use super::dtkadpcm;
 use super::tracks;
 
@@ -141,36 +140,61 @@ pub fn describe_source(path: &Path) -> Option<SourceInfo> {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InstallResult {
     pub destination: PathBuf,
-    /// Bytes written, padding included.
+    /// Bytes written.
     pub bytes: usize,
-    /// Bytes the encoder produced, before padding.
-    pub audio_bytes: usize,
     pub seconds: f64,
     pub source_rate: u32,
     pub resampled: bool,
     pub backup: Option<PathBuf>,
     pub is_custom_slot: bool,
-    pub stock_size: Option<u32>,
-    pub padded: bool,
-    pub truncated: bool,
-    pub gecko: Vec<String>,
-    pub dol: Option<PathBuf>,
-    pub in_stream_table: bool,
+}
+
+/// An audio file as streamed music.
+pub struct Song {
+    pub data: Vec<u8>,
+    pub seconds: f64,
+    pub source_rate: u32,
+    pub resampled: bool,
+}
+
+/// Reads an audio file and encodes it, at 48 kHz. The result is a whole number of the 32 KB
+/// blocks the drive reads, so up to 0.6 seconds of silence end it.
+pub fn encode(audio_path: &Path, progress: Option<&mut dyn FnMut(usize, usize)>) -> Result<Song> {
+    let (mut left, mut right, rate) = match audioin::load(audio_path) {
+        Ok(audio) => audio,
+        Err(e) => return refuse(e.0),
+    };
+    if left.len().min(right.len()) < dtkadpcm::SAMPLES_PER_FRAME {
+        return refuse("That audio file is too short to encode.");
+    }
+    let resampled = rate != dtkadpcm::SAMPLE_RATE;
+    if resampled {
+        left = dtkadpcm::resample(&left, rate, dtkadpcm::SAMPLE_RATE)?;
+        right = dtkadpcm::resample(&right, rate, dtkadpcm::SAMPLE_RATE)?;
+    }
+    let data = dtkadpcm::encode_with_progress(&left, &right, progress);
+    if data.is_empty() {
+        return refuse("Encoding produced no audio.");
+    }
+    Ok(Song {
+        data,
+        seconds: left.len() as f64 / f64::from(dtkadpcm::SAMPLE_RATE),
+        source_rate: rate,
+        resampled,
+    })
 }
 
 /// Encode `audio_path` and write it as `target` inside the dump.
 ///
-/// The console streams `size` bytes from the DOL's music table rather than the
-/// real file length, so by default a shorter track is padded with silence up to
-/// the stock size. That keeps the game from reading past the end of the file;
-/// apply the returned Gecko lines instead if you want the loop to be tight.
+/// It can have any length. The code's table of tracks has a length for each, but nothing
+/// reads it: `DVDPrepareStreamAsync` is called for the whole file, and the game starts the
+/// track again at its end.
 pub fn install(
     audio_path: &Path,
     root: &Path,
     target: &str,
     progress: Option<&mut dyn FnMut(usize, usize)>,
     backup: bool,
-    pad_to_stock: bool,
 ) -> Result<InstallResult> {
     if !audio_path.is_file() {
         return refuse(format!("Audio file not found: {}", audio_path.display()));
@@ -183,55 +207,7 @@ pub fn install(
         ));
     }
 
-    let (mut left, mut right, rate) = match audioin::load(audio_path) {
-        Ok(audio) => audio,
-        Err(e) => return refuse(e.0),
-    };
-
-    let n = left.len().min(right.len());
-    if n < dtkadpcm::SAMPLES_PER_FRAME {
-        return refuse("That audio file is too short to encode.");
-    }
-
-    let mut resampled = false;
-    if rate != dtkadpcm::SAMPLE_RATE {
-        left = dtkadpcm::resample(&left, rate, dtkadpcm::SAMPLE_RATE)?;
-        right = dtkadpcm::resample(&right, rate, dtkadpcm::SAMPLE_RATE)?;
-        resampled = true;
-    }
-
-    let mut data = dtkadpcm::encode_with_progress(&left, &right, progress);
-    if data.is_empty() {
-        return refuse("Encoding produced no audio.");
-    }
-
-    let audio_bytes = data.len();
-    let table = dolinfo::read_table(root);
-    let info = table.get(target);
-    let stock_size = match info {
-        Some(i) => match i.size {
-            Some(s) => Some(s),
-            None => bail!("the stream table entry for {target} has no size"),
-        },
-        None => None,
-    };
-    let mut padded = false;
-    let mut truncated = false;
-    let mut gecko = Vec::new();
-
-    if let (Some(info), Some(stock)) = (info, stock_size) {
-        let stock = stock as usize;
-        if audio_bytes < stock && pad_to_stock {
-            data.resize(stock, 0);
-            padded = true;
-        } else if audio_bytes > stock {
-            truncated = true;
-        }
-        if audio_bytes != stock {
-            gecko = dolinfo::gecko_for_length(info, audio_bytes as u64);
-        }
-    }
-
+    let song = encode(audio_path, progress)?;
     let dest = tracks::snd_dir(root).join(target);
     let backed_up = if backup {
         make_backup(root, target)?
@@ -242,25 +218,18 @@ pub fn install(
     let tmp = PathBuf::from(format!("{}.tmp", dest.display()));
     {
         let mut fh = File::create(&tmp)?;
-        fh.write_all(&data)?;
+        fh.write_all(&song.data)?;
     }
     fs::rename(&tmp, &dest)?;
 
     Ok(InstallResult {
         destination: dest,
-        bytes: data.len(),
-        audio_bytes,
-        seconds: left.len() as f64 / f64::from(dtkadpcm::SAMPLE_RATE),
-        source_rate: rate,
-        resampled,
+        bytes: song.data.len(),
+        seconds: song.seconds,
+        source_rate: song.source_rate,
+        resampled: song.resampled,
         backup: backed_up,
         is_custom_slot: target.starts_with("custom_"),
-        stock_size,
-        padded,
-        truncated,
-        gecko,
-        dol: table.dol_path.clone(),
-        in_stream_table: info.is_some(),
     })
 }
 
@@ -322,8 +291,7 @@ mod tests {
     fn install_refuses_a_folder_that_is_not_a_game() {
         let audio = temp("audio.wav");
         fs::write(&audio, b"").unwrap();
-        let err =
-            install(&audio, &temp("no-such-root"), "toy_h.adp", None, true, true).unwrap_err();
+        let err = install(&audio, &temp("no-such-root"), "toy_h.adp", None, true).unwrap_err();
         assert!(err.downcast_ref::<InstallError>().is_some());
         let _ = fs::remove_file(&audio);
     }

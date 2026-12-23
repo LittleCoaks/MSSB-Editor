@@ -14,6 +14,8 @@ class AppState {
   tables = $state.raw<TableInfo[]>([])
   loading = $state(true)
   error = $state('')
+  canAdd = $state(false)                   // files can be added to the open game
+  addedProblems = $state<string[]>([])     // what is wrong with files in added/
   modified = $state<number[]>([])          // files that differ from the original, by an edit or a clone
   editedFiles = $state<number[]>([])       // the ones edited, each restored on its own
   clones = $state<SlotInfo[]>([])          // character slots that play as another character
@@ -50,10 +52,12 @@ class AppState {
         this.stadiums = sta.stadiums
         this.tables = tab.tables
         this.setModified(mod)
+        await this.readAdded()
         this.findOwners()
       } else {
         this.entries = new Map(); this.catalog = null; this.roster = []; this.stadiums = []; this.tables = []
         this.setModified({ ids: [], edited: [], tables: [], clones: [] })
+        this.canAdd = false; this.addedProblems = []
       }
     } catch (e: any) {
       this.error = String(e.message ?? e)
@@ -64,7 +68,7 @@ class AppState {
 
   /** After an edit: reads what changed without closing the page the user is on. */
   async edited() {
-    const [idx, mod] = await Promise.all([api.index(), api.modified()])
+    const [idx, mod] = await Promise.all([api.index(), api.modified(), this.readAdded()])
     this.entries = new Map(idx.entries.map(e => [e.id, e]))
     this.setModified(mod)
     this.version++
@@ -77,6 +81,12 @@ class AppState {
     this.roster = ros.characters
     await this.edited()
     this.findOwners()
+  }
+
+  private async readAdded() {
+    const a = await api.addedState().catch(() => ({ can: false, problems: [] }))
+    this.canAdd = a.can
+    this.addedProblems = a.problems
   }
 
   private setModified(m: { ids: number[]; edited: number[]; tables: string[]; clones: SlotInfo[] }) {
@@ -113,6 +123,8 @@ class AppState {
   get changes() { return this.editedFiles.length + this.modifiedTables.length + this.clones.length }
   /** Whether files can be replaced in the open game as it is now. */
   get canEdit() { return !!this.game?.edit_ready }
+  /** The same for one file: an added copy holds what the disc has. */
+  canEditFile(id: number) { return this.canEdit && !['added:copy', 'added:pictures'].includes(this.entries.get(id)?.tag ?? '') }
 }
 
 export const app = new AppState()

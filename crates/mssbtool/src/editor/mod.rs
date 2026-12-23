@@ -220,9 +220,6 @@ pub enum MusicCmd {
         /// e.g. mario_01_h.adp or custom_01_h.adp
         #[arg(long)]
         track: String,
-        /// Do not pad a short track to the stock length
-        #[arg(long)]
-        no_pad: bool,
     },
     /// Put the original track back.
     Restore {

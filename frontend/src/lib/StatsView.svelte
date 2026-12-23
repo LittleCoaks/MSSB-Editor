@@ -157,7 +157,7 @@
     {#each names as name, i}
       {#if !name.startsWith('unassigned')}
         <label class="ab">
-          <input type="checkbox" checked={!!((flagsNow(p) >> i) & 1)} disabled={!app.canEdit} onchange={() => toggleAbility(p, i)} />
+          <input type="checkbox" checked={!!((flagsNow(p) >> i) & 1)} disabled={!app.canEditFile(entry)} onchange={() => toggleAbility(p, i)} />
           {name}
         </label>
       {/if}
@@ -166,7 +166,7 @@
 {/snippet}
 
 {#snippet fieldInput(p: StatRow, f: string)}
-  {#if !app.canEdit}
+  {#if !app.canEditFile(entry)}
     <span>{f === 'character_class' ? p.class_name : CHOICES[f] ? choiceName(p, f) : now(p, f)}</span>
   {:else if f === 'character_class'}
     <select class:edited={mark(p, f) === 'edited'} value={shown(p, f)} aria-label={PLAIN[f]}
@@ -214,10 +214,10 @@
           <span class="good">Good with:</span> {teammates.filter(t => t.v >= 90).map(t => t.name).join(', ') || 'nobody'}<br />
           <span class="bad">Bad with:</span> {teammates.filter(t => t.v <= 20).map(t => t.name).join(', ') || 'nobody'}
         </p>
-        {#if app.canEdit}
+        {#if app.canEditFile(entry)}
           <button onclick={() => (chemOpen = !chemOpen)}>{chemOpen ? 'Close chemistry' : 'Edit chemistry'}</button>
         {/if}
-        {#if chemOpen && app.canEdit}
+        {#if chemOpen && app.canEditFile(entry)}
           <div class="chemgrid">
             {#each teammates as t, i}
               <label class="fld">
@@ -240,14 +240,14 @@
     <button class:on={view === 'lineups'} onclick={() => (view = 'lineups')}>Line-ups ({d.lineups.length})</button>
   </div>
   {#if view === 'stats'}
-    <p class="dim" style="margin:0 0 8px">One row per character, in roster order. The four bar columns are the stat bars the menus draw, 0 to 10.{#if app.canEdit} Press Edit on a row to change it. Click a row for its fielding abilities.{:else} Click a row for its fielding abilities.{/if}</p>
+    <p class="dim" style="margin:0 0 8px">One row per character, in roster order. The four bar columns are the stat bars the menus draw, 0 to 10.{#if app.canEditFile(entry)} Press Edit on a row to change it. Click a row for its fielding abilities.{:else} Click a row for its fielding abilities.{/if}</p>
     <details class="block small">
       <summary class="dim">Details</summary>
       <p class="dim">Each row is 160 bytes, the layout of the decomp's CharacterStats. The numbers are the raw values.</p>
     </details>
     <div style="overflow:auto">
       <table class="stats">
-        <thead><tr><th>#</th><th class="l">character</th>{#each COLS as [, h, plain]}<th title={plain}>{h}</th>{/each}{#if app.canEdit}<th></th>{/if}</tr></thead>
+        <thead><tr><th>#</th><th class="l">character</th>{#each COLS as [, h, plain]}<th title={plain}>{h}</th>{/each}{#if app.canEditFile(entry)}<th></th>{/if}</tr></thead>
         <tbody>
           {#each d.stats as p (p.char_id)}
             <tr class:sel={sel === p.char_id} class:editing={editRow === p.char_id} tabindex="0"
@@ -276,7 +276,7 @@
                   {:else if k === 'class_name'}{p.class_name}{:else if CHOICES[f]}{choiceName(p, f)}{:else}{p[k]}{/if}
                 </td>
               {/each}
-              {#if app.canEdit}
+              {#if app.canEditFile(entry)}
                 <td>
                   <button class="small" onclick={(e) => { e.stopPropagation(); editRow = editRow === p.char_id ? null : p.char_id; sel = p.char_id }}>
                     {editRow === p.char_id ? 'Done' : 'Edit'}
@@ -285,7 +285,7 @@
               {/if}
             </tr>
             {#if sel === p.char_id}
-              <tr class="detail"><td colspan={COLS.length + (app.canEdit ? 3 : 2)}>
+              <tr class="detail"><td colspan={COLS.length + (app.canEditFile(entry) ? 3 : 2)}>
                 <b>{p.name}</b> · fielding abilities:
                 {#if editRow === p.char_id}
                   {@render abilityBoxes(p, d.abilities)}
@@ -303,7 +303,7 @@
       </table>
     </div>
   {:else if view === 'chem'}
-    <p class="dim" style="margin:0 0 8px">Each character's chemistry with every teammate, in roster order. 90 and up is good chemistry (green), 20 and down is bad (red).{#if app.canEdit} Press Edit on a row to change it.{/if}</p>
+    <p class="dim" style="margin:0 0 8px">Each character's chemistry with every teammate, in roster order. 90 and up is good chemistry (green), 20 and down is bad (red).{#if app.canEditFile(entry)} Press Edit on a row to change it.{/if}</p>
     <div style="overflow:auto">
       <table class="chem">
         <thead><tr><th></th>{#each d.stats as q}<th title={q.name}><div class="rot">{q.name}</div></th>{/each}</tr></thead>
@@ -312,7 +312,7 @@
             <tr class:editing={editRow === p.char_id}>
               <th class="l nowrap">
                 {p.name}
-                {#if app.canEdit}<button class="small" onclick={() => (editRow = editRow === p.char_id ? null : p.char_id)}>{editRow === p.char_id ? 'Done' : 'Edit'}</button>{/if}
+                {#if app.canEditFile(entry)}<button class="small" onclick={() => (editRow = editRow === p.char_id ? null : p.char_id)}>{editRow === p.char_id ? 'Done' : 'Edit'}</button>{/if}
               </th>
               {#each p.chemistry as v, i}
                 {#if editRow === p.char_id}

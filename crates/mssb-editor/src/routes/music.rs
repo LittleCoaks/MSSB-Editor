@@ -152,15 +152,9 @@ pub fn post_install(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
             .any(|t| t.file == track_name && t.custom && !t.exists)
     {
         return Err(ApiError::bad(
-            "This slot is not on the disc, and a decomp folder can't add a new file to the disc yet. Pick another track.",
+            "This slot is not on the disc. Pick another track, or add the song with Add a file on the All files page.",
         ));
     }
-    // Python: form.get("pad") or req.q("pad", "1"), not in ("0", "false", "")
-    let pad_value = match form.get("pad").and_then(Field::text) {
-        Some(t) if !t.is_empty() => t.to_string(),
-        _ => arg(req, "pad").unwrap_or("1").to_string(),
-    };
-    let pad = !matches!(pad_value.as_str(), "0" | "false" | "");
     let (src, temporary) = match form.get("file") {
         Some(Field::File { name, data }) => {
             let src = temp_name(name);
@@ -186,7 +180,7 @@ pub fn post_install(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         let run = || -> anyhow::Result<Value> {
             let mut progress =
                 |done: usize, total: usize| job.set_progress(done as u64, total as u64);
-            let r = music::install(&src, &root, &track_name, Some(&mut progress), pad)?;
+            let r = music::install(&src, &root, &track_name, Some(&mut progress))?;
             // only now: encoding takes a while, and the page keeps reading the game
             if let Some(st) = ctx_ptr.write().as_mut() {
                 st.refresh_disc_entries();

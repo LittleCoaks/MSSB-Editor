@@ -65,7 +65,6 @@ use crate::chars;
 use crate::game::Archive;
 use crate::index::{load_dol_sections, looks_like_descriptor, Section, FLAG_COMPRESSED};
 use crate::lzss;
-use crate::music::dolinfo;
 use crate::musyx;
 use crate::stadiums;
 use crate::versions::US_KEY;
@@ -636,7 +635,6 @@ pub fn use_layout(l: &Layout) {
         l.master_entries,
     );
     stadiums::STADIUM_VA.store(l.stadium_va, Relaxed);
-    dolinfo::TABLE_VA.store(l.music_table_va, Relaxed);
     match CURRENT.write() {
         Ok(mut g) => *g = l.clone(),
         Err(p) => *p.into_inner() = l.clone(),
@@ -885,7 +883,6 @@ mod tests {
         assert_eq!(chars::master_va(), at["master"]);
         assert_eq!(chars::aram_chunk(), CHUNK);
         assert_eq!(crate::stadiums::STADIUM_VA.load(Relaxed), at["stadiums"]);
-        assert_eq!(dolinfo::TABLE_VA.load(Relaxed), at["music"]);
         // and the character tables still classify by the new addresses
         let c = chars::classify(at["subfiles"] + (27 * chars::TRACKS) as u64 * 16).unwrap();
         assert_eq!((c.character, c.track), (Some("Hammer Bro"), Some(0)));

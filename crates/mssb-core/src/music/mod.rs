@@ -1,9 +1,8 @@
-//! Port of zzzzdat/music/ (dtkadpcm, dolinfo, tracks, audioin, installer), and
+//! Port of zzzzdat/music/ (dtkadpcm, tracks, audioin, installer), and
 //! of the functions in zzzzdat/music/__init__.py (game_root, set_game_root,
 //! status, install, restore, backends) at the bottom of this file.
 
 pub mod audioin;
-pub mod dolinfo;
 pub mod dtkadpcm;
 pub mod installer;
 pub mod tracks;
@@ -30,12 +29,7 @@ pub struct TrackStatus {
     pub exists: bool,
     pub size: u64,
     pub seconds: f64,
-    pub stock_size: Option<u32>,
-    pub loop_end: Option<u32>,
-    pub in_table: bool,
     pub modified: bool,
-    pub has_backup: bool,
-    pub mismatch: bool,
 }
 
 /// What `backends` reports.
@@ -117,15 +111,12 @@ fn all_tracks() -> Vec<(String, String)> {
 
 /// The status of every stock track and custom slot under a game folder.
 pub fn status(root: &Path) -> Result<Vec<TrackStatus>> {
-    let table = dolinfo::read_table(root);
     let snd = tracks::snd_dir(root);
     let mut out = Vec::new();
     for (name, label) in all_tracks() {
         let p = snd.join(&name);
         let exists = p.is_file();
         let size = if exists { fs::metadata(&p)?.len() } else { 0 };
-        let info = table.get(&name);
-        let backup = installer::backup_path(root, &name).is_file();
         let modified = changed(root, &name)?;
         out.push(TrackStatus {
             custom: name.starts_with("custom_"),
@@ -133,12 +124,7 @@ pub fn status(root: &Path) -> Result<Vec<TrackStatus>> {
             exists,
             size,
             seconds: seconds_for(size, exists),
-            stock_size: info.and_then(|i| i.size),
-            loop_end: info.and_then(|i| i.loop_end),
-            in_table: info.is_some(),
             modified,
-            has_backup: backup,
-            mismatch: info.is_some_and(|i| exists && i.size.map(u64::from) != Some(size)),
             file: name,
             label,
         });
@@ -161,12 +147,7 @@ pub fn status_from_listing(files: &BTreeMap<String, u64>) -> Vec<TrackStatus> {
                 exists,
                 size,
                 seconds: seconds_for(size, exists),
-                stock_size: None,
-                loop_end: None,
-                in_table: false,
                 modified: false,
-                has_backup: false,
-                mismatch: false,
                 file: name,
                 label,
             }
@@ -180,9 +161,8 @@ pub fn install(
     root: &Path,
     track: &str,
     progress: Option<&mut dyn FnMut(usize, usize)>,
-    pad_to_stock: bool,
 ) -> Result<installer::InstallResult> {
-    installer::install(audio_path, root, track, progress, true, pad_to_stock)
+    installer::install(audio_path, root, track, progress, true)
 }
 
 /// Put a track back to the stock file kept in its backup.

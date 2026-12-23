@@ -287,7 +287,8 @@ has its own files:
 The C source is shared, so a change there can reach both. The rest of this
 section names the American folders.
 
-A mod can also add files of its own to the game, for its C code to load by name:
+A mod can also add files of its own to the game, for its C code to load by name.
+**Add a file…** in All files does it, and **Make a copy…** on a file's page:
 see [Adding files to the game](docs/added-assets.md).
 
 By default the ISO keeps the original's game ID. To give a mod its own, put a
@@ -561,10 +562,9 @@ in-place byte back exactly. See `crates/mssb-core/src/clone.rs`.
 ## Custom music
 
 The [MSSB-Custom-Music](https://github.com/LittleCoaks/MSSB-Custom-Music)
-tool is ported into `crates/mssb-core/src/music/` (its encoder, resampler, DOL
-stream-table reader and installer, with the same behaviour; its tests run
-with `cargo test -p mssb-core`). It needs a **writable game
-dump** with `snd/my_snd_h` and `sys/main.dol`:
+tool is ported into `crates/mssb-core/src/music/` (its encoder, resampler and
+installer; its tests run with `cargo test -p mssb-core`). It needs a **writable
+game dump** with `snd/my_snd_h`:
 
 ```bash
 mssbtool editor game "D:\games\Mario Superstar Baseball.iso"   # or an extracted folder
@@ -578,10 +578,9 @@ mssbtool editor music --root "D:\dumps\GYQE01\files" list   # another dump (also
 
 Any audio the built-in decoder (symphonia) can open is conformed to 48 kHz
 16-bit stereo, encoded to DTK ADPCM (bit-exact decoder, encoder within 0.03 dB
-of Nintendo's `trkmake`), padded with silence to the stock length so the
-console never streams past the end, and written over the track after backing
-up the original once. When the length differs from the DOL's stream table it
-prints the two Gecko writes that repoint it.
+of Nintendo's `trkmake`), and written over the track after backing up the
+original once. A song can have any length: the DOL's table of tracks has a
+length for each, but the game doesn't read it and streams the whole file.
 
 The **Audio** page's *Music* tab does the same with a file drop zone, progress
 bar, a player for every track, and restore buttons.
@@ -1194,6 +1193,7 @@ crates/mssb-core/src/
   edit.rs         replace / restore entries: LZSS encode, write, repoint descriptors, backups
   clone.rs        character cloning on top of edit.rs
   added.rs        the files a decomp folder adds to the game, and their C names
+  store/added.rs  the same files as entries beside the game's own
   modtoml.rs      a decomp folder's mod.toml: the built ISO's own game ID and title
   places.rs       where a built game keeps its files, from the records in its code
   aram.rs         makes the ARAM chunk longer for files that outgrow their places

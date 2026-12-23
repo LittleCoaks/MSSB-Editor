@@ -6,6 +6,7 @@ use mssb_core::store::Store;
 use crate::ctx::{Ctx, StoreRead};
 use crate::http::{matches, ApiError, ApiResult, Params, Req};
 
+pub mod added;
 pub mod characters;
 pub mod edit;
 pub mod entries;
@@ -86,6 +87,24 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/table", values::get_table),
     ("POST", "/api/table", values::post_table),
     ("POST", "/api/table/restore", values::post_restore),
+    // the files a decomp folder adds to the game
+    ("GET", "/api/added", added::get_added),
+    ("POST", "/api/added", added::post_added),
+    ("POST", "/api/added/copy", added::post_copy),
+    ("GET", "/api/added/{id}", added::get_one),
+    ("POST", "/api/added/{id}/rename", added::post_rename),
+    ("POST", "/api/added/{id}/remove", added::post_remove),
+    ("POST", "/api/added/{id}/sounds", added::post_sound),
+    (
+        "POST",
+        "/api/added/{id}/sounds/{n}/remove",
+        added::post_remove_sound,
+    ),
+    (
+        "POST",
+        "/api/added/{id}/pictures/{n}/restore",
+        added::post_restore_picture,
+    ),
     // decoded media
     ("GET", "/api/thumb/{id}.png", media::get_thumb),
     ("GET", "/api/thumb/{id}", media::get_thumb),

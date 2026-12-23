@@ -35,11 +35,7 @@ pub fn run(root: Option<PathBuf>, cmd: MusicCmd) -> Result<()> {
             match cmd {
                 MusicCmd::Root => Ok(()),
                 MusicCmd::List => list(&root),
-                MusicCmd::Install {
-                    audio,
-                    track,
-                    no_pad,
-                } => install(&audio, &root, &track, !no_pad),
+                MusicCmd::Install { audio, track } => install(&audio, &root, &track),
                 MusicCmd::Restore { track } => {
                     music::restore(&root, &track)?;
                     println!("restored {track}");
@@ -66,8 +62,8 @@ pub fn run(root: Option<PathBuf>, cmd: MusicCmd) -> Result<()> {
 fn list(root: &std::path::Path) -> Result<()> {
     println!("game root: {}", root.display());
     println!(
-        "{:20} {:24} {:16} {:9} {:>10} {:>10} note",
-        "file", "track", "type", "status", "size", "stock"
+        "{:20} {:24} {:16} {:9} {:>10}",
+        "file", "track", "type", "status", "size"
     );
     for t in status(root)? {
         let state = if !t.exists {
@@ -79,31 +75,20 @@ fn list(root: &std::path::Path) -> Result<()> {
         } else {
             "stock"
         };
-        let note = if t.mismatch {
-            "SIZE != DOL table"
-        } else if t.in_table || t.custom {
-            ""
-        } else {
-            "not in DOL table"
-        };
-        let stock = match t.stock_size {
-            Some(v) if v != 0 => v.to_string(),
-            _ => "-".to_string(),
-        };
         println!(
-            "{:20} {:24} {:16} {:9} {:>10} {:>10} {}",
-            t.file, t.label, t.category, state, t.size, stock, note
+            "{:20} {:24} {:16} {:9} {:>10}",
+            t.file, t.label, t.category, state, t.size
         );
     }
     Ok(())
 }
 
-fn install(audio: &std::path::Path, root: &std::path::Path, track: &str, pad: bool) -> Result<()> {
+fn install(audio: &std::path::Path, root: &std::path::Path, track: &str) -> Result<()> {
     let mut prog = |done: usize, total: usize| {
         print!("\r  encoding {:3}%", 100 * done / total.max(1));
         flush_stdout();
     };
-    let r = music::install(audio, root, track, Some(&mut prog), pad)?;
+    let r = music::install(audio, root, track, Some(&mut prog))?;
     println!();
     let resampled = if r.resampled {
         format!(", resampled from {} Hz", r.source_rate)
@@ -118,18 +103,6 @@ fn install(audio: &std::path::Path, root: &std::path::Path, track: &str, pad: bo
     );
     if let Some(b) = &r.backup {
         println!("original backed up to {}", b.display());
-    }
-    if r.padded {
-        println!("padded with silence to the stock length");
-    }
-    if r.truncated {
-        println!("WARNING: longer than the stock track; the game will loop at the stock length");
-    }
-    if !r.gecko.is_empty() {
-        println!("Gecko lines for a tight loop / full length:");
-        for g in &r.gecko {
-            println!("  {g}");
-        }
     }
     Ok(())
 }

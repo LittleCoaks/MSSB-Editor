@@ -83,6 +83,7 @@
     <div>
       <h1>Pictures</h1>
       <div class="dim small">Every texture in the game: menus, portraits, and the skins of characters and stadiums.</div>
+      {#if app.canAdd}<div class="dim small">To add a picture beside the game's own, for your C code to draw, use <b>Add a file…</b> in <a href={to('files', 'added')}>All files</a>.</div>{/if}
     </div>
     <input type="search" placeholder="Filter pictures…" bind:value={filter}>
   </div>

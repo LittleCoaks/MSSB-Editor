@@ -8,7 +8,6 @@
   let file = $state<File | null>(null)
   let filePath = $state<string | null>(null)
   let track = $state('')
-  let pad = $state(true)
   let over = $state(false)
   let job = $state<Job | null>(null)
   let msg = $state('')
@@ -44,7 +43,7 @@
     if (!file && !filePath) return
     const fd = new FormData()
     if (file) fd.append('file', file); else fd.append('path', filePath!)
-    fd.append('track', track); fd.append('pad', pad ? '1' : '0')
+    fd.append('track', track)
     msg = ''
     try {
       const { job: id } = await api.musicInstall(fd)
@@ -125,11 +124,10 @@
           {#if sel}
             <div class="dim" style="margin-top:6px">
               {#if sel.custom}Custom slots are silent until a mod points a stage at them; pick a real track to hear your song in game.
-              {:else if sel.stock_size}The game expects this track to be {sel.seconds} s long. A shorter song is padded with silence; a longer one is cut unless you apply the patch shown after installing.
-              {:else}Length is not checked for this track.{/if}
+              {:else}The track is {sel.seconds} s long now. Your song can be any length: the game plays all of it, and stadium and menu music starts again at the end.{/if}
             </div>
           {/if}
-          <label style="display:block;margin-top:6px"><input type="checkbox" bind:checked={pad}> pad shorter songs to the original length (recommended)</label>
+          {#if app.canAdd}<div class="dim small" style="margin-top:6px">To add a song beside the game's own, for your C code to play, use <b>Add a file…</b> in <a href={to('files', 'added')}>All files</a>.</div>{/if}
         </div>
         <div class="step">
           <b>3. Install</b>
@@ -139,9 +137,7 @@
           </div>
           {#if job?.state === 'error'}<div class="warn">{job.error}</div>{/if}
           {#if job?.state === 'done'}
-            <div class="ok" style="margin-top:6px">Installed over <b>{job.track}</b>: {job.result.seconds.toFixed(1)} s{job.result.resampled ? `, converted from ${job.result.source_rate} Hz` : ''}{job.result.padded ? ', padded to the original length' : ''}. The original was backed up; use “Restore” below to undo.</div>
-            {#if job.result.truncated}<div class="warn">Your song is longer than the original, so the game will stop at the original length unless you apply this Gecko code:</div>{/if}
-            {#if job.result.gecko?.length}<details><summary>Gecko code for the full length</summary><pre>{job.result.gecko.join('\n')}</pre></details>{/if}
+            <div class="ok" style="margin-top:6px">Installed over <b>{job.track}</b>: {job.result.seconds.toFixed(1)} s{job.result.resampled ? `, converted from ${job.result.source_rate} Hz` : ''}. The original was backed up; use “Restore” below to undo.</div>
           {/if}
           {#if msg}<div class="warn">{msg}</div>{/if}
         </div>
@@ -168,7 +164,7 @@
           <tr>
             <td><b>{t.label}</b><div class="dim" style="font-size:11px">{t.file}</div></td>
             <td class="dim">{t.category}</td>
-            <td class:warn={t.mismatch} class:ok={t.modified}>{status(t)}{t.mismatch ? ' (length differs from what the game expects)' : ''}</td>
+            <td class:ok={t.modified}>{status(t)}</td>
             <td>{t.exists ? t.seconds + ' s' : ''}</td>
             <td>{#if t.exists && t.entry !== null}<audio controls preload="none" src={urls.audio(t.entry, 0)} style="height:30px;width:260px"></audio>{/if}</td>
             <td>{#if t.modified}<button class="danger" onclick={() => restore(t)}>Restore original</button>{/if}</td>

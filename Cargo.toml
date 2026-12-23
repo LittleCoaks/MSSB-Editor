@@ -21,6 +21,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 jpeg-encoder = "0.6"
 encoding_rs = "0.8"
 toml = "1"
+toml_edit = "0.25"
 symphonia = { version = "0.5", features = ["all"] }
 
 [profile.release]

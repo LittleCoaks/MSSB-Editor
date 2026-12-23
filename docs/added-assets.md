@@ -8,8 +8,32 @@ it. The game's own files keep their places.
 
 ## Add a file
 
+In the editor, **All files** has **Add a file…**, for a PNG picture, a sound, a song or a
+file already in the game's format. **Make a copy…** on the page of one of the game's
+files adds a second file like it, and you can replace the pictures in the copy.
+Added files are in the `added` folder there. Each has a page with its C name, the
+places your code uses it, and Rename and Remove. Commit the folder's `added/` with
+your code.
+
+The editor writes the files below, and you can also write them yourself.
+
+### By hand
+
 Put a description in the folder's `added/` and commit it. Its path is the file's
-name: `added/tex/my_logo.toml` adds `tex/my_logo`. It has one of these lines:
+name: `added/tex/my_logo.toml` adds `tex/my_logo`. It says one of these:
+
+```toml
+pictures = ["my_logo.png"]           # beside the description
+format = "CMPR"                      # how to store them; RGB5A3 without this line
+```
+
+```toml
+sounds = ["boing.wav", "bell.wav"]   # sound effects; see below
+```
+
+```toml
+stream = "my_song.adp"               # streamed music; see below
+```
 
 ```toml
 file = "my_logo.dat"                 # beside the description, already in the game's format
@@ -17,7 +41,16 @@ file = "my_logo.dat"                 # beside the description, already in the ga
 
 ```toml
 copy = "stadium/mario_stadium.dat"   # one of the game's files, by its path in assets/
+
+[pictures]                           # only if you change any
+12 = "sign.png"                      # a texture's number on the file's page, and a PNG
 ```
+
+- `pictures` makes a texture table, as the game's own picture files are, with the
+  PNGs in the order of the list. A side can be up to 1,024 pixels. The formats are
+  RGB5A3, CMPR, RGBA8, RGB565, C8, C4, IA8, IA4, I8 and I4.
+- A picture in a copy keeps the format of the one it replaces and takes the size
+  of the PNG.
 
 - A copy is taken from your disc image when you build, as the original has it.
   Your changes in `assets/` are not in it. Use `copy` for the game's own files, so
@@ -25,7 +58,7 @@ copy = "stadium/mario_stadium.dat"   # one of the game's files, by its path in a
   same as one of them.
 - Names have letters, digits, `_` and `-`, with `/` between folders. Two names
   that would be the same in C, such as `my-logo` and `my_logo`, are refused.
-- `compress = false` under a `file` stores it uncompressed, for code that streams
+- `compress = false` under `file` or `pictures` stores it uncompressed, for code that streams
   it from the disc.
 - Both releases of the game use the same lines. A table such as `[GYQJ01]` holds
   different ones for that release.
@@ -56,6 +89,117 @@ Wait until `g_DiskLoader.loadStatus.bytes[1] == DISK_LOAD_NONE_RUNNING` before y
 start a load, and again before you use the data.
 
 A file no code uses is packed too, and Build says so.
+
+## Sounds
+
+**Add a file…** with a WAV, MP3, FLAC or OGG can make a sound effect of it. The
+folder keeps a mono WAV of at most 32,000 Hz, which is the rate the console plays.
+One added file can hold many sounds, and they are loaded together. **Add sounds…** on
+its page adds more. A sound repeats if its WAV has a loop in it, which most sound
+editors can set.
+
+The header has a name for the file, one for its group and one for each sound. For
+`added/sfx/my_sounds.toml` with `boing.wav` in its list:
+
+- `ADDED_ASSET_SFX_MY_SOUNDS`: the file's record
+- `ADDED_GROUP_SFX_MY_SOUNDS`: the group's number
+- `ADDED_SOUND_SFX_MY_SOUNDS_BOING`: the sound's number. When the WAV has the same
+  name as the file, as in `added/sfx/boing.toml`, it is only `ADDED_SOUND_SFX_BOING`.
+
+The game has to load the group before a sound can play. This loads it when the game
+starts and keeps it loaded. It takes three changes:
+
+1. At the end of `src/main/sound/sound_setup.c`, with `#include "added_assets.h"` at
+   the top and `BOOL loadMySounds(void);` in `include/main/sound/sound_setup.h`:
+
+   ```c
+   // Returns TRUE once the sounds are ready.
+   BOOL loadMySounds(void) {
+       static MatchFileDescriptor file = { ADDED_ASSET_SFX_MY_SOUNDS };
+       static AudioGroupHeader* sounds;
+
+       if (sounds == NULL) {
+           sounds = ARAMTransfer(&file, 0, DISK_LOAD_RAW, 0);
+           return FALSE;
+       }
+       if (g_DiskLoader.loadStatus.bytes[1] != DISK_LOAD_NONE_RUNNING) {
+           return FALSE;
+       }
+       relocateAudioGroupHeader(sounds);
+       pushSoundGroup(ADDED_GROUP_SFX_MY_SOUNDS, sounds);
+       trimAudioGroupToSamples(&sounds);
+       return TRUE;
+   }
+   ```
+
+2. In `popAllButCommonSoundGroup`, in the same file, change `i > 0` to `i > 1`. The
+   game unloads every group but the first between scenes, and yours is the second.
+
+3. In `src/main/system/rel_loader.c`, under `case REL_LOADER_RESIDENT_DONE:`, after
+   the `if` that waits for `childResult`:
+
+   ```c
+   if (!loadMySounds()) {
+       break;
+   }
+   ```
+
+Then play a sound from anywhere:
+
+```c
+sndFXStart(ADDED_SOUND_SFX_MY_SOUNDS_BOING, 0x7F, SOUND_PAN_CENTER);
+```
+
+`0x7F` is the full volume. A sound that repeats plays until you stop it:
+
+```c
+u32 hum = sndFXStart(ADDED_SOUND_SFX_MY_SOUNDS_HUM, 0x7F, SOUND_PAN_CENTER);
+sndFXKeyOff(hum);
+```
+
+All loaded sounds share 8 MB of audio memory. When it is full, the game plays wrong
+sounds without an error. The file's page shows how much it takes and how much is free.
+
+This adds code to the game, which moves the code after it. Rio's codes are written
+for the original places, so a mod like this can crash in Project Rio with its codes
+on. It works in plain Dolphin.
+
+## Streamed music
+
+Stadium and menu music is streamed: the disc drive plays the file by itself, and
+nothing is loaded into memory. **Add a file…** converts a WAV, MP3, FLAC or OGG
+song to the game's format (`.adp`) and describes it with a `stream` line. It can
+have any length. Build puts it on the disc as a file of its own,
+`added/music/my_song.adp` for `music/my_song`.
+
+Its C name starts with `ADDED_STREAM_` and has the four words of a
+`StreamDescriptor`. To play it in place of one of the game's songs, change that
+song's row of `streamDescriptors` in `src/main/team_management/character_tables.c`,
+and include `added_assets.h` there:
+
+```c
+    { ADDED_STREAM_MUSIC_MY_SONG }, // was marioStreamPath
+```
+
+To play it beside them, for example in a menu:
+
+```c
+#include "main/sound/jukebox.h"
+#include "added_assets.h"
+
+static StreamDescriptor mySongStream = { ADDED_STREAM_MUSIC_MY_SONG };
+static JukeboxTrack mySongTrack;
+
+void playMySong(void) {
+    jukeboxSetVolume(127, 127);
+    jukeboxSetMode(JUKEBOX_MODE_REPEAT_TRACK);
+    jukeboxQueueTrackUnchecked((char**)&mySongStream, &mySongTrack, 0, NULL);
+    jukeboxCmd(JUKEBOX_CMD_NEXT);
+    jukeboxCmd(JUKEBOX_CMD_PLAY);
+}
+```
+
+These are the steps of the game's own `playStream`.
 
 ## When something goes wrong
 
@@ -91,8 +235,7 @@ find added files. Build with the editor or `mssbtool decomp build`.
 
 ## Planned
 
-- **Stage 2:** make added files from PNG, WAV, MIDI and glTF, change pictures in a
-  copy, and add streamed music, which is separate files on the disc.
+- **The rest of stage 2:** make added songs and animations from MIDI and glTF.
 - **Stage 3, after v1.0:** new stadiums and characters. They need new rows in many
   of the code's tables, and a new character changes the save's layout. mssb-dtk's
   [Getting started](https://github.com/ProjectRio/mssb-dtk/blob/main/docs/getting_started.md#adding-a-character-or-a-stadium-what-the-compiler-will-point-to)

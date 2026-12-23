@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use mssb_core::buffers;
 use mssb_core::copies::{copies_of, in_aram};
+use mssb_core::gx::to_png;
+use mssb_core::image::{read_png, resize as resize_image};
 use mssb_core::index::Entry;
 use mssb_core::project::{editor_for, Replaced};
 use mssb_core::resident;
@@ -53,6 +55,9 @@ pub(super) fn id_of(st: &Store, id: &str) -> Result<u64, ApiError> {
 
 /// Writes `data` as one entry's file and refreshes what is cached of it.
 fn replace_one(st: &mut Store, id: u64, data: &[u8]) -> anyhow::Result<Replaced> {
+    if st.added.contains_key(&id) {
+        return st.replace_added(id, data).map(Replaced::Project);
+    }
     let mut changed = st.get(&id.to_string())?.clone();
     let r = editor_for(&st.game, st.paths.clone())?.replace(&mut changed, data);
     // even a refused change can have moved the files after the ARAM chunk
@@ -168,12 +173,16 @@ pub(super) fn change_all(
 
 pub fn post_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     // Python looks the entry up before it reads the form
-    {
+    let stream = {
         let r = ctx.read();
-        entry(open(ctx, &r)?, p.str("id"))?;
-    }
+        let st = open(ctx, &r)?;
+        st.added_is_stream(entry(st, p.str("id"))?.id)
+    };
     let form = req.form()?;
-    let data = payload(&form)?;
+    let mut data = payload(&form)?;
+    if stream {
+        data = super::added::stream_data(&form, data)?;
+    }
     let mut w = ctx.write();
     let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
     let id = id_of(st, p.str("id"))?;
@@ -262,7 +271,22 @@ pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
         replace_texture(&original, &fi, n as i64, &image, resize)
             .map_err(|e| ApiError::bad(format!("{e:#}")))?
     };
-    let r = replace_all(ctx, st, id, &data)?;
+    let r = if st.added_has_pngs(id) {
+        // the folder keeps the PNG, at the size the texture gets
+        let png = if resize {
+            image
+        } else {
+            let (w, h, rgba) = read_png(&image)?;
+            let rgba = resize_image(&rgba, w, h, info.width, info.height)?;
+            to_png(info.width, info.height, &rgba)?
+        };
+        let r = st.set_added_picture(id, n, Some(&png));
+        new_thumbs(st, &[id]);
+        ctx.invalidate();
+        Replaced::Project(r?)
+    } else {
+        replace_all(ctx, st, id, &data)?
+    };
     // Python: {**r, "texture": info.as_dict()}
     let mut out = match serde_json::to_value(r)? {
         Value::Object(m) => m,

@@ -51,7 +51,7 @@ pub fn post_play(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
 }
 
 /// True when the built ISO is older than the newest file the build reads: an asset, also one
-/// that was put back, the source, or mod.toml.
+/// that was put back, a file the mod adds, the source, or mod.toml.
 fn iso_is_stale(ctx: &Ctx, iso: &Path) -> bool {
     let Some(built) = mtime(iso) else {
         return false;
@@ -72,7 +72,7 @@ fn iso_is_stale(ctx: &Ctx, iso: &Path) -> bool {
     for path in project.original.keys() {
         keep(mtime(&project.assets.join(path)));
     }
-    for dir in ["src", "include", "libs"] {
+    for dir in ["src", "include", "libs", mssb_core::added::FOLDER] {
         newest_in(&project.root.join(dir), &mut keep);
     }
     keep(mtime(&project.root.join("mod.toml")));

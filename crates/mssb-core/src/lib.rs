@@ -62,6 +62,7 @@ pub mod roster;
 pub mod sf2;
 pub mod song;
 pub mod soundedit;
+pub mod soundgroup;
 pub mod soundnames;
 pub mod srcindex;
 pub mod stadiums;

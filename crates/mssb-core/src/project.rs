@@ -39,7 +39,7 @@ use crate::{aram, decomp, lzss};
 pub const BACKUP_DIRNAME: &str = "editor_backup";
 /// The game DMAs from ZZZZ.dat in 32-byte units; the build pads packed files so.
 const ALIGN: u64 = 32;
-const SAVED_NOTE: &str = "Saved to the decomp folder. Build puts it in the ISO.";
+pub(crate) const SAVED_NOTE: &str = "Saved to the decomp folder. Build puts it in the ISO.";
 
 /// What Python raises as `ProjectError`: a message for the user. It is an `EditError` in Python too.
 #[derive(Debug, Clone, PartialEq, Eq)]

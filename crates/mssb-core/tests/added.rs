@@ -7,10 +7,25 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mssb_core::added::{self, Added, Source};
+use mssb_core::game::Game;
+use mssb_core::store::Store;
 use mssb_core::{assets, lzss};
 
 fn sample() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/added-logo")
+}
+
+/// The sample's picture in the game's format.
+fn logo() -> Vec<u8> {
+    let list = added::load(&sample(), "GYQE01").unwrap().unwrap();
+    list[0].source.contents(|_| unreachable!()).unwrap()
+}
+
+fn copy(path: &str) -> Source {
+    Source::Copy {
+        path: path.into(),
+        pictures: Vec::new(),
+    }
 }
 
 fn word(b: &[u8], n: usize) -> u32 {
@@ -22,10 +37,10 @@ fn the_sample_is_what_its_picture_shows() {
     let list = added::load(&sample(), "GYQE01").unwrap().unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].macro_name(), "ADDED_ASSET_TEX_MY_LOGO");
-    let Source::File { path, .. } = &list[0].source else {
-        panic!("not a file")
+    let Source::Pictures { files, .. } = &list[0].source else {
+        panic!("not made of pictures")
     };
-    let data = fs::read(path).unwrap();
+    let data = logo();
     // one RGB5A3 texture: 256 by 128, its pixels after a 32-byte record
     let (w, h) = (256, 128);
     let half = |at: usize| u16::from_be_bytes([data[at], data[at + 1]]);
@@ -35,7 +50,7 @@ fn the_sample_is_what_its_picture_shows() {
         (h, w, 5)
     );
     assert_eq!(data.len(), 0x20 + w * h * 2);
-    let png = fs::File::open(path.with_extension("png")).unwrap();
+    let png = fs::File::open(&files[0]).unwrap();
     let mut png = png::Decoder::new(std::io::BufReader::new(png))
         .read_info()
         .unwrap();
@@ -76,7 +91,8 @@ fn added_files_go_after_the_games_own() {
 
     let out = std::env::temp_dir().join(format!("mssb-added-pack-{}", std::process::id()));
     fs::create_dir_all(&out).unwrap();
-    let logo = sample().join("added/tex/my_logo.dat");
+    let logo_dat = out.join("logo.dat");
+    fs::write(&logo_dat, logo()).unwrap();
     let add = |name: &str, source: Source| Added {
         name: name.into(),
         toml: PathBuf::new(),
@@ -87,11 +103,11 @@ fn added_files_go_after_the_games_own() {
         compress,
     };
     let list = [
-        add("copy/aram", Source::Copy(in_aram.path.clone())),
-        add("copy/packed", Source::Copy(packed.path.clone())),
-        add("copy/stored", Source::Copy(stored.path.clone())),
-        add("tex/logo", file(&logo, true)),
-        add("tex/logo_stored", file(&logo, false)),
+        add("copy/aram", copy(&in_aram.path)),
+        add("copy/packed", copy(&packed.path)),
+        add("copy/stored", copy(&stored.path)),
+        add("tex/logo", file(&logo_dat, true)),
+        add("tex/logo_stored", file(&logo_dat, false)),
     ];
     assets::check_added(&manifest, &hashes, &list).unwrap();
     let assets_dir = root.join("assets");
@@ -125,7 +141,7 @@ fn added_files_go_after_the_games_own() {
             raw[..size].to_vec()
         }
     };
-    let logo = fs::read(logo).unwrap();
+    let logo = logo();
     assert!(read("tex/logo") == logo && read("tex/logo_stored") == logo);
     for (name, a) in [
         ("copy/aram", in_aram),
@@ -149,7 +165,169 @@ fn added_files_go_after_the_games_own() {
     let check = |s: Source| assets::check_added(&manifest, &hashes, &[add("x", s)]);
     let e = check(file(&own, true)).unwrap_err().to_string();
     assert!(e.contains("copy = "), "{e}");
-    assert!(check(Source::Copy("no/such.dat".into())).is_err());
+    assert!(check(copy("no/such.dat")).is_err());
     assert!(check(file(&out.join("gone.dat"), true)).is_err());
     fs::remove_dir_all(&out).unwrap();
+}
+
+/// What Build packs for `zz_test/park`, which has to be `want`: the files the pages show and
+/// the ones the game gets are made in two places.
+fn pack_one(root: &Path, want: &[u8]) -> Vec<u8> {
+    let orig = root.join("orig/GYQE01");
+    let disc = fs::read_to_string(orig.join("disc_path.txt")).unwrap();
+    let list = added::load(root, "GYQE01").unwrap().unwrap();
+    let list: Vec<_> = list
+        .into_iter()
+        .filter(|a| a.name == "zz_test/park")
+        .collect();
+    let out = std::env::temp_dir().join(format!("mssb-added-one-{}", std::process::id()));
+    assets::pack_with(
+        Path::new(disc.trim()),
+        &root.join("config/GYQE01/assets.txt"),
+        &root.join("assets"),
+        &orig.join("assets.sha1"),
+        &out,
+        &list,
+    )
+    .unwrap();
+    let r = added::read_records(&out).unwrap()["zz_test/park"];
+    let patch = assets::read_patch(&out.join("zzzz.patch")).unwrap();
+    let raw = &patch.iter().find(|p| p.0 == word(&r, 2) as u64).unwrap().1;
+    fs::remove_dir_all(&out).unwrap();
+    assert_eq!(word(&r, 1) >> 28, 4);
+    let raw = &raw[..word(&r, 3) as usize];
+    lzss::decompress(raw, word(&r, 0) & 0xFF, word(&r, 0) >> 8, want.len()).unwrap()
+}
+
+/// Adds, copies, replaces, renames and removes files through the open game, as the pages do.
+/// It leaves the folder as it was.
+#[test]
+fn added_files_are_entries_like_the_games_own() {
+    let Some(root) = std::env::var_os("MSSB_DECOMP").map(PathBuf::from) else {
+        eprintln!("skipped: set MSSB_DECOMP to a decomp folder with the disc extracted");
+        return;
+    };
+    let had_folder = root.join(added::FOLDER).is_dir();
+    let mut st = Store::open(None, None, Some(Game::open_project(&root, None))).unwrap();
+    let before = st.entries.len();
+    let logo = logo();
+
+    let id = st.add_file("zz_test/logo", &logo).unwrap();
+    let e = st.get(&id.to_string()).unwrap();
+    assert_eq!((e.archive.as_str(), e.ntex), ("added", 1));
+    assert_eq!(st.paths[&id], "added/zz_test/logo");
+    assert!(*st.data(e).unwrap() == logo);
+    let png = st.thumb_png(e, true).unwrap().unwrap();
+
+    // another picture, and the small one made of it is new too
+    let mut dark = logo.clone();
+    dark[0x20..].fill(0x80);
+    st.replace_added(id, &dark).unwrap();
+    let e = st.get(&id.to_string()).unwrap();
+    assert!(*st.data(e).unwrap() == dark);
+    assert!(st.thumb_png(e, true).unwrap().unwrap() != png);
+
+    let park = st.game_file("stadium/mario_stadium.dat").unwrap().clone();
+    let own = st.original(&park).unwrap();
+    let own = own.unwrap_or_else(|| st.data(&park).unwrap().to_vec());
+    assert!(st.add_file("zz_test/own", &own).is_err());
+    let copy = st.add_copy("zz_test/park", park.id).unwrap();
+    assert!(*st.data(st.get(&copy.to_string()).unwrap()).unwrap() == own);
+    assert!(st.replace_added(copy, &logo).is_err());
+
+    // a picture of the copy's own, and the game's again
+    let sign = mssb_core::gx::to_png(8, 8, &[255, 0, 0, 255].repeat(64)).unwrap();
+    let content = |st: &Store, id: u64| st.data(st.get(&id.to_string()).unwrap()).unwrap();
+    st.set_added_picture(copy, 5, Some(&sign)).unwrap();
+    let changed = content(&st, copy);
+    let red = |data: &[u8]| {
+        let fi = mssb_core::formats::identify(data).unwrap();
+        let t = fi.all_textures()[5].1;
+        (
+            t.width,
+            t.decode_rgba(data).unwrap()[..4] == [255, 0, 0, 255],
+        )
+    };
+    assert_eq!(red(&changed), (8, true));
+    let packed = pack_one(&root, &changed);
+    assert!(packed == *changed);
+    st.set_added_picture(copy, 5, None).unwrap();
+    assert!(*content(&st, copy) == own);
+
+    // sounds
+    let mono = |n: usize| {
+        let pcm = (0..n).map(|i| (i % 64) as i16 * 200).collect();
+        let (rate, repeat) = (16000, None);
+        let m = mssb_core::soundgroup::Mono { pcm, rate, repeat };
+        m.wav().unwrap()
+    };
+    let sfx = st.add_sounds("zz_test/sfx", &mono(4000)).unwrap();
+    st.edit_added_sounds(sfx, added::SoundEdit::Add("bell", &mono(800)))
+        .unwrap();
+    let e = st.get(&sfx.to_string()).unwrap();
+    assert_eq!((e.kind.as_str(), e.naud), ("musyx", 2));
+    let (mine, theirs) = (st.info(e).unwrap(), st.audio_memory_left().unwrap().0);
+    assert!((100_000..0x80_0000).contains(&theirs), "{theirs}");
+    // no group of the game's has one of the numbers
+    let new = mine.musyx.as_ref().unwrap();
+    for g in st.zzzz_entries().into_iter().filter(|e| e.kind == "musyx") {
+        let g = st.info(g).unwrap();
+        let g = g.musyx.as_ref().unwrap();
+        assert!(g.id < new.id && g.samples.iter().all(|s| s.id < new.samples[0].id));
+        assert!(g.sfx.iter().all(|s| s.id < new.sfx[0].id));
+        assert!(g.macros.keys().all(|m| *m < new.sfx[0].macro_id));
+    }
+    assert!(st.replace_added(sfx, b"RIFF").is_err());
+    st.remove_added(sfx).unwrap();
+
+    // a song
+    let adp = mssb_core::music::dtkadpcm::encode(&[900; 60_000], &[-900; 60_000]);
+    let song = st.add_stream("zz_test/song", &adp).unwrap();
+    let e = st.get(&song.to_string()).unwrap();
+    assert_eq!((e.kind.as_str(), e.naud), ("dtk-adpcm", 1));
+    assert_eq!(st.info(e).unwrap().audio.len(), 1);
+    assert!(st.replace_added(song, b"RIFF").is_err());
+    st.replace_added(song, &adp).unwrap();
+    let theirs = fs::read(root.join("assets/snd/my_snd_h/home_in_h.adp")).unwrap();
+    assert!(st.add_stream("zz_test/theirs", &theirs).is_err());
+    st.remove_added(song).unwrap();
+
+    // a file made of a PNG
+    let cmpr = added::format_by_name("CMPR").unwrap();
+    let made = st.add_picture("zz_test/sign", &sign, cmpr).unwrap();
+    assert_eq!(st.get(&made.to_string()).unwrap().ntex, 1);
+    let was = content(&st, made);
+    let blue = mssb_core::gx::to_png(8, 8, &[0, 0, 255, 255].repeat(64)).unwrap();
+    st.set_added_picture(made, 0, Some(&blue)).unwrap();
+    assert!(content(&st, made) != was);
+    assert!(st.set_added_picture(made, 0, None).is_err());
+    assert!(st.replace_added(made, &logo).is_err());
+    st.remove_added(made).unwrap();
+    assert!(st.add_copy("zz_test/again", id).is_err());
+    let again = st.add_copy("zz_test/again", copy).unwrap();
+
+    let new = st.rename_added(id, "zz_test/other").unwrap();
+    assert!(new != id && st.by_id(id).is_none());
+    assert!(*st.data(st.get(&new.to_string()).unwrap()).unwrap() == dark);
+    // what the game has was never touched
+    assert!(st.modified_ids().unwrap().iter().all(|i| *i < 1_000_000));
+
+    // a description that can't be used is reported, and the game still opens
+    let broken = root.join("added/zz_test/broken.toml");
+    fs::write(&broken, "file = \"gone.dat\"").unwrap();
+    st.refresh_added();
+    assert_eq!(st.added_problems.len(), 1, "{:?}", st.added_problems);
+    assert!(st.added_problems[0].starts_with("added/zz_test/broken.toml"));
+    assert!(st.by_id(new).is_some());
+    fs::remove_file(&broken).unwrap();
+
+    for i in [new, copy, again] {
+        st.remove_added(i).unwrap();
+    }
+    assert_eq!(st.entries.len(), before);
+    assert!(!root.join("added/zz_test").exists());
+    if !had_folder {
+        fs::remove_dir(root.join(added::FOLDER)).unwrap();
+        mssb_core::decomp::write_header(&root, st.game.release).unwrap();
+    }
 }

@@ -45,8 +45,7 @@ export interface CatalogCategory { id: string; name: string; count: number; grou
 export interface Catalog { categories: CatalogCategory[]; names: Record<string, string> }
 export interface Track {
   file: string; label: string; custom: boolean; category: string; exists: boolean; size: number; seconds: number;
-  stock_size: number | null; loop_end: number | null; in_table: boolean; modified: boolean; has_backup: boolean;
-  mismatch: boolean; entry: number | null;
+  modified: boolean; entry: number | null;
 }
 export interface MusicInfo { root: string | null; tracks: Track[]; backends: string[] }
 export interface Job { id: string; state: 'running' | 'done' | 'error'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string; log?: string[] }
@@ -96,6 +95,21 @@ export interface TableData {
 }
 export interface StatChange { row: number; field: string; value: number }
 const send = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+/** A file a decomp folder adds to the game. */
+export interface AddedFile {
+  name: string; c_name: string; header: string; stream: boolean
+  // of a sound group made from WAV files: C names and files in order, and bytes of audio memory:
+  // what it takes, and what the game leaves free in its fullest scene
+  sounds: { group: string; names: string[]; files: string[]; memory: number; free: number; scene: string } | null
+  copy: string | null; copy_id: number | null
+  pictures: [number, string][]      // of a copy: the textures with a PNG of the mod's own
+  files: string[]; used_in: string[]; built: number | null
+}
+interface Changed { ok: boolean; id: number | null }
+/** The name C code has for an added file, as the backend makes it. */
+export const cNameOf = (name: string, stream = false) =>
+  (stream ? 'ADDED_STREAM_' : 'ADDED_ASSET_') + name.split(/[^A-Za-z0-9]+/).filter(Boolean).join('_').toUpperCase()
 
 async function j<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init)
@@ -156,6 +170,15 @@ export const api = {
   characters: () => j<{ slots: SlotInfo[]; editable: boolean }>('/api/characters'),
   cloneCharacter: (source: number, target: number, copy: boolean) => j<CloneResult>(`/api/characters/clone?source=${source}&target=${target}&copy=${copy ? 1 : 0}`, { method: 'POST' }),
   restoreCharacter: (target: number) => j<{ ok: boolean }>(`/api/characters/restore?target=${target}`, { method: 'POST' }),
+  addedState: () => j<{ can: boolean; problems: string[] }>('/api/added'),
+  added: (id: number) => j<AddedFile>(`/api/added/${id}`),
+  addFile: (fd: FormData) => j<Changed>('/api/added', { method: 'POST', body: fd }),
+  copyFile: (of: number, name: string) => j<Changed>('/api/added/copy', { method: 'POST', body: JSON.stringify({ of, name }) }),
+  renameAdded: (id: number, name: string) => j<Changed>(`/api/added/${id}/rename`, { method: 'POST', body: JSON.stringify({ name }) }),
+  restorePicture: (id: number, n: number) => j<Changed>(`/api/added/${id}/pictures/${n}/restore`, { method: 'POST' }),
+  addSound: (id: number, fd: FormData) => j<Changed>(`/api/added/${id}/sounds`, { method: 'POST', body: fd }),
+  removeSound: (id: number, n: number) => j<Changed>(`/api/added/${id}/sounds/${n}/remove`, { method: 'POST' }),
+  removeAdded: (id: number) => j<Changed>(`/api/added/${id}/remove`, { method: 'POST' }),
   restoreEntry: (id: number) => j<{ ok: boolean }>(`/api/entry/${id}/restore`, { method: 'POST' }),
   roster: () => j<{ characters: RosterEntry[] }>('/api/roster'),
   character: (id: number) => j<RosterDetail>('/api/roster/' + id),
@@ -239,6 +262,7 @@ export const KIND_LABEL: Record<string, string> = {
 export let catalogNames: Record<string, string> = {}
 export function setCatalogNames(n: Record<string, string>) { catalogNames = n }
 export function friendlyName(e: EntrySummary): string {
+  if (e.archive === 'added') return e.name
   // the decomp's file names say what these are better than the names left inside the files
   const p = /^(prop|text|hand|movie)\/(?:.*\/)?([^/]+)\.dat$/.exec(e.path)
   if (p) {

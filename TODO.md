@@ -34,8 +34,8 @@ In this order:
       `soundedit.rs` writes samples into their MusyX groups. The Sounds page
       replaces them, in every group that has the sample, and refuses one the
       game's audio memory has no room for.
-  - [ ] Hear a replaced sound, a looping one and a voice line in the running
-        game, in a full match.
+  - [x] Hear a replaced sound, a looping one and a voice line in the running
+        game, in a match.
 - [x] **3. Bigger character files.** `aram.rs` makes the ARAM chunk longer, on a
       disc copy and in a decomp folder's build, and `buffers.rs` refuses files
       the game has too little memory for.
@@ -59,9 +59,11 @@ In this order:
       game already has moves.
   - [x] Stage 1: files already in the game's format, and copies of the game's files
         ([docs/added-assets.md](docs/added-assets.md)).
-  - [ ] Pages for added files in the editor. Until then they are described by hand.
-  - [ ] Stage 2: pictures, sounds, songs and animations from PNG, WAV, MIDI and
-        glTF, and new streamed music.
+  - [x] Pages for added files in the editor.
+  - [x] Stage 2, pictures: added files made of PNGs, and other pictures in a copy.
+  - [x] Stage 2, streamed music: songs from WAV, MP3 and more, as new files on the disc.
+  - [x] Stage 2, sounds: new sound effects from WAV, MP3 and more.
+  - [ ] Stage 2, the rest: songs and animations from MIDI and glTF.
 
 Small things:
 
