@@ -177,6 +177,16 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/entry/{id}/replace", edit::post_replace),
     ("POST", "/api/entry/{id}/restore", edit::post_restore),
     (
+        "GET",
+        "/api/entry/{id}/model/{sec}/replace",
+        edit::get_model_replace,
+    ),
+    (
+        "POST",
+        "/api/entry/{id}/model/{sec}/replace",
+        edit::post_model_replace,
+    ),
+    (
         "POST",
         "/api/entry/{id}/tex/{n}/replace",
         edit::post_replace_texture,

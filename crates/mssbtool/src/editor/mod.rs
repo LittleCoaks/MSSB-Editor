@@ -176,6 +176,13 @@ pub enum EditorCmd {
         texture: i64,
         png: PathBuf,
     },
+    /// Replace one model of an entry with a glTF file (.glb) made from its export.
+    ReplaceModel {
+        entry: String,
+        /// Section of the model as shown by `info`
+        section: usize,
+        glb: PathBuf,
+    },
     /// List the 54 character slots and their clone state.
     Characters,
     /// Make a slot play as another character (DOL tables; files copied unless --share).
@@ -299,6 +306,11 @@ pub fn run(cmd: EditorCmd) -> Result<()> {
             texture,
             png,
         } => write::replace_texture(&entry, texture, &png),
+        EditorCmd::ReplaceModel {
+            entry,
+            section,
+            glb,
+        } => write::replace_model(&entry, section, &glb),
         EditorCmd::Characters => read::characters(),
         EditorCmd::CloneCharacter {
             source,

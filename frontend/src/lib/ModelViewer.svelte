@@ -11,7 +11,7 @@
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type BankInfo, type ModelInfo } from './api'
 
-  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable() }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number } = $props()
+  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable(), section = $bindable(models[0]?.section ?? 0) }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number; section?: number } = $props()
   // banks that animate the shown model: a prop pack's banks each belong to one of its models
   const shownBanks = $derived(banks.filter(b => b.model === undefined || b.model === null || b.model === section))
   let showLines = $state(false)   // the collision overlay hides the stadium; ask for it
@@ -28,7 +28,6 @@
   const shownEntry = $derived(variantModel ?? entry)
   const texVariant = $derived(variantModel === undefined ? variant : undefined)
   let canvas: HTMLCanvasElement
-  let section = $state(models[0]?.section ?? 0)
   let wire = $state(false)
   let lit = $state(true)          // lighting on: a soft ambient and a headlight; off: the game's shading alone
   let fmt = $state<'glb' | 'obj' | 'dae'>('glb')   // download format; glb is the only one that carries the rig and the textures together

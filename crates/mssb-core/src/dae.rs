@@ -971,6 +971,7 @@ mod tests {
             trans,
             world: None,
             children: 0,
+            shadows: false,
             next: 0,
         }
     }

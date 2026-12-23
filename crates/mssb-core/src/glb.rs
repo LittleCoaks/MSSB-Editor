@@ -10,6 +10,22 @@ use crate::c3::{mul, Mat4};
 #[derive(Debug, Clone, Default)]
 pub struct Scene {
     pub meshes: Vec<PlacedMesh>,
+    pub materials: Vec<Material>,
+    /// the file moves its pictures over its surfaces, which is not read
+    pub moved_pictures: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Material {
+    pub name: String,
+    pub color: [f32; 4],
+    /// the picture's file, a PNG or a JPEG
+    pub picture: Option<Vec<u8>>,
+    /// which of the texture coordinates the picture uses
+    pub set: usize,
+    /// what is behind can be seen through it
+    pub clear: bool,
+    pub both_sides: bool,
 }
 
 /// A mesh as a node of the scene shows it.
@@ -31,6 +47,8 @@ pub struct PlacedMesh {
 #[derive(Debug, Clone, Default)]
 pub struct Part {
     pub material: Option<String>,
+    /// its place in the scene's list
+    pub material_index: Option<usize>,
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 4]>,
@@ -69,11 +87,36 @@ impl Scene {
             );
         }
         let scene = gltf.default_scene().or_else(|| gltf.scenes().next());
-        let mut out = Scene::default();
+        let mut out = Scene {
+            materials: gltf.materials().map(|m| material(&m, bin)).collect(),
+            moved_pictures: gltf.extensions_used().any(|e| e == "KHR_texture_transform"),
+            ..Scene::default()
+        };
         for n in scene.context("the glTF file has no scene")?.nodes() {
             node(&n, None, bin, &mut out, 0)?;
         }
         Ok(out)
+    }
+}
+
+fn material(m: &gltf::Material, bin: &[u8]) -> Material {
+    let look = m.pbr_metallic_roughness();
+    let base = look.base_color_texture();
+    let picture = base
+        .as_ref()
+        .and_then(|t| match t.texture().source().source() {
+            gltf::image::Source::View { view, .. } => {
+                Some(bin[view.offset()..view.offset() + view.length()].to_vec())
+            }
+            gltf::image::Source::Uri { .. } => None,
+        });
+    Material {
+        name: m.name().unwrap_or_default().to_string(),
+        color: look.base_color_factor(),
+        picture,
+        set: base.map_or(0, |t| t.tex_coord() as usize),
+        clear: m.alpha_mode() != gltf::material::AlphaMode::Opaque,
+        both_sides: m.double_sided(),
     }
 }
 
@@ -148,6 +191,7 @@ fn part(p: &gltf::Primitive, bin: &[u8]) -> Result<Part> {
     };
     let out = Part {
         material: p.material().name().map(str::to_string),
+        material_index: p.material().index(),
         normals: r.read_normals().map_or(Vec::new(), Iterator::collect),
         colors: r
             .read_colors(0)

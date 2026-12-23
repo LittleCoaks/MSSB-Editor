@@ -318,6 +318,25 @@ fn most(values: impl Iterator<Item = f32>) -> f32 {
     )
 }
 
+/// The object with nothing to draw. It keeps its place in the model, and one point, since the
+/// game looks at where an object's points are.
+pub fn emptied(like: &Object) -> Object {
+    let mut o = like.clone();
+    o.states.clear();
+    let one = |a: &mut Array| a.data.truncate(a.stride);
+    one(&mut o.positions);
+    if let Some(a) = &mut o.normals {
+        one(a);
+    }
+    if let Some(a) = &mut o.colors {
+        one(a);
+    }
+    for c in &mut o.coords {
+        one(&mut c.array);
+    }
+    o
+}
+
 /// The object `like` with other surfaces, drawn in the order given. It keeps its name, its
 /// lighting and, where the new values fit, its number formats.
 pub fn build(like: &Object, surfaces: &[Surface]) -> Result<Object> {

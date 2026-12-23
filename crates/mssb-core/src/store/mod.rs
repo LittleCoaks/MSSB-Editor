@@ -132,6 +132,9 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Python Store, see the module docs.
+/// Where the ids of `Store::as_it_was` start, past those of every entry.
+const ORIGINAL: u64 = 1 << 40;
+
 pub struct Store {
     pub game: Game,
     pub version: Option<Version>,
@@ -157,6 +160,8 @@ pub struct Store {
     after_chunk: Vec<(u64, u64)>,
     data: Mutex<Lru<u64, Arc<Vec<u8>>>>,
     info: Mutex<HashMap<u64, Arc<formats::FileInfo>>>,
+    /// The files that `as_it_was` gave out, by the ids it made up.
+    originals: Mutex<HashMap<u64, Arc<Vec<u8>>>>,
     locks: Mutex<HashMap<u64, Arc<Mutex<()>>>>,
     /// Caches owned by media.rs.
     pub(crate) media: media::Cache,
@@ -203,6 +208,7 @@ impl Store {
             after_chunk: Vec::new(),
             data: Mutex::new(Lru::new(24)),
             info: Mutex::new(HashMap::new()),
+            originals: Mutex::new(HashMap::new()),
             locks: Mutex::new(HashMap::new()),
             media: media::Cache::default(),
             models: models::Cache::default(),
@@ -740,6 +746,10 @@ impl Store {
 
     /// Decompressed contents (cached for the last few files).
     pub fn data(&self, e: &Entry) -> Result<Arc<Vec<u8>>> {
+        if e.id >= ORIGINAL {
+            let d = lock(&self.originals).get(&e.id).cloned();
+            return d.ok_or_else(|| anyhow!("entry {} has no original", e.id - ORIGINAL));
+        }
         if let Some(d) = lock(&self.data).get(&e.id) {
             return Ok(d);
         }
@@ -791,6 +801,21 @@ impl Store {
         });
         lock(&self.info).insert(e.id, fi.clone());
         Ok(fi)
+    }
+
+    /// An entry that reads as the file did before its first change: `e` itself when there was
+    /// none.
+    pub fn as_it_was(&self, e: &Entry) -> Result<Entry> {
+        let mut out = e.clone();
+        let id = ORIGINAL + e.id;
+        if !lock(&self.originals).contains_key(&id) {
+            let Some(data) = self.original(e)? else {
+                return Ok(out);
+            };
+            lock(&self.originals).insert(id, Arc::new(data));
+        }
+        out.id = id;
+        Ok(out)
     }
 
     /// Drops an entry's decompressed bytes from memory (thumbs build_all uses this).

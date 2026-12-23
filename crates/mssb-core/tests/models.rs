@@ -7,11 +7,13 @@
 
 use std::path::Path;
 
+use mssb_core::formats::{identify, FileInfo};
 use mssb_core::game::Game;
 use mssb_core::geo::{Object, Palette};
 use mssb_core::glb::Scene;
 use mssb_core::index::Entry;
-use mssb_core::remodel::replace;
+use mssb_core::model_import::{import, refusal};
+use mssb_core::remodel::{replace, Rules};
 use mssb_core::store::models::ModelOpts;
 use mssb_core::store::Store;
 use mssb_core::surface::{build, surfaces, Look};
@@ -22,14 +24,14 @@ const CUT_SHORT: &str = "unreferenced/proto/hitomi";
 /// Models that the glTF export can't show whole, with what is missing.
 const NOT_EXPORTED: [(&str, &str); 7] = [
     // the developers' tests of the drawing code, with settings that nothing else uses
-    ("prop/skin_test/daisy_t00.dat", "UV maps"),
-    ("prop/skin_test/test05.dat", "UV maps"),
+    ("prop/skin_test/daisy_t00.dat", "UV map"),
+    ("prop/skin_test/test05.dat", "UV map"),
     ("prop/skin_test/wario.dat", "its export is not like it"),
     // hands whose shading texture is in a file that isn't known
-    ("hand/debug_viewer/wario.dat", "UV maps"),
-    ("hand/debug_viewer/waluigi.dat", "UV maps"),
-    ("unreferenced/char/wario/hand_", "UV maps"),
-    ("unreferenced/char/waluigi/hand_", "UV maps"),
+    ("hand/debug_viewer/wario.dat", "UV map"),
+    ("hand/debug_viewer/waluigi.dat", "UV map"),
+    ("unreferenced/char/wario/hand_", "UV map"),
+    ("unreferenced/char/waluigi/hand_", "UV map"),
 ];
 
 fn store() -> Option<Store> {
@@ -88,6 +90,40 @@ fn name_pointers(model: &[u8]) -> Vec<usize> {
         }
     }
     out
+}
+
+/// Every model that can be replaced, put back into its file from its own export.
+#[test]
+fn a_file_takes_its_own_export() {
+    let Some(st) = store() else { return };
+    let mut done = 0;
+    for e in &st.entries {
+        let Ok(info) = st.info(e) else { continue };
+        for s in info.sections.iter().filter(|s| s.kind == "geopalette") {
+            if refusal(&st, e, s.index).is_some() {
+                continue;
+            }
+            let at = format!("{} section {}", st.paths[&e.id], s.index);
+            let opts = ModelOpts {
+                rig: true,
+                ..ModelOpts::default()
+            };
+            let glb = st.glb(e, s.index, &opts).unwrap();
+            let new = import(&st, e, s.index, &glb).unwrap_or_else(|e| panic!("{at}: {e:#}"));
+            assert!(new.notes.is_empty(), "{at}: {:?}", new.notes);
+            assert_eq!(new.textures, 0, "{at}");
+            let after = identify(&new.data).unwrap();
+            let kinds = |f: &FileInfo| {
+                let all = f.sections.iter();
+                all.map(|s| (s.kind, s.textures.len())).collect::<Vec<_>>()
+            };
+            assert_eq!(kinds(&after), kinds(&info), "{at}");
+            done += 1;
+        }
+        st.forget_memory(e.id);
+    }
+    println!("{done} models");
+    assert!(done > 200, "only {done} models can be replaced");
 }
 
 #[test]
@@ -226,8 +262,11 @@ fn every_model_can_be_exported_and_imported() {
         let name = format!("{} section {}", m.path, m.section);
         let glb = st.glb(m.entry, m.section, &opts).unwrap();
         let scene = Scene::read(&glb).unwrap();
-        let new = match replace(&m.palette, &scene, &scene) {
-            Ok(n) => n,
+        let new = match replace(&m.palette, &scene, &scene, &Rules::strict()) {
+            Ok(n) => {
+                assert!(n.notes.is_empty(), "{name}: {:?}", n.notes);
+                n.palette
+            }
             Err(e) => {
                 let e = format!("{e:#}");
                 let known = NOT_EXPORTED
