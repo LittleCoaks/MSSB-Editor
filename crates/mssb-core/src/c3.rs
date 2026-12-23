@@ -55,7 +55,7 @@ pub type Key = (Option<usize>, Option<usize>, Option<usize>, Option<usize>);
 /// 4x4 matrix, rows first, as c3.py's lists of lists.
 pub type Mat4 = [[f64; 4]; 4];
 
-const IDENTITY: Mat4 = [
+pub(crate) const IDENTITY: Mat4 = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
     [0.0, 0.0, 1.0, 0.0],

@@ -10,11 +10,12 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{json, Map, Value};
 
-use crate::anim::{bone_order, is_static, py_sum, Bank, OrderedMap, FRAME_RATE};
+use crate::anim::{bone_order, is_static, Bank, FRAME_RATE};
 use crate::c3::{
     decal_levels, invert, mtx_column_major, skinned_mesh_index, unit, Bone, Draw, Key, Layer, Mat4,
     Mesh, Model, Overlay, Picture, TexBlend,
 };
+use crate::skin::SkinWeights;
 
 const IDENTITY: Mat4 = [
     [1.0, 0.0, 0.0, 0.0],
@@ -413,6 +414,20 @@ fn node_index(node_of: &HashMap<u32, usize>, offset: u32) -> usize {
     node_of.get(&offset).copied().unwrap_or(0)
 }
 
+/// The names of a skeleton's bones. A few objects have several with the same number.
+pub fn bone_names(order: &[&Bone]) -> Vec<String> {
+    let mut seen: HashMap<u16, usize> = HashMap::new();
+    let name = |b: &&Bone| {
+        let n = seen.entry(b.id).or_default();
+        *n += 1;
+        match *n {
+            1 => format!("bone{}", b.id),
+            n => format!("bone{}_{n}", b.id),
+        }
+    };
+    order.iter().map(name).collect()
+}
+
 /// Bone nodes, the actor root, and the animation and skin records of a rig.
 /// Returns (scene root nodes, skins, animations).
 fn rig(
@@ -427,10 +442,10 @@ fn rig(
     // Bone node order is the pre-order traversal, so skin joint indices need no remapping.
     let order = bone_order(bones);
     let mut node_of: HashMap<u32, usize> = HashMap::new();
-    for b in &order {
+    for (b, name) in order.iter().zip(bone_names(&order)) {
         node_of.insert(b.offset, nodes.len());
         nodes.push(json!({
-            "name": format!("bone{}", b.id),
+            "name": name,
             "translation": b.trans,
             "rotation": b.quat,
             "scale": b.scale,
@@ -699,7 +714,7 @@ fn mesh_primitives(
     m: &Mesh,
     mi: usize,
     skinned: Option<usize>,
-    skin: &HashMap<usize, Vec<(u16, f64)>>,
+    moves: &Moves,
 ) -> Vec<Value> {
     let mut prims = Vec::new();
     let levels = decal_levels(m);
@@ -778,6 +793,7 @@ fn mesh_primitives(
         let mut idx: Vec<usize> = Vec::new();
         let mut joints: Vec<[u16; 4]> = Vec::new();
         let mut weights: Vec<[f64; 4]> = Vec::new();
+        let mut from: Vec<usize> = Vec::new();
         let any_key = |f: fn(&Key) -> bool| d.tris.iter().flatten().any(f);
         // vertex colours carry the baked lighting; a single colour for the whole mesh is left out
         let has_n = !m.normals.is_empty() && any_key(|v| v.1.is_some());
@@ -800,9 +816,11 @@ fn mesh_primitives(
                     let s = pos.len();
                     vmap.insert((*key, second, third), s);
                     pos.push(m.positions[p]);
+                    from.push(p);
                     if Some(mi) == skinned {
                         let mut ws4 = [(0u16, 0.0f64); 4];
-                        let ws: Vec<(u16, f64)> = skin
+                        let ws: Vec<(u16, f64)> = moves
+                            .skin
                             .get(&p)
                             .filter(|w| !w.is_empty())
                             .cloned()
@@ -940,6 +958,7 @@ fn mesh_primitives(
                 json!(w.add_accessor(view, weights.len(), FLOAT, "VEC4", None)),
             );
         }
+        let targets = moves.shapes.get(&mi).map(|s| targets(w, s, &from));
         let iblob: Vec<u8> = idx.iter().flat_map(|&i| (i as u32).to_le_bytes()).collect();
         let view = w.add_view(&iblob, Some(TARGET_ELEMENT_ARRAY_BUFFER));
         let indices = w.add_accessor(view, idx.len(), UNSIGNED_INT, "SCALAR", None);
@@ -954,81 +973,100 @@ fn mesh_primitives(
             over.map(|o| o.1),
             (d.look, passes[di]),
         );
-        prims.push(json!({
+        let mut prim = json!({
             "attributes": Value::Object(attrs),
             "indices": indices,
             "material": material,
             "mode": 4,
-        }));
+        });
+        if let Some(t) = targets {
+            prim["targets"] = t;
+        }
+        prims.push(prim);
     }
     prims
 }
 
+/// The shapes of a primitive with the mesh's points `from`.
+fn targets(w: &mut Writer, shapes: &Shapes, from: &[usize]) -> Value {
+    let mut out = Vec::new();
+    for shape in 0..shapes.numbers.len() {
+        let mut target = Map::new();
+        let kinds = [("POSITION", true), ("NORMAL", shapes.normals)];
+        for (part, (name, used)) in kinds.into_iter().enumerate() {
+            if !used {
+                continue;
+            }
+            let at = |p: &usize| shapes.points.get(p).map_or([0.0; 3], |s| s[shape][part]);
+            let all: Vec<[f64; 3]> = from.iter().map(at).collect();
+            let blob: Vec<u8> = all
+                .iter()
+                .flatten()
+                .flat_map(|c| (*c as f32).to_le_bytes())
+                .collect();
+            let end = |f: fn(f64, f64) -> f64, from: f64| {
+                (0..3)
+                    .map(|i| all.iter().map(|p| p[i]).fold(from, f))
+                    .collect()
+            };
+            let ends = (part == 0).then(|| (end(f64::min, f64::MAX), end(f64::max, f64::MIN)));
+            let view = w.add_view(&blob, Some(TARGET_ARRAY_BUFFER));
+            let accessor = w.add_accessor(view, all.len(), FLOAT, "VEC3", ends);
+            target.insert(name.into(), json!(accessor));
+        }
+        out.push(Value::Object(target));
+    }
+    json!(out)
+}
+
+/// The other shapes of a mesh, by point: what each shape adds to the point and to its normal.
+#[derive(Debug, Clone, Default)]
+pub struct Shapes {
+    /// the shapes' numbers in the game
+    pub numbers: Vec<usize>,
+    pub normals: bool,
+    pub points: HashMap<usize, Vec<[[f64; 3]; 2]>>,
+}
+
+/// The name of a shape in a glTF file.
+pub fn shape_name(number: usize) -> String {
+    format!("shape {number}")
+}
+
+/// How a model's own points move.
+#[derive(Debug, Clone, Default)]
+pub struct Moves {
+    /// the bones of the body
+    pub skin: SkinWeights,
+    /// by mesh
+    pub shapes: HashMap<usize, Shapes>,
+}
+
 /// Binary glTF 2.0 of a model: one primitive per draw with its textures
-/// embedded as PNG. With `bones` the file carries the skeleton (see `rig`); with
-/// `skin_weights` the body mesh gets a skin; each bank in `banks` becomes a set
+/// embedded as PNG. With `bones` the file carries the skeleton (see `rig`), and
+/// the skin of `moves` goes to the body mesh; each bank in `banks` becomes a set
 /// of animations. `tex_modes` gives each texture's composite kind, which becomes
 /// the material's alphaMode.
 pub fn to_glb(
     model: &Model,
     textures: &HashMap<usize, Vec<u8>>,
     bones: &[Bone],
-    skin_weights: Option<&OrderedMap<usize, Vec<(u16, f64)>>>,
+    moves: &Moves,
     banks: &[RigBank],
     tex_modes: &HashMap<usize, String>,
 ) -> Vec<u8> {
     let mut w = Writer::new(textures, tex_modes);
-    let has_skin = skin_weights.is_some_and(|s| !s.is_empty());
-    let skinned = if !bones.is_empty() && has_skin {
+    let skinned = if !bones.is_empty() && !moves.skin.is_empty() {
         skinned_mesh_index(model, bones)
     } else {
         None
     };
-    let mut skin: HashMap<usize, Vec<(u16, f64)>> = HashMap::new();
-    if let (Some(si), Some(sw)) = (skinned, skin_weights) {
-        for (k, v) in sw.iter() {
-            skin.insert(*k, v.clone());
-        }
-        // a few vertices of every body sit in no skin table (18 of Mario's
-        // 628); bound to the root they stretch to the origin as the body
-        // moves, so give each the weights of its nearest weighted vertex
-        if let Some(m0) = model.meshes.get(si) {
-            let covered: Vec<usize> = (0..m0.positions.len())
-                .filter(|v| skin.contains_key(v))
-                .collect();
-            if !covered.is_empty() {
-                let mut fill: Vec<(usize, Vec<(u16, f64)>)> = Vec::new();
-                for v in 0..m0.positions.len() {
-                    if skin.contains_key(&v) {
-                        continue;
-                    }
-                    let p = m0.positions[v];
-                    // the first covered vertex with the least squared distance, as Python's min()
-                    let mut best: Option<(usize, f64)> = None;
-                    for &c in &covered {
-                        let cp = m0.positions[c];
-                        let d = py_sum((0..3).map(|k| (cp[k] - p[k]).powf(2.0)));
-                        if best.is_none_or(|(_, bd)| d < bd) {
-                            best = Some((c, d));
-                        }
-                    }
-                    if let Some(near) = best.and_then(|(c, _)| sw.get(&c)) {
-                        fill.push((v, near.clone()));
-                    }
-                }
-                for (v, ws) in fill {
-                    skin.insert(v, ws);
-                }
-            }
-        }
-    }
-
     let mut nodes: Vec<Value> = Vec::new();
     let mut meshes: Vec<Value> = Vec::new();
     let mut mesh_node_of: BTreeMap<usize, usize> = BTreeMap::new();
     let mut names: HashMap<&str, usize> = HashMap::new();
     for (mi, m) in model.meshes.iter().enumerate() {
-        let prims = mesh_primitives(&mut w, m, mi, skinned, &skin);
+        let prims = mesh_primitives(&mut w, m, mi, skinned, moves);
         if !prims.is_empty() {
             // two parts of a model can have the same name; an import tells them apart by it
             let same = names.entry(&m.name).or_insert(0);
@@ -1037,7 +1075,13 @@ pub fn to_glb(
                 1 => m.name.clone(),
                 n => format!("{}_{n}", m.name),
             };
-            meshes.push(json!({"name": name, "primitives": prims}));
+            let mut mesh = json!({"name": name, "primitives": prims});
+            if let Some(s) = moves.shapes.get(&mi) {
+                let names: Vec<String> = s.numbers.iter().map(|&n| shape_name(n)).collect();
+                mesh["weights"] = json!(vec![0.0; names.len()]);
+                mesh["extras"] = json!({"targetNames": names});
+            }
+            meshes.push(mesh);
             nodes.push(json!({"mesh": meshes.len() - 1, "name": name}));
             mesh_node_of.insert(mi, nodes.len() - 1);
         }
@@ -1178,7 +1222,14 @@ mod tests {
                 )],
             )],
         };
-        let glb = to_glb(&m, &HashMap::new(), &[], None, &[], &HashMap::new());
+        let glb = to_glb(
+            &m,
+            &HashMap::new(),
+            &[],
+            &Moves::default(),
+            &[],
+            &HashMap::new(),
+        );
         assert_eq!(&glb[..4], b"glTF");
         assert_eq!(
             u32::from_le_bytes(glb[8..12].try_into().expect("4 bytes")) as usize,
@@ -1234,7 +1285,7 @@ mod tests {
             &Model { meshes: vec![m] },
             &textures,
             &[],
-            None,
+            &Moves::default(),
             &[],
             &modes,
         );
@@ -1270,7 +1321,7 @@ mod tests {
         let textures = HashMap::from([(0, png.clone()), (1, png.clone()), (2, png)]);
         let modes = HashMap::from([(2, "alpha".to_string())]);
         let model = Model { meshes: vec![mesh] };
-        let glb = to_glb(&model, &textures, &[], None, &[], &modes);
+        let glb = to_glb(&model, &textures, &[], &Moves::default(), &[], &modes);
         let doc = glb_json(&glb);
         let prim = &doc["meshes"][0]["primitives"][0];
         let accessor =
@@ -1325,7 +1376,14 @@ mod tests {
         let png = b"\x89PNG\r\n\x1a\n".to_vec();
         let textures = HashMap::from([(0, png.clone()), (1, png.clone()), (2, png)]);
         let model = Model { meshes: vec![mesh] };
-        let glb = to_glb(&model, &textures, &[], None, &[], &HashMap::new());
+        let glb = to_glb(
+            &model,
+            &textures,
+            &[],
+            &Moves::default(),
+            &[],
+            &HashMap::new(),
+        );
         let doc = glb_json(&glb);
         let prims = &doc["meshes"][0]["primitives"];
         let mat = |p: &Value| doc["materials"][p["material"].as_u64().unwrap() as usize].clone();
@@ -1356,10 +1414,14 @@ mod tests {
                 [(0, None, None), (1, None, None), (2, None, None)],
             )],
         );
-        let mut weights: OrderedMap<usize, Vec<(u16, f64)>> = OrderedMap::default();
+        let mut weights = SkinWeights::new();
         weights.insert(0, vec![(0, 1.0)]);
         weights.insert(1, vec![(1, 1.0)]);
         weights.insert(2, vec![(2, 1.0)]);
+        let moves = Moves {
+            skin: weights,
+            ..Moves::default()
+        };
         let bank = parse_bank(&c3_fixtures::bank(), 0).expect("bank");
         let banks = [RigBank {
             label: "test".into(),
@@ -1370,7 +1432,7 @@ mod tests {
             &Model { meshes: vec![mesh] },
             &HashMap::new(),
             &bones,
-            Some(&weights),
+            &moves,
             &banks,
             &HashMap::new(),
         );
@@ -1412,7 +1474,14 @@ mod tests {
         let m = Model {
             meshes: vec![Mesh::new("e", vec![], vec![], vec![], vec![])],
         };
-        let glb = to_glb(&m, &HashMap::new(), &[], None, &[], &HashMap::new());
+        let glb = to_glb(
+            &m,
+            &HashMap::new(),
+            &[],
+            &Moves::default(),
+            &[],
+            &HashMap::new(),
+        );
         let doc = glb_json(&glb);
         assert_eq!(doc["meshes"], json!([]));
         assert_eq!(doc["scenes"][0]["nodes"], json!([]));

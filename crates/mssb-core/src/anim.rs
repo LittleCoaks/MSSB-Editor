@@ -1,6 +1,6 @@
 //! Port of zzzzdat/anim.py.
 //!
-//! Nintendo CharPipeline (C3) animation banks and skin files.
+//! Nintendo CharPipeline (C3) animation banks. `skin.rs` has the skins.
 //!
 //! **ANIM bank** (`ANIMBank`, version word 0x007B7960 like actors; offsets are
 //! relative to the bank):
@@ -28,25 +28,8 @@
 //! interpolationType packs two 3-bit fields: bits 5-7 for the quaternion,
 //! bits 0-2 for the vector (0 = step, otherwise curve; the game uses hermite
 //! tangents which are approximated here by linear / slerp interpolation).
-//!
-//! **Skin** (`sHdr`, the section with u16 counts at its start):
-//!
-//! ```text
-//!     0x00 u16 numSk1 u16 numSk2 u16 numSkAcc u8 posNrmShift pad
-//!     0x08 ptr sk1List ptr sk2List ptr skAccList ptr bzeroBase u32 bzeroSize ...
-//!     SK1List (0x40): Mtx34, ptr vertSrc, ptr vertDst, u16 boneIndex, u16 count, u8 srcOffset
-//!     SK2List (0x74): Mtx34 x2, ptr vertSrc, ptr weights, ptr vertDst, u16 bone0, u16 bone1, u16 count, u8 srcOffset
-//!     SKAccList (0x44): Mtx34, ptr vertSrc, ptr vertIndices, ptr vertDst, ptr weights, u16 boneIndex, u16 count
-//! ```
-//!
-//! `vertDst` is a byte offset into the skinned mesh's interleaved position +
-//! normal array (6 x s16 per vertex). Source vertices equal the rest pose, so
-//! this is ordinary inverse-bind skinning. `boneIndex` counts bones in pre-order
-//! traversal of the actor's tree (the order ACTGet fills its bone array).
 
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
 
 // The actor (ACT) pieces live in c3.rs; re-exported here for the callers that use them through anim.
 use crate::c3::{cstr, ACT_VERSION};
@@ -78,95 +61,6 @@ pub fn py_sum<I: IntoIterator<Item = f64>>(xs: I) -> f64 {
         f += c;
     }
     f
-}
-
-/// A dict that keeps insertion order, as Python's `dict` does. Order matters
-/// where a loop over the dict picks the first of several equal values.
-#[derive(Debug, Clone)]
-pub struct OrderedMap<K, V> {
-    items: Vec<(K, V)>,
-    index: HashMap<K, usize>,
-}
-
-impl<K: PartialEq, V: PartialEq> PartialEq for OrderedMap<K, V> {
-    fn eq(&self, other: &Self) -> bool {
-        self.items == other.items
-    }
-}
-
-impl<K, V> Default for OrderedMap<K, V> {
-    fn default() -> Self {
-        OrderedMap {
-            items: Vec::new(),
-            index: HashMap::new(),
-        }
-    }
-}
-
-impl<K: Hash + Eq + Clone, V> OrderedMap<K, V> {
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    pub fn get(&self, k: &K) -> Option<&V> {
-        self.index
-            .get(k)
-            .and_then(|&i| self.items.get(i))
-            .map(|(_, v)| v)
-    }
-
-    pub fn contains_key(&self, k: &K) -> bool {
-        self.index.contains_key(k)
-    }
-
-    /// Keys and values in insertion order.
-    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.items.iter().map(|(k, v)| (k, v))
-    }
-
-    pub fn keys(&self) -> impl Iterator<Item = &K> {
-        self.items.iter().map(|(k, _)| k)
-    }
-
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
-        self.items.iter_mut().map(|(_, v)| v)
-    }
-
-    /// `d[k] = v`: replaces the value in place when the key exists, keeps its position.
-    pub fn insert(&mut self, k: K, v: V) {
-        match self.index.get(&k) {
-            Some(&i) => {
-                if let Some(slot) = self.items.get_mut(i) {
-                    slot.1 = v;
-                }
-            }
-            None => {
-                self.index.insert(k.clone(), self.items.len());
-                self.items.push((k, v));
-            }
-        }
-    }
-
-    /// `d.setdefault(k, V::default())`, returning the value to change.
-    pub fn entry_or_default(&mut self, k: K) -> Option<&mut V>
-    where
-        V: Default,
-    {
-        let i = match self.index.get(&k) {
-            Some(&i) => i,
-            None => {
-                let i = self.items.len();
-                self.index.insert(k.clone(), i);
-                self.items.push((k, V::default()));
-                i
-            }
-        };
-        self.items.get_mut(i).map(|(_, v)| v)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -383,140 +277,6 @@ pub fn parse_bank(data: &[u8], base: usize) -> Option<Bank> {
     })
 }
 
-// ------------------------------------------------------------------ skin --
-
-/// Per-vertex bone weights of a skin section.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Skin {
-    /// vertex -> [(bone array index, weight)], vertices in the order the lists first name them
-    pub weights: OrderedMap<usize, Vec<(u16, f64)>>,
-    pub vertex_count: usize,
-}
-
-pub fn is_skin(data: &[u8], base: usize) -> bool {
-    if base + 0x24 > data.len() {
-        return false;
-    }
-    let (Some(n1), Some(n2), Some(na), Some(shift), Some(p1)) = (
-        u16_at(data, base),
-        u16_at(data, base + 2),
-        u16_at(data, base + 4),
-        u8_at(data, base + 6),
-        u32_at(data, base + 8),
-    ) else {
-        return false;
-    };
-    let total = u32::from(n1) + u32::from(n2) + u32::from(na);
-    p1 == 0x24 && shift <= 16 && total > 0 && total < 4096
-}
-
-/// The skin at `base`, or None. A section that has the skin's magic but none of
-/// its tables (the hand packs carry one) gives None rather than a panic.
-pub fn parse_skin(data: &[u8], base: usize) -> Option<Skin> {
-    if !is_skin(data, base) {
-        return None;
-    }
-    parse_skin_tables(data, base)
-}
-
-/// Bytes at `off`, clipped to the data the way a Python slice is.
-fn clip(data: &[u8], off: usize, n: usize) -> &[u8] {
-    let start = off.min(data.len());
-    let end = off.saturating_add(n).min(data.len());
-    data.get(start..end).unwrap_or(&[])
-}
-
-fn add_weight(sk: &mut Skin, v: usize, bone: u16, w: f64) {
-    if w > 0.0 {
-        if let Some(list) = sk.weights.entry_or_default(v) {
-            list.push((bone, w));
-        }
-        sk.vertex_count = sk.vertex_count.max(v + 1);
-    }
-}
-
-/// Merge the weights of each vertex by bone, keep the four largest and make them sum to 1.
-fn normalise(lst: &[(u16, f64)]) -> Vec<(u16, f64)> {
-    let mut merged: Vec<(u16, f64)> = Vec::new();
-    for &(b, w) in lst {
-        match merged.iter_mut().find(|(mb, _)| *mb == b) {
-            Some(e) => e.1 += w,
-            None => merged.push((b, 0.0 + w)),
-        }
-    }
-    if merged.len() > 4 {
-        merged.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
-        merged.truncate(4);
-    }
-    let tot = py_sum(merged.iter().map(|m| m.1));
-    let tot = if tot == 0.0 { 1.0 } else { tot };
-    let mut out: Vec<(u16, f64)> = merged.into_iter().map(|(b, w)| (b, w / tot)).collect();
-    out.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
-    out
-}
-
-fn parse_skin_tables(data: &[u8], base: usize) -> Option<Skin> {
-    let n1 = u16_at(data, base)? as usize;
-    let n2 = u16_at(data, base + 2)? as usize;
-    let na = u16_at(data, base + 4)? as usize;
-    let p1 = u32_at(data, base + 8)? as usize;
-    let p2 = u32_at(data, base + 12)? as usize;
-    let pa = u32_at(data, base + 16)? as usize;
-    let mut sk = Skin::default();
-
-    for i in 0..n1 {
-        let rec = base + p1 + i * 0x40 + 0x30;
-        let dst = u32_at(data, rec + 4)? as usize;
-        let bone = u16_at(data, rec + 8)?;
-        let cnt = u16_at(data, rec + 10)? as usize;
-        for k in 0..cnt {
-            add_weight(&mut sk, dst / 12 + k, bone, 1.0);
-        }
-    }
-    for i in 0..n2 {
-        let rec = base + p2 + i * 0x74 + 0x60;
-        let pw = u32_at(data, rec + 4)? as usize;
-        let dst = u32_at(data, rec + 8)? as usize;
-        let b0 = u16_at(data, rec + 12)?;
-        let b1 = u16_at(data, rec + 14)?;
-        let cnt = u16_at(data, rec + 16)? as usize;
-        let ws = clip(data, base + pw, cnt);
-        for k in 0..cnt {
-            let w = match ws.get(k) {
-                Some(&b) => f64::from(b) / 255.0,
-                None => 0.5,
-            };
-            add_weight(&mut sk, dst / 12 + k, b0, w);
-            add_weight(&mut sk, dst / 12 + k, b1, 1.0 - w);
-        }
-    }
-    for i in 0..na {
-        let rec = base + pa + i * 0x44 + 0x30;
-        let pidx = u32_at(data, rec + 4)? as usize;
-        let pw = u32_at(data, rec + 12)? as usize;
-        let bone = u16_at(data, rec + 16)?;
-        let cnt = u16_at(data, rec + 18)? as usize;
-        // struct.unpack_from(">{cnt}H") needs all of its bytes inside the data
-        let at = base + pidx;
-        if at > data.len() || 2 * cnt > data.len() - at {
-            return None;
-        }
-        let ws = clip(data, base + pw, cnt);
-        for k in 0..cnt {
-            let v = u16_at(data, at + 2 * k)? as usize;
-            let w = match ws.get(k) {
-                Some(&b) => f64::from(b) / 255.0,
-                None => 0.0,
-            };
-            add_weight(&mut sk, v, bone, w);
-        }
-    }
-    for lst in sk.weights.values_mut() {
-        *lst = normalise(lst);
-    }
-    Some(sk)
-}
-
 /// A sequence that never moves, with the default tolerance (see `is_static_within`).
 pub fn is_static(seq: &Sequence) -> bool {
     is_static_within(seq, 1e-4)
@@ -550,50 +310,6 @@ pub fn is_static_within(seq: &Sequence, eps: f64) -> bool {
         }
     }
     true
-}
-
-/// `sk.weights` with the vertices the skin lists leave uncovered filled in
-/// from their nearest covered neighbour.
-///
-/// The lists tile the body's vertices in runs, but the runs do not quite meet:
-/// one to three vertices fall between each pair (Peach: 20 of the 912 she
-/// draws). Binding those to bone 0 instead - the root - leaves them right in
-/// the bind pose and then tears them away from the body the moment an
-/// animation moves it, which is where the spikes came from. Each one sits
-/// within a few hundredths of the model's height of a vertex the run beside it
-/// covers, and inherits that vertex's bones.
-pub fn fill_weight_gaps(sk: &Skin, positions: &[[f64; 3]]) -> OrderedMap<usize, Vec<(u16, f64)>> {
-    let mut out = sk.weights.clone();
-    if sk.weights.is_empty() || positions.is_empty() {
-        return out;
-    }
-    let covered: Vec<(usize, [f64; 3])> = sk
-        .weights
-        .keys()
-        .filter_map(|&v| positions.get(v).map(|p| (v, *p)))
-        .collect();
-    if covered.is_empty() {
-        return out;
-    }
-    for (v, p) in positions.iter().enumerate() {
-        if out.contains_key(&v) {
-            continue;
-        }
-        // the first covered vertex with the least squared distance, as Python's min()
-        let mut best: Option<(usize, f64)> = None;
-        for (cv, c) in &covered {
-            let d = py_sum((0..3).map(|k| (p[k] - c[k]).powf(2.0)));
-            if best.is_none_or(|(_, bd)| d < bd) {
-                best = Some((*cv, d));
-            }
-        }
-        if let Some((cv, _)) = best {
-            if let Some(list) = sk.weights.get(&cv) {
-                out.insert(v, list.clone());
-            }
-        }
-    }
-    out
 }
 
 // ---------------------------------------------------------------- bones --
@@ -767,25 +483,6 @@ mod tests {
     }
 
     #[test]
-    fn fill_weight_gaps_inherits_from_the_nearest_covered_vertex() {
-        let mut sk = Skin::default();
-        sk.weights.insert(0, vec![(3, 1.0)]);
-        sk.weights.insert(3, vec![(7, 0.5), (8, 0.5)]);
-        let positions = [
-            [0.0, 0.0, 0.0],
-            [0.1, 0.0, 0.0],
-            [9.0, 0.0, 0.0],
-            [10.0, 0.0, 0.0],
-        ];
-        let out = fill_weight_gaps(&sk, &positions);
-        assert_eq!(out.get(&0), Some(&vec![(3, 1.0)]));
-        assert_eq!(out.get(&3), Some(&vec![(7, 0.5), (8, 0.5)]));
-        assert_eq!(out.get(&1), Some(&vec![(3, 1.0)]));
-        assert_eq!(out.get(&2), Some(&vec![(7, 0.5), (8, 0.5)]));
-        assert!(fill_weight_gaps(&Skin::default(), &positions).is_empty());
-    }
-
-    #[test]
     fn is_static_spots_a_sequence_that_never_moves() {
         let rest: Vec<Key> = [0.0, 20.0, 40.0]
             .iter()
@@ -893,6 +590,5 @@ mod tests {
         let data = bank();
         assert!(parse_bank(&data[..20], 0).is_none());
         assert!(parse_actor(&data[..40], 0).is_none());
-        assert!(parse_skin(&data, 0).is_none());
     }
 }

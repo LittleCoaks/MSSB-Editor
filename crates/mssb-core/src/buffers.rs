@@ -16,7 +16,7 @@
 //! the American disc keeps them except two Piantas and two Hammer Bros., so a rule is
 //! only applied to a change that makes it worse.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -143,6 +143,15 @@ impl Rule {
 /// A rule's name, the same before and after a change.
 pub(crate) type Key = (u8, usize);
 
+/// What a character's model file is to its colours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Colours {
+    /// They all have this model. These files have the textures of the other ones.
+    All(Vec<u64>),
+    /// The game only looks at how large this file is. The model is in that one.
+    SizeOnly(Option<u64>),
+}
+
 /// The files of the character tables, with their sizes and contents.
 pub(crate) struct Files<'a> {
     st: &'a Store,
@@ -189,6 +198,24 @@ impl<'a> Files<'a> {
             .collect()
     }
 
+    /// Which colours of a character a model file is for.
+    pub fn colours_of(&self, id: u64) -> Colours {
+        let mut over = Vec::new();
+        for (slot, (base, variant)) in self.parts() {
+            let model = self.aram(base);
+            let own = self.disc(slot, 0) == Some(id);
+            match variant {
+                Some(_) if own => return Colours::SizeOnly(model),
+                Some(v) if model == Some(id) => over.extend(self.aram(v)),
+                None if own && model != Some(id) => {
+                    return model.map_or(Colours::All(Vec::new()), |m| self.colours_of(m));
+                }
+                _ => {}
+            }
+        }
+        Colours::All(over)
+    }
+
     /// Each slot with its model and textures. A clone can use those of its source.
     fn parts(&self) -> impl Iterator<Item = (usize, (usize, Option<usize>))> + '_ {
         (0..SLOTS).map(|slot| {
@@ -225,6 +252,27 @@ impl<'a> Files<'a> {
     fn hand(&self, slot: usize, n: usize) -> Option<u64> {
         let n = (slot * DISC_HANDS + n) as u64;
         self.at.get(&(self.layout.hand_table_va + n * 16)).copied()
+    }
+
+    /// The other files with the hand or glove of this one. A match reads it from ARAM, together
+    /// with a file of poses. A disc file has one of each, and practice and minigames can read
+    /// those.
+    pub fn hands_of(&self, id: u64) -> BTreeSet<u64> {
+        let mut out = BTreeSet::new();
+        for slot in 0..SLOTS {
+            let sets = HAND_PARTS[usize::from(SECOND_PATTERN.contains(&slot))];
+            for hand in 0..ARAM_HANDS {
+                let disc = (0..DISC_HANDS).filter(|&n| sets[n].0 == hand);
+                let mut all: BTreeSet<u64> = disc.filter_map(|n| self.hand(slot, n)).collect();
+                if !all.is_empty() {
+                    all.extend(self.aram(SLOTS + slot * ARAM_HANDS + hand));
+                }
+                if all.remove(&id) {
+                    out.extend(all);
+                }
+            }
+        }
+        out
     }
 
     /// Every rule, by a name that is the same before and after a change. Only rules

@@ -23,9 +23,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::anim::{bone_order, is_static, OrderedMap, FRAME_RATE};
+use crate::anim::{bone_order, is_static, FRAME_RATE};
 use crate::c3::{invert, mul, skinned_mesh_index, Bone, Draw, Mat4, Mesh, Model};
 use crate::gltf::RigBank;
+use crate::skin::SkinWeights;
 
 const FLIP: Mat4 = [
     [1.0, 0.0, 0.0, 0.0],
@@ -352,7 +353,7 @@ pub fn to_dae(
     model: &Model,
     texture_names: &HashMap<usize, String>,
     bones: &[Bone],
-    skin_weights: Option<&OrderedMap<usize, Vec<(u16, f64)>>>,
+    skin_weights: Option<&SkinWeights>,
     banks: &[RigBank],
 ) -> String {
     let mut d = Doc::default();
@@ -575,13 +576,7 @@ fn geometry(d: &mut Doc, mi: usize, m: &Mesh) {
 
 /// A <skin> over the body mesh's position array: skin weights are keyed by
 /// position index, which is exactly what COLLADA's <vertex_weights> wants.
-fn controller(
-    d: &mut Doc,
-    m: &Mesh,
-    mi: usize,
-    rig: &Rig,
-    sw: &OrderedMap<usize, Vec<(u16, f64)>>,
-) {
+fn controller(d: &mut Doc, m: &Mesh, mi: usize, rig: &Rig, sw: &SkinWeights) {
     d.add(format!(
         "<library_controllers><controller id=\"ctrl{mi}\" name=\"skin\"><skin source=\"#geo{mi}\">"
     ));
@@ -1058,12 +1053,8 @@ mod tests {
         pairs.iter().map(|&(i, n)| (i, n.to_string())).collect()
     }
 
-    fn skin(pairs: Vec<(usize, Vec<(u16, f64)>)>) -> OrderedMap<usize, Vec<(u16, f64)>> {
-        let mut m = OrderedMap::default();
-        for (k, v) in pairs {
-            m.insert(k, v);
-        }
-        m
+    fn skin(pairs: Vec<(usize, Vec<(u16, f64)>)>) -> SkinWeights {
+        pairs.into_iter().collect()
     }
 
     /// The numbers of the float array with this source id.
