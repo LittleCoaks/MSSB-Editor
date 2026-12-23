@@ -37,6 +37,8 @@
   let dump = $state<Job | null>(null)
   let indexJob = $state<Job | null>(null)
   const g = $derived(app.game)
+  // no game open, and nothing wrong to report: the first-run page
+  const noGame = $derived(!g?.ok && (!g?.problem || g.problem === 'no game selected'))
 
   async function buildIndex() {
     try {
@@ -127,7 +129,68 @@
   })
 </script>
 
+{#snippet opener()}
+  <div class="drop" class:over ondragover={e => { e.preventDefault(); over = true }} ondragleave={() => (over = false)} ondrop={drop} role="region" aria-label="drop zone">
+    <div style="font-size:26px">📀</div>
+    {noGame ? 'Drop your game here' : 'Drop your ISO or game folder here'}
+    {#if !noGame}<div class="dim" style="font-size:12px;margin-top:4px">or use the buttons below</div>{/if}
+  </div>
+
+  {#if !noGame}
+    <div class="row" style="margin:12px 0">
+      <button onclick={() => pick('iso')}>Browse for ISO…</button>
+      <button onclick={() => pick('folder')}>Browse for folder…</button>
+    </div>
+  {/if}
+  <div class="row" style="margin:12px 0">
+    <input type="text" bind:value={path} placeholder="…or paste a path" style="min-width:360px;flex:1" onkeydown={e => e.key === 'Enter' && use(path)} aria-label="path to the game">
+    <button class="primary" disabled={busy} onclick={() => use(path)}>Use</button>
+    {#if msg}<span class="warn">{msg}</span>{/if}
+  </div>
+
+  <details class="explorer-wrap">
+    <summary>Look through folders here</summary>
+    <div class="explorer card">
+      <div class="row">
+        <button onclick={() => browse(fs?.parent ?? '')} title="up">↑</button>
+        <input type="text" value={fs?.path ?? ''} style="flex:1" onkeydown={e => e.key === 'Enter' && browse((e.target as HTMLInputElement).value)}>
+        <button onclick={() => fs && use(fs.path)}>{fs?.layout ? `Use this folder (${fs.layout})` : 'Use this folder'}</button>
+      </div>
+      <ul>
+        {#each fs?.dirs ?? [] as d}
+          <li onclick={() => browse(join(fs!.path, d))}><span>📁 {d}</span></li>
+        {/each}
+        {#each fs?.files ?? [] as f}
+          <li class="iso" onclick={() => use(join(fs!.path, f.name))}><span>💿 {f.name}</span><span class="dim">{kb(f.size)} · click to use</span></li>
+        {/each}
+      </ul>
+    </div>
+  </details>
+{/snippet}
+
 <div class="page">
+{#if noGame}
+  <h1>Open your game</h1>
+  <p class="dim">The editor works with your own copy of Mario Superstar Baseball.</p>
+  <div class="cards">
+    <div class="card choice">
+      <h2>A disc image</h2>
+      <p class="dim">Look at everything, and save models, textures and sounds. To change things, the editor copies the game into a folder first.</p>
+      <button class="primary" onclick={() => pick('iso')}>Choose disc image…</button>
+    </div>
+    <div class="card choice">
+      <h2>An extracted game folder</h2>
+      <p class="dim">Change textures, sounds, text, music and values, and play the result.</p>
+      <button onclick={() => pick('folder')}>Choose folder…</button>
+    </div>
+    <div class="card choice">
+      <h2>A decomp folder</h2>
+      <p class="dim">Your copy of <a href="https://github.com/ProjectRio/mssb-dtk" target="_blank">mssb-dtk</a>. Change the game's code too, and build an ISO.</p>
+      <button onclick={() => pick('folder')}>Choose folder…</button>
+    </div>
+  </div>
+  {@render opener()}
+{:else}
   <h1>Game and settings</h1>
   <p class="dim">MSSB Editor works with your own copy of Mario Superstar Baseball — the American (GYQE01), European (GYQP01)
     or Japanese (GYQJ01) disc, or either kiosk demo. Give it the <b>disc image</b> (.iso / .gcm), an <b>extracted game folder</b>, or a
@@ -228,35 +291,11 @@
     {/if}
   </div>
 
-  <div class="drop" class:over ondragover={e => { e.preventDefault(); over = true }} ondragleave={() => (over = false)} ondrop={drop} role="region" aria-label="drop zone">
-    <div style="font-size:26px">📀</div>
-    Drop your ISO or game folder here
-    <div class="dim" style="font-size:12px;margin-top:4px">or use the buttons below</div>
-  </div>
-
-  <div class="row" style="margin:12px 0">
-    <button onclick={() => pick('iso')}>Browse for ISO…</button>
-    <button onclick={() => pick('folder')}>Browse for folder…</button>
-    <input type="text" bind:value={path} placeholder="…or paste a path" style="min-width:360px" onkeydown={e => e.key === 'Enter' && use(path)}>
-    <button class="primary" disabled={busy} onclick={() => use(path)}>Use</button>
-    {#if msg}<span class="warn">{msg}</span>{/if}
-  </div>
-
-  <div class="explorer card">
-    <div class="row">
-      <button onclick={() => browse(fs?.parent ?? '')} title="up">↑</button>
-      <input type="text" value={fs?.path ?? ''} style="flex:1" onkeydown={e => e.key === 'Enter' && browse((e.target as HTMLInputElement).value)}>
-      <button onclick={() => fs && use(fs.path)}>{fs?.layout ? `Use this folder (${fs.layout})` : 'Use this folder'}</button>
-    </div>
-    <ul>
-      {#each fs?.dirs ?? [] as d}
-        <li onclick={() => browse(join(fs!.path, d))}><span>📁 {d}</span></li>
-      {/each}
-      {#each fs?.files ?? [] as f}
-        <li class="iso" onclick={() => use(join(fs!.path, f.name))}><span>💿 {f.name}</span><span class="dim">{kb(f.size)} · click to use</span></li>
-      {/each}
-    </ul>
-  </div>
+  <details class="open-another">
+    <summary><h2>Open another game</h2></summary>
+    {@render opener()}
+  </details>
+{/if}
 
   <div class="card" style="margin-top:16px">
     <h2 style="margin:0 0 6px">Dolphin or Rio</h2>
@@ -317,4 +356,13 @@
   .explorer li { padding: 4px 8px; cursor: pointer; display: flex; justify-content: space-between; border-radius: 4px; }
   .explorer li:hover { background: var(--panel2); }
   .explorer li.iso { color: var(--acc2); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 14px 0; }
+  .choice { display: flex; flex-direction: column; }
+  .choice h2 { margin: 0 0 6px; font-size: 15px; }
+  .choice p { margin: 0 0 12px; flex: 1; }
+  .choice button { align-self: flex-start; }
+  .explorer-wrap { margin-top: 12px; }
+  .explorer-wrap > summary, .open-another > summary { cursor: pointer; color: var(--dim); margin: 4px 0 8px; }
+  .open-another { margin: 12px 0 0; }
+  .open-another > summary h2 { display: inline; margin: 0; font-size: 15px; }
 </style>
