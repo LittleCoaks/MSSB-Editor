@@ -211,7 +211,7 @@ impl<'a> Files<'a> {
             .copied()
     }
 
-    fn disc(&self, slot: usize, track: usize) -> Option<u64> {
+    pub(crate) fn disc(&self, slot: usize, track: usize) -> Option<u64> {
         let n = (slot * TRACKS + track) as u64;
         self.at.get(&(self.layout.subfiles_va + n * 16)).copied()
     }
