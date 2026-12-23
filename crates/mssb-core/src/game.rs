@@ -1475,4 +1475,32 @@ mod tests {
         let g = Game::detect(Some(&f), None);
         assert!(g.problem.starts_with("not a GameCube disc image"));
     }
+
+    #[test]
+    fn describe_keys_are_stable() {
+        // The key set of describe() is part of the output. This fails if it changes.
+        let g = Game::detect(None, None);
+        let mut keys: Vec<String> = g.describe().as_object().unwrap().keys().cloned().collect();
+        let mut want = vec![
+            "setting",
+            "layout",
+            "iso",
+            "files_dir",
+            "sys_dir",
+            "dol",
+            "archive",
+            "archive_source",
+            "writable",
+            "ok",
+            "problem",
+            "project",
+            "version",
+            "version_name",
+            "region",
+            "demo",
+        ];
+        want.sort();
+        keys.sort();
+        assert_eq!(keys, want.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    }
 }

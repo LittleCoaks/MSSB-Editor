@@ -2101,13 +2101,11 @@ version = "0.6.0"
 dependencies = [
  "anyhow",
  "mssb-core",
- "png",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
- "zip",
 ]
 
 [[package]]
