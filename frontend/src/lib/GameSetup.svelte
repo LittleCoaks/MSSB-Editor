@@ -116,7 +116,7 @@
   async function pickEmu() {
     const n = native()
     if (!n) { emuMsg = 'File dialogs are not available here. Type the path.'; return }
-    const p = await n.pick_folder()
+    const p = await n.pick_emulator()
     if (p) setEmu(p)
   }
   onMount(async () => {
@@ -306,7 +306,7 @@
       <div class="warn">No Dolphin or Rio found yet. Give the path of Dolphin.exe or Project Rio.exe, or the folder holding it.</div>
     {/if}
     <div class="row" style="margin-top:8px">
-      <button onclick={pickEmu}>Browse for folder…</button>
+      <button onclick={pickEmu}>Choose Dolphin or Rio…</button>
       <input style="flex:1" bind:value={emuPath} placeholder="…or paste the path of Dolphin.exe / Project Rio.exe" />
       <button class="primary" onclick={() => setEmu(emuPath)}>Use</button>
       {#if emu?.configured}<button onclick={() => setEmu('')} title="forget it and look in the usual places">Reset</button>{/if}

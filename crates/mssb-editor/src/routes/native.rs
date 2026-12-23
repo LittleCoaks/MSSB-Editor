@@ -1,5 +1,5 @@
 //! Native file dialogs (Python app.py's pywebview Api), asked for by the UI as
-//! `POST /api/native/pick_iso`, `pick_folder` and `pick_audio`. They answer
+//! `POST /api/native/pick_iso`, `pick_folder`, `pick_audio` and `pick_emulator`. They answer
 //! `{"path": "..."}` or `{"path": null}` when the dialog was cancelled.
 //!
 //! Closing the window: the page says whether it has unsaved edits with
@@ -45,6 +45,18 @@ pub fn post_pick(_ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
             )
             .add_filter("All files", &["*"])
             .blocking_pick_file(),
+        "pick_emulator" => {
+            // Dolphin is an .exe on Windows and an .app on macOS
+            if cfg!(target_os = "macos") {
+                d.add_filter("Dolphin", &["app"])
+                    .add_filter("All files", &["*"])
+                    .blocking_pick_file()
+            } else {
+                d.add_filter("Dolphin or Rio", &["exe"])
+                    .add_filter("All files", &["*"])
+                    .blocking_pick_file()
+            }
+        }
         other => return Err(ApiError::not_found(format!("no dialog {other:?}"))),
     };
     let path = picked

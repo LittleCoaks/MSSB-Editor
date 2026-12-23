@@ -198,9 +198,9 @@ export const urls = {
 }
 
 // Native file dialogs: the desktop app answers these routes with the picked path (null when cancelled).
-type Native = { pick_iso(): Promise<string | null>; pick_folder(): Promise<string | null>; pick_audio(): Promise<string | null> }
+type Native = { pick_iso(): Promise<string | null>; pick_folder(): Promise<string | null>; pick_audio(): Promise<string | null>; pick_emulator(): Promise<string | null> }
 const pick = (what: string) => async () => (await j<{ path: string | null }>('/api/native/' + what, { method: 'POST' })).path
-const nativeApi: Native = { pick_iso: pick('pick_iso'), pick_folder: pick('pick_folder'), pick_audio: pick('pick_audio') }
+const nativeApi: Native = { pick_iso: pick('pick_iso'), pick_folder: pick('pick_folder'), pick_audio: pick('pick_audio'), pick_emulator: pick('pick_emulator') }
 export const native = (): Native | null => nativeApi
 
 // Files dropped on the window: the app sends their paths as an `mssb-drop` event
