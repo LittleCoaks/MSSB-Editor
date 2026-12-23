@@ -32,6 +32,8 @@
     const cur = id
     d = null; missing = false; uses = []; commit = null
     rawNote = null; restoreNote = null; exportNote = null
+    // an id that is not a whole number (file/79/text) is no file at all
+    if (!Number.isInteger(cur)) { missing = true; return }
     api.entry(cur).then(x => { if (cur === id) d = x }).catch(() => { if (cur === id) missing = true })
     api.uses(cur).then(r => { if (cur === id) { uses = r.uses ?? []; commit = r.commit } }).catch(() => {})
   })
@@ -132,7 +134,7 @@
 
 <div class="page filepage">
   {#if missing}
-    <p class="dim">There is no file {id}.</p>
+    <p class="dim">There is no file {router.id}.</p>
   {:else if !d}
     <p class="dim">loading…</p>
   {:else}

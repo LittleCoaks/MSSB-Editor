@@ -158,10 +158,10 @@
       </div>
       <ul>
         {#each fs?.dirs ?? [] as d}
-          <li onclick={() => browse(join(fs!.path, d))}><span>📁 {d}</span></li>
+          <li tabindex="0" onclick={() => browse(join(fs!.path, d))} onkeydown={e => e.key === 'Enter' && browse(join(fs!.path, d))}><span>📁 {d}</span></li>
         {/each}
         {#each fs?.files ?? [] as f}
-          <li class="iso" onclick={() => use(join(fs!.path, f.name))}><span>💿 {f.name}</span><span class="dim">{kb(f.size)} · click to use</span></li>
+          <li class="iso" tabindex="0" onclick={() => use(join(fs!.path, f.name))} onkeydown={e => e.key === 'Enter' && use(join(fs!.path, f.name))}><span>💿 {f.name}</span><span class="dim">{kb(f.size)} · click to use</span></li>
         {/each}
       </ul>
     </div>

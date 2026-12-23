@@ -244,8 +244,9 @@
         <thead><tr><th>#</th><th class="l">character</th>{#each COLS as [, h, plain]}<th title={plain}>{h}</th>{/each}{#if app.canEdit}<th></th>{/if}</tr></thead>
         <tbody>
           {#each d.stats as p (p.char_id)}
-            <tr class:sel={sel === p.char_id} class:editing={editRow === p.char_id}
-              onclick={() => { if (editRow !== p.char_id) sel = sel === p.char_id ? null : p.char_id }}>
+            <tr class:sel={sel === p.char_id} class:editing={editRow === p.char_id} tabindex="0"
+              onclick={() => { if (editRow !== p.char_id) sel = sel === p.char_id ? null : p.char_id }}
+              onkeydown={e => { if (e.key === 'Enter' && editRow !== p.char_id) sel = sel === p.char_id ? null : p.char_id }}>
               <td class="dim">{p.char_id}</td><td class="l nowrap">{p.name}</td>
               {#each COLS as [k, , plain]}
                 {@const f = apiField(k)}
