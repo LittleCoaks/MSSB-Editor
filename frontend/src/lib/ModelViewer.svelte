@@ -88,8 +88,8 @@
     canvas.addEventListener('keyup', e => key(e, false))
     canvas.addEventListener('blur', () => held.clear())
     // a soft ambient plus a headlight riding on the camera (lit materials only; see dress)
-    scene.add(new THREE.AmbientLight(0xffffff, 0.55))
-    const head = new THREE.DirectionalLight(0xffffff, 0.7); head.position.set(0.3, 0.6, 1); camera.add(head); scene.add(camera)
+    scene.add(new THREE.AmbientLight(0xffffff, 1.6))
+    const head = new THREE.DirectionalLight(0xffffff, 1.8); head.position.set(0.3, 0.6, 1); camera.add(head); scene.add(camera)
     grid = new THREE.GridHelper(1000, 20, 0x334455, 0x223344); scene.add(grid)
     const tick = () => {
       if (!alive) return
@@ -285,7 +285,7 @@
         m.frustumCulled = false
         for (const mat of [mats.lit, mats.unlit]) {
           mat.userData = std.userData
-          mat.side = isSky(m) ? THREE.BackSide : THREE.DoubleSide
+          mat.side = isSky(m) ? THREE.FrontSide : THREE.DoubleSide
           mat.wireframe = wire
           // markings, scuffs, shadows and lettering the game painted into the surface
           // below them (extras.decal is the layer): identical depths cannot be told
@@ -308,7 +308,7 @@
       })
       return tris
   }
-  // a stadium's sky dome encloses the park: draw it inside-out so the orbit camera looks through it
+  // a stadium's sky dome faces inward: draw only that side, so the orbit camera looks through it
   const isSky = (m: THREE.Object3D) => /sky|cloud|enkei/i.test(m.name) || /sky|cloud/i.test(m.parent?.name ?? '')
   const isGlare = (m: THREE.Object3D) => /glare/.test(m.name) || /glare/.test(m.parent?.name ?? '')
   // one colour per surface tag: the low 7 bits pick a hue, the high bit lightens it

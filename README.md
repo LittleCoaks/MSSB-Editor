@@ -570,7 +570,9 @@ position/normal/UV arrays, display-state lists and GX display-list primitives
 (quads, triangles, strips, fans). Every parseable section is exported as a
 binary glTF with its textures embedded (texture indices in the display states
 index the container's texture table), as COLLADA (`crates/mssb-core/src/dae.rs`) with the
-PNGs beside it, or as OBJ + MTL + PNGs.
+PNGs beside it, or as OBJ + MTL + PNGs. The console draws a triangle whose corners
+run clockwise, and these formats want the opposite, so an export turns every
+triangle around.
 
 **Compositing.** The display states carry no blend mode - every draw in the game
 writes the same `0x1111` word - so how a surface wants compositing is read off
