@@ -75,6 +75,7 @@ pub mod texedit;
 pub mod text;
 pub mod textrender;
 pub mod thumbs;
+pub mod together;
 pub mod twins;
 pub mod update;
 pub mod values;

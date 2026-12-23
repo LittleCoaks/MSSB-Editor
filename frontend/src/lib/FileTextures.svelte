@@ -76,7 +76,8 @@
         bad: false,
         detail: `Texture #${n}: ${facts.join(', ')}.`,
       }
-      await onchanged()
+      const others = await app.withOthers(d.id, d.copies ?? [], onchanged)
+      if (note) note.text += others
     } catch (e: any) { note = { text: e.message, bad: true } } finally { busy = false }
   }
 </script>

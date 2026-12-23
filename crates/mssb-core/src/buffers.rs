@@ -7,7 +7,10 @@
 //! characters and change together. The rest are put together from parts: a colour
 //! variant is the first colour's model with its own textures laid over the model's,
 //! and a hand set is a hand and its glove or poses. [`check`] holds a change to the
-//! sizes that work.
+//! sizes that work, and `together.rs` makes the other files larger along with it.
+//!
+//! Practice is the exception: it loads the fielders' low-detail models into memory whose
+//! size is written in the code (`allocMatchModelMemory`).
 //!
 //! The rules are from the decomp's `character_files.c` and `model.c`, and every file of
 //! the American disc keeps them except two Piantas and two Hammer Bros., so a rule is
@@ -24,7 +27,7 @@ use crate::layout::{self, Layout};
 use crate::store::Store;
 
 /// `modelBaseAndVariantFiles`: each slot's model, and the textures laid over it.
-const MODEL_PARTS: [(usize, Option<usize>); SLOTS] = {
+pub(crate) const MODEL_PARTS: [(usize, Option<usize>); SLOTS] = {
     const fn m(a: usize) -> (usize, Option<usize>) {
         (a, None)
     }
@@ -100,25 +103,95 @@ const DISC_HANDS: usize = 6;
 /// The file of a character's 19 that is its selection-screen animation.
 const SELECT_ANIM: usize = 15;
 const SHARED_POSES: usize = 29;
+/// The file of a character's 19 that is its low-detail model.
+const LOD: usize = 1;
+/// The memory practice has for the pitcher's low-detail model, who can be any character,
+/// and for each of the other fielders'.
+const PRACTICE_PITCHER: usize = 0x13E80;
+const PRACTICE_FIELDER: usize = 0x12C40;
+/// The slots practice puts in the field (`practiceLineupCharIDs`, and the green Shy Guy
+/// that stands in for the player's own character).
+const PRACTICE_FIELDERS: [usize; 9] = [16, 20, 21, 22, 23, 43, 44, 45, 46];
 
 /// One rule: what a load needs, what it gets, and what to say when that is too little.
-struct Rule {
-    need: usize,
-    room: usize,
-    /// The file that sets the room.
-    by: u64,
+pub(crate) struct Rule {
+    pub need: usize,
+    pub room: usize,
+    /// The file that sets the room, or that has to fit when the room is fixed.
+    pub by: u64,
+    pub kind: Kind,
+    /// Every file the rule is about.
+    pub files: Vec<u64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// The memory is as large as the file `by`.
+    File,
+    /// The memory is as large as the textures inside the model `by`.
+    Textures,
+    /// The memory is always the same.
+    Fixed,
+}
+
+impl Rule {
+    pub fn over(&self) -> usize {
+        self.need.saturating_sub(self.room)
+    }
+}
+
+/// A rule's name, the same before and after a change.
+pub(crate) type Key = (u8, usize);
+
 /// The files of the character tables, with their sizes and contents.
-struct Files<'a> {
+pub(crate) struct Files<'a> {
     st: &'a Store,
     layout: Layout,
     at: HashMap<u64, u64>,
     new: &'a BTreeMap<u64, Arc<Vec<u8>>>,
 }
 
-impl Files<'_> {
-    fn data(&self, id: u64) -> Result<Arc<Vec<u8>>> {
+impl<'a> Files<'a> {
+    pub fn new(st: &'a Store, new: &'a BTreeMap<u64, Arc<Vec<u8>>>) -> Result<Files<'a>> {
+        let mut at = HashMap::new();
+        for e in &st.entries {
+            for r in &e.refs {
+                if let Some(r) = Ref::parse(r)?.filter(|r| r.module == "dol") {
+                    at.insert(r.addr, e.id);
+                }
+            }
+        }
+        Ok(Files {
+            st,
+            layout: layout::current(),
+            at,
+            new,
+        })
+    }
+
+    /// The same files with other changes.
+    pub fn with<'b>(&self, new: &'b BTreeMap<u64, Arc<Vec<u8>>>) -> Files<'b>
+    where
+        'a: 'b,
+    {
+        Files {
+            st: self.st,
+            layout: self.layout.clone(),
+            at: self.at.clone(),
+            new,
+        }
+    }
+
+    /// The colours of a character: each one's textures and its own model.
+    pub fn colours(&self) -> Vec<(u64, u64)> {
+        MODEL_PARTS
+            .into_iter()
+            .enumerate()
+            .filter_map(|(slot, (_, v))| Some((self.aram(v?)?, self.disc(slot, 0)?)))
+            .collect()
+    }
+
+    pub fn data(&self, id: u64) -> Result<Arc<Vec<u8>>> {
         match self.new.get(&id) {
             Some(d) => Ok(d.clone()),
             None => self.st.data(self.st.get(&id.to_string())?),
@@ -150,7 +223,7 @@ impl Files<'_> {
 
     /// Every rule, by a name that is the same before and after a change. Only rules
     /// about one of `about` are worked out.
-    fn rules(&self, about: &[u64]) -> Result<BTreeMap<(u8, usize), Rule>> {
+    pub fn rules(&self, about: &[u64]) -> Result<BTreeMap<Key, Rule>> {
         let mut out = BTreeMap::new();
         let asked = |ids: &[u64]| ids.iter().any(|i| about.contains(i));
         for (slot, (base, variant)) in MODEL_PARTS.into_iter().enumerate() {
@@ -162,6 +235,8 @@ impl Files<'_> {
                     need: self.size(a)?,
                     room: up(self.size(d)?),
                     by: d,
+                    kind: Kind::File,
+                    files: vec![a, d],
                 };
                 out.insert((0, slot), rule);
             }
@@ -173,9 +248,29 @@ impl Files<'_> {
                     need: self.size(t)?,
                     room: textures_room(&self.data(a)?),
                     by: a,
+                    kind: Kind::Textures,
+                    files: vec![a, t],
                 };
                 out.insert((1, slot), rule);
             }
+        }
+        for slot in 0..SLOTS {
+            let Some(d) = self.disc(slot, LOD).filter(|&d| asked(&[d])) else {
+                continue;
+            };
+            let fielder = PRACTICE_FIELDERS.contains(&slot);
+            let rule = Rule {
+                need: self.size(d)?,
+                room: if fielder {
+                    PRACTICE_FIELDER
+                } else {
+                    PRACTICE_PITCHER
+                },
+                by: d,
+                kind: Kind::Fixed,
+                files: vec![d],
+            };
+            out.insert((4, slot), rule);
         }
         for slot in 0..SLOTS {
             let sets = HAND_PARTS[usize::from(SECOND_PATTERN.contains(&slot))];
@@ -197,6 +292,8 @@ impl Files<'_> {
                         .max()
                         .unwrap_or(0)),
                     by,
+                    kind: Kind::File,
+                    files: disc.iter().copied().chain([a, b]).collect(),
                 };
                 out.insert((2, slot * DISC_HANDS + n), rule);
             }
@@ -216,6 +313,8 @@ impl Files<'_> {
                     need: self.size(a)?,
                     room: up(self.size(d)?),
                     by: d,
+                    kind: Kind::File,
+                    files: vec![a, d],
                 };
                 out.insert((3, n), rule);
             }
@@ -229,7 +328,7 @@ fn up(n: usize) -> usize {
 }
 
 /// The room a model has for its textures: its first section, up to the next one.
-fn textures_room(model: &[u8]) -> usize {
+pub(crate) fn textures_room(model: &[u8]) -> usize {
     let mut starts: Vec<usize> = model
         .as_chunks::<4>()
         .0
@@ -246,56 +345,49 @@ fn textures_room(model: &[u8]) -> usize {
     }
 }
 
+/// Why a change that breaks `r` can't be made.
+pub(crate) fn refusal(st: &Store, r: &Rule) -> String {
+    let by = match st.paths.get(&r.by) {
+        Some(p) => p.clone(),
+        None => format!("file {}", r.by),
+    };
+    let kb = |n: usize| n.div_ceil(1024);
+    match r.kind {
+        Kind::Fixed => format!(
+            "practice mode loads {by} into memory for {} bytes, and it would be {} bytes. Make it \
+             smaller",
+            r.room, r.need
+        ),
+        Kind::Textures => format!(
+            "the game lays a colour's textures over those inside {by}, which have {} KB: \
+             these would need {} KB. Make the ones in {by} as large first, or keep the size",
+            kb(r.room),
+            kb(r.need)
+        ),
+        Kind::File => format!(
+            "the game sets memory aside for this by the size of {by}, which is {} KB: it \
+             would need {} KB. Make {by} that large first",
+            kb(r.room),
+            kb(r.need)
+        ),
+    }
+}
+
 /// Refuses to change files to `new` when the game would load one of them, or one that
 /// depends on them, into too little memory.
 pub fn check(st: &Store, new: &BTreeMap<u64, Arc<Vec<u8>>>) -> Result<()> {
-    let mut at = HashMap::new();
-    for e in &st.entries {
-        for r in &e.refs {
-            if let Some(r) = Ref::parse(r)?.filter(|r| r.module == "dol") {
-                at.insert(r.addr, e.id);
-            }
-        }
-    }
     let about: Vec<u64> = new.keys().copied().collect();
-    let none = BTreeMap::new();
-    let files = |new| Files {
-        st,
-        layout: layout::current(),
-        at: at.clone(),
-        new,
-    };
-    let after = files(new).rules(&about)?;
-    if after.values().all(|r| r.need <= r.room) {
+    let files = Files::new(st, new)?;
+    let after = files.rules(&about)?;
+    if after.values().all(|r| r.over() == 0) {
         return Ok(());
     }
-    let before = files(&none).rules(&about)?;
+    let none = BTreeMap::new();
+    let before = files.with(&none).rules(&about)?;
     for (k, r) in &after {
-        let over = |r: &Rule| r.need.saturating_sub(r.room);
-        let was = before.get(k).map_or(0, over);
-        if over(r) <= was {
-            continue;
+        if r.over() > before.get(k).map_or(0, Rule::over) {
+            return edit_error(refusal(st, r));
         }
-        let by = match st.paths.get(&r.by) {
-            Some(p) => p.clone(),
-            None => format!("file {}", r.by),
-        };
-        let kb = |n: usize| n.div_ceil(1024);
-        return edit_error(if k.0 == 1 {
-            format!(
-                "the game lays a colour's textures over those inside {by}, which have {} KB: \
-                 these would need {} KB. Make the ones in {by} as large first, or keep the size",
-                kb(r.room),
-                kb(r.need)
-            )
-        } else {
-            format!(
-                "the game sets memory aside for this by the size of {by}, which is {} KB: it \
-                 would need {} KB. Make {by} that large first",
-                kb(r.room),
-                kb(r.need)
-            )
-        });
     }
     Ok(())
 }

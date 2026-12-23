@@ -240,6 +240,67 @@ fn every_kind_of_edit_can_be_undone() {
     let data = |id: u64| get(&format!("/api/entry/{id}/data"));
     assert_eq!(data(mario), data(copy));
 
+    // a colour's textures are in its own model too, and the game uses the ones in audio memory
+    let blue = id_of("char/toad_blue/model.dat");
+    let skin = id_of("aram/char/toad_blue/textures.dat");
+    let tex_of = |id: u64| format!("/api/entry/{id}/tex/0");
+    let first = data(skin);
+    let (w, h, _) = middle(&get(&format!("{}.png", tex_of(blue))));
+    let replace = |id: u64, w: u32, h: u32, c: [u8; 4]| {
+        let path = format!("{}/replace", tex_of(id));
+        uploaded(&path, &[("resize", "1")], "c.png", &picture(w, h, c))
+    };
+    let textures = |id: u64, len: usize| data(id)[0x20..0x20 + len].to_vec();
+    replace(blue, w, h, red);
+    assert_ne!(data(skin), first);
+    assert_eq!(data(skin), textures(blue, first.len()));
+    replace(skin, w, h, green);
+    assert_eq!(data(skin), textures(blue, first.len()));
+
+    // larger ones need more room in every colour's model
+    let red_toad = id_of("char/toad_red/model.dat");
+    let shared = id_of("aram/char/toad_red/model.dat");
+    let yellow = id_of("char/toad_yellow/model.dat");
+    let sizes = || [red_toad, shared, yellow, blue].map(|id| data(id).len());
+    let small = sizes();
+    let old_pictures = get(&format!("{}.png", tex_of(red_toad)));
+    replace(blue, w * 2, h * 2, green);
+    let large = sizes();
+    assert!(large.iter().zip(small).all(|(a, b)| *a > b), "{large:?}");
+    assert_eq!(data(red_toad), data(shared));
+    assert_eq!(get(&format!("{}.png", tex_of(red_toad))), old_pictures);
+    assert!(large[2] >= large[1]);
+    assert_eq!(data(skin), textures(blue, data(skin).len()));
+    // one that is only larger can't go back alone
+    let path = format!("/api/entry/{yellow}/restore");
+    let (status, out) = send("POST", &path, "", Vec::new());
+    let out = String::from_utf8_lossy(&out).into_owned();
+    assert!(status == 400 && out.contains("toad_blue"), "{out}");
+    assert_eq!(sizes(), large);
+    // without the colour that needed it, the room goes
+    post(&format!("/api/entry/{skin}/restore"), &json!({}));
+    assert_eq!(data(skin), first);
+    assert_eq!(sizes()[..3], small[..3]);
+    // an edit of the first colour's own textures stays when a colour goes back
+    replace(blue, w * 2, h * 2, green);
+    replace(red_toad, w, h, red);
+    assert_eq!(sizes(), large);
+    let own = data(red_toad);
+    post(&format!("/api/entry/{blue}/restore"), &json!({}));
+    assert_eq!(data(skin), first);
+    assert_eq!(data(red_toad), own);
+    assert_eq!(data(shared), own);
+
+    // practice has a fixed place for each low-detail model
+    let far = id_of("char/shy_guy_red/model_lod.dat");
+    let mut long = data(far);
+    long.extend([0; 32]);
+    let (status, out) = upload(&format!("/api/entry/{far}/replace"), &[], "l.dat", &long);
+    assert!(
+        status == 400 && out.to_string().contains("practice"),
+        "{out}"
+    );
+
     // text, longer than it was
     let menus = id_of("text/menus.dat");
     let longer = "A much longer name than before";
@@ -370,6 +431,7 @@ fn every_kind_of_edit_can_be_undone() {
     // undone in another order than made
     let restore = |id: u64| post(&format!("/api/entry/{id}/restore"), &json!({}));
     restore(mario);
+    restore(red_toad);
     post(&key.replace("table?", "table/restore?"), &json!({}));
     restore(hands);
     post(&format!("/api/music/restore?track={track}"), &json!({}));

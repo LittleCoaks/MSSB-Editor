@@ -9,10 +9,11 @@ use mssb_core::soundedit::{self, RawSample};
 use mssb_core::soundgroup::{self, channel, scaled, Sound};
 use mssb_core::store::sounds::FileChange;
 use mssb_core::store::Store;
+use mssb_core::together::Change;
 use mssb_core::{anim, chars, roster, soundnames, stadiums};
 use serde_json::{json, Value};
 
-use super::edit::{change_all, no_game, Change};
+use super::edit::{change_all, no_game};
 use super::music::temp_name;
 use super::{digits_param, entry, open};
 use crate::ctx::Ctx;
@@ -148,7 +149,7 @@ fn write_changes(ctx: &Ctx, st: &mut Store, made: &[(u64, FileChange)]) -> anyho
         .iter()
         .map(|(id, c)| {
             let c = match c {
-                FileChange::Write(d) => Change::Write(d),
+                FileChange::Write(d) => Change::Write(std::sync::Arc::new(d.clone())),
                 FileChange::Restore => Change::Restore,
             };
             (*id, c)

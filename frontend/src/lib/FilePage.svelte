@@ -120,7 +120,8 @@
       const fd = new FormData(); fd.append('file', f)
       const r = await api.replace(d.id, fd)
       rawNote = { text: r.path ? `Saved to ${r.path}.` : `Replaced: ${kb(r.size)}. The original is backed up.`, bad: false }
-      await reload()
+      const others = await app.withOthers(d.id, d.copies ?? [], reload)
+      if (rawNote) rawNote.text += others
     } catch (e: any) { rawNote = { text: e.message, bad: true } } finally { busy = false }
   }
 
