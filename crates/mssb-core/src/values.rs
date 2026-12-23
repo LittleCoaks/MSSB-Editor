@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::chars;
 use crate::cmacro::FileMacros;
+use crate::cnames::{self, Constants, Names};
 use crate::cstruct::{self, FileDecls, Shape, POINTER};
 use crate::ctable::{self, Cell, Literal};
 use crate::ctext;
@@ -270,6 +271,16 @@ pub struct TableList {
     pub tables: Vec<TableInfo>,
 }
 
+/// A number with a name.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Choice {
+    pub value: f64,
+    /// The name in the source.
+    pub name: String,
+    /// The name as words.
+    pub label: String,
+}
+
 /// One table with its numbers or strings.
 #[derive(Debug, Clone, Serialize)]
 pub struct Table {
@@ -283,6 +294,12 @@ pub struct Table {
     pub original: Vec<Value>,
     /// The most bytes each string takes, 0 for a number. Empty for a table of numbers.
     pub room: Vec<usize>,
+    /// Lists of named numbers to choose from.
+    pub choices: Vec<Vec<Choice>>,
+    /// The list for each value, or null. Empty for a table without any.
+    pub choose: Vec<Option<usize>>,
+    /// The values that are just a number, even if their list has a name for it.
+    pub plain: Vec<usize>,
     /// Elements that can be seen but not changed.
     pub locked: Vec<usize>,
     pub editable: bool,
@@ -353,6 +370,26 @@ impl Spec<'_> {
         let f = self.field(cell);
         let at = cell / self.fields.len() * self.stride + f.at;
         at..at + f.kind.size()
+    }
+
+    /// What a cell shares with others that hold the same kind of thing: its field, with
+    /// `steps[0].kind` and `steps[1].kind` as one, or its place in a row of numbers.
+    fn column(&self, cell: usize) -> String {
+        if self.shape.is_some() {
+            let mut inside = false;
+            let name = self.field(cell).name.chars();
+            return name
+                .filter(|&c| {
+                    let keep = !inside || c == ']';
+                    inside = (inside || c == '[') && c != ']';
+                    keep
+                })
+                .collect();
+        }
+        match self.dims.as_slice() {
+            [_, .., last] => (cell % last).to_string(),
+            _ => String::new(),
+        }
     }
 
     fn key(&self) -> String {
@@ -618,7 +655,7 @@ struct Source {
 }
 
 type Stamp = (Option<SystemTime>, u64);
-/// Each file with the state it was read in: its own, and that of the headers' macros.
+/// Each file with the state it was read in: its own, and that of the macros and names it uses.
 type SourceCache = HashMap<(PathBuf, i64), ((Stamp, u64), Arc<Source>)>;
 
 static SOURCES: LazyLock<Mutex<SourceCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -627,7 +664,7 @@ fn source(
     path: &Path,
     stamp: Stamp,
     version: i64,
-    (macros, set): (&Arc<FileMacros>, u64),
+    (macros, names, set): (&Arc<FileMacros>, &Arc<Names>, u64),
 ) -> Result<Arc<Source>> {
     let mut cache = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
     let key = (path.to_path_buf(), version);
@@ -639,18 +676,18 @@ fn source(
     }
     let src = Arc::new(Source {
         path: path.to_path_buf(),
-        text: ctable::Source::new(fs::read_to_string(path)?, version, macros),
+        text: ctable::Source::new(fs::read_to_string(path)?, version, macros, names),
     });
     cache.insert(key, (stamp, src.clone()));
     Ok(src)
 }
 
-type Declared = (Arc<FileDecls>, Arc<FileMacros>);
+type Declared = (Arc<FileDecls>, Arc<FileMacros>, Arc<Constants>);
 type DeclCache = HashMap<(PathBuf, i64), (Stamp, Declared)>;
 
 static DECLS: LazyLock<Mutex<DeclCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// The declarations and macros of one file, read again only when it changes on disk.
+/// The declarations, macros and named numbers of one file, read again only when it changes on disk.
 fn declarations(path: &Path, stamp: Stamp, version: i64) -> Result<Declared> {
     let mut cache = DECLS.lock().unwrap_or_else(|e| e.into_inner());
     let key = (path.to_path_buf(), version);
@@ -664,6 +701,7 @@ fn declarations(path: &Path, stamp: Stamp, version: i64) -> Result<Declared> {
     let d: Declared = (
         FileDecls::scan(&ctable::blank(&text)).into(),
         FileMacros::scan(&text).into(),
+        Constants::scan(&text).into(),
     );
     cache.insert(key, (stamp, d.clone()));
     Ok(d)
@@ -683,6 +721,7 @@ struct Tree {
     root: PathBuf,
     /// The structs its headers and C files declare.
     decls: cstruct::Decls,
+    names: Arc<Names>,
     by_name: HashMap<String, Vec<Arc<Source>>>,
 }
 
@@ -703,21 +742,24 @@ impl Tree {
             }
         }
         let mut macros = FileMacros::default();
+        let mut consts = Constants::default();
         for (f, stamp) in &headers {
             let decl = declarations(f, *stamp, version);
-            if let (Ok((d, m)), Ok(rel)) = (decl, f.strip_prefix(root)) {
+            if let (Ok((d, m, c)), Ok(rel)) = (decl, f.strip_prefix(root)) {
                 if f.extension().is_some_and(|e| e == "h") {
                     macros.add(&m);
                 }
+                consts.add(&c);
                 decls.add(&rel.to_string_lossy().replace('\\', "/"), d);
             }
         }
-        let (set, macros) = (macros.stamp(), Arc::new(macros));
+        let names = Arc::new(consts.names());
+        let (set, macros) = (macros.stamp() ^ names.stamp(), Arc::new(macros));
         let mut by_name: HashMap<String, Vec<Arc<Source>>> = HashMap::new();
         // a file that isn't UTF-8 can't be edited safely, so its tables count as not there
         for src in files
             .iter()
-            .filter_map(|(f, s)| source(f, *s, version, (&macros, set)).ok())
+            .filter_map(|(f, s)| source(f, *s, version, (&macros, &names, set)).ok())
         {
             for name in src.text.names() {
                 by_name
@@ -729,6 +771,7 @@ impl Tree {
         let tree = Arc::new(Tree {
             root: root.to_path_buf(),
             decls,
+            names,
             by_name,
         });
         *last = Some(LastTree {
@@ -822,6 +865,40 @@ struct Cells {
     why_not: Option<String>,
     /// How many of the elements each other release is built with too.
     shared: BTreeMap<&'static str, usize>,
+    /// The sets of names the source writes each column with.
+    names: BTreeMap<String, Vec<usize>>,
+    /// The values written as a number, in a column that has names.
+    plain: Vec<usize>,
+}
+
+impl Kind {
+    /// The names of some sets as choices for a cell of this kind, one for each number.
+    fn choices(self, groups: &[Vec<(String, i64)>], sets: &[usize]) -> Vec<Choice> {
+        let Kind::Num(num) = self else {
+            return Vec::new();
+        };
+        let mut out: Vec<Choice> = Vec::new();
+        for group in sets.iter().filter_map(|&g| groups.get(g)) {
+            let among: Vec<&str> = group.iter().map(|(n, _)| n.as_str()).collect();
+            for (name, v) in group {
+                let v = *v as f64;
+                // through the stored form: -1 in a u8 table is 255
+                let mut b = [0; 8];
+                let b = &mut b[..num.size()];
+                num.write(v, b);
+                let value = num.read(b);
+                let fits = value == v || (v < 0.0 && value - v == 256f64.powi(b.len() as i32));
+                if fits && out.iter().all(|c| c.value != value) {
+                    out.push(Choice {
+                        value,
+                        name: name.clone(),
+                        label: cnames::readable(name, &among),
+                    });
+                }
+            }
+        }
+        out
+    }
 }
 
 /// The game's tables of values.
@@ -920,12 +997,17 @@ impl<'a> Values<'a> {
                 _ => now.clone(),
             };
             let why_not = (!self.game.writable()).then(|| "This game is view only.".to_string());
+            // an edited value isn't what the source wrote any more
+            let plain = s.sym.plain.iter().copied();
+            let plain = plain.filter(|&i| now.get(i) == original.get(i)).collect();
             return Ok(Cells {
                 now,
                 original,
                 locked: Vec::new(),
                 why_not,
                 shared: BTreeMap::new(),
+                names: s.sym.names.clone(),
+                plain,
             });
         };
         Ok(from_source(tree, &self.ix, s, now))
@@ -996,6 +1078,17 @@ impl<'a> Values<'a> {
         Ok(())
     }
 
+    fn choices(&self, s: &Spec<'_>, n: &Cells) -> Lists {
+        if n.names.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let groups = match &self.tree {
+            Some(t) => &t.names.groups,
+            None => &self.ix.names,
+        };
+        name_lists(groups, s, n)
+    }
+
     pub fn table(&self, key: &str) -> Result<Table> {
         self.check()?;
         let s = find(&self.ix, key)?;
@@ -1009,6 +1102,7 @@ impl<'a> Values<'a> {
         let has_text = n.original.iter().any(|v| matches!(v, Val::Text(_)));
         let (rows, cols) = s.labels();
         let c = s.curated;
+        let (choices, choose) = self.choices(&s, &n);
         let shared = if n.why_not.is_none() && self.tell_shared() {
             n.shared
         } else {
@@ -1027,6 +1121,9 @@ impl<'a> Values<'a> {
             } else {
                 Vec::new()
             },
+            choices,
+            choose,
+            plain: n.plain,
             locked: n.locked,
             editable: n.why_not.is_none(),
             why_not: n.why_not,
@@ -1045,7 +1142,10 @@ impl<'a> Values<'a> {
         if let Some(w) = n.why_not {
             return edit_error(w);
         }
+        let (choices, choose) = self.choices(&s, &n);
         let mut edits = Vec::new();
+        // the names picked, for the source
+        let mut picked: HashMap<usize, String> = HashMap::new();
         for (&i, c) in changes {
             if i >= n.now.len() || n.locked.contains(&i) {
                 return edit_error(format!(
@@ -1054,7 +1154,16 @@ impl<'a> Values<'a> {
                     s.sym.name
                 ));
             }
-            let v = match s.kind(i).take(c, &n.original[i]) {
+            let list = choose.get(i).copied().flatten().map(|l| &choices[l]);
+            let name = match (s.kind(i), c, list) {
+                (Kind::Num(_), Change::Text(t), Some(l)) => l.iter().find(|c| c.name == *t),
+                _ => None,
+            };
+            let number = name.map(|c| Change::Num(c.value));
+            if let Some(c) = name {
+                picked.insert(i, c.name.clone());
+            }
+            let v = match s.kind(i).take(number.as_ref().unwrap_or(c), &n.original[i]) {
                 Ok(v) => v,
                 Err(why) => return edit_error(why),
             };
@@ -1073,7 +1182,7 @@ impl<'a> Values<'a> {
             for (i, v) in edits {
                 match (v, s.kind(i)) {
                     (Val::Num(v), Kind::Num(n)) => {
-                        numbers.push((i, v, (n == Num::F32, n.is_float())));
+                        numbers.push((i, v, (n == Num::F32, n.is_float()), picked.remove(&i)));
                     }
                     (Val::Text(b), _) => texts.push((i, b)),
                     _ => {}
@@ -1114,10 +1223,16 @@ impl<'a> Values<'a> {
             return Editor::new(self.game)?.write_values(&s.address(), now, original);
         }
         let n = self.read(&s)?;
+        let (choices, choose) = self.choices(&s, &n);
+        let name = |i: usize| {
+            let c = named(&choices, &choose, i, &n.original[i])?;
+            (!s.sym.plain.contains(&i)).then(|| c.name.clone())
+        };
         let back = (0..n.now.len())
             .filter(|i| !n.locked.contains(i))
             .map(|i| {
                 let c = match &n.original[i] {
+                    Val::Num(_) if name(i).is_some() => Change::Text(name(i).unwrap_or_default()),
                     Val::Num(v) => Change::Num(*v),
                     Val::Text(b) => Change::Text(ctext::show(b)),
                 };
@@ -1148,6 +1263,8 @@ fn from_source(tree: &Tree, ix: &SourceIndex, s: &Spec<'_>, now: Vec<Val>) -> Ce
         locked: Vec::new(),
         why_not: None,
         shared: BTreeMap::new(),
+        names: BTreeMap::new(),
+        plain: Vec::new(),
     };
     let Some(src) = tree.find(s.sym) else {
         out.why_not = Some(
@@ -1196,7 +1313,7 @@ fn from_source(tree: &Tree, ix: &SourceIndex, s: &Spec<'_>, now: Vec<Val>) -> Ce
         Kind::Text(_) => "The source doesn't write this table as plain text.",
     };
     let fits = |(i, c): (usize, &Cell)| match (s.kind(i), c) {
-        (_, Cell::Missing) | (Kind::Num(_), Cell::Number(_)) => true,
+        (_, Cell::Missing) | (Kind::Num(_), Cell::Number(_) | Cell::Name(_)) => true,
         (Kind::Text(n), Cell::Text(_, b)) => b.len() <= n,
         _ => false,
     };
@@ -1206,8 +1323,27 @@ fn from_source(tree: &Tree, ix: &SourceIndex, s: &Spec<'_>, now: Vec<Val>) -> Ce
         out.why_not = Some(plain.into());
         return out;
     }
+    // the names it had at first, so a column keeps its list when its last name goes
+    for (column, sets) in &s.sym.names {
+        let here = sets.iter().filter_map(|&g| {
+            let mut names = ix.names.get(g)?.iter();
+            names.find_map(|(n, _)| tree.names.group(n))
+        });
+        out.names.insert(column.clone(), here.collect());
+    }
     for (i, c) in cells.iter().enumerate() {
-        if let Cell::Number(Literal { at, .. }) | Cell::Text(at, _) = c {
+        if let Cell::Name(l) = c {
+            if let Some(g) = tree.names.group(&l.text) {
+                let sets = out.names.entry(s.column(i)).or_default();
+                if !sets.contains(&g) {
+                    sets.push(g);
+                }
+            }
+        }
+        if let Cell::Number(Literal { at, .. })
+        | Cell::Name(Literal { at, .. })
+        | Cell::Text(at, _) = c
+        {
             for word in src.text.shared(at.start) {
                 *out.shared.entry(word).or_default() += 1;
             }
@@ -1215,7 +1351,7 @@ fn from_source(tree: &Tree, ix: &SourceIndex, s: &Spec<'_>, now: Vec<Val>) -> Ce
         let kind = s.kind(i);
         let mut b = vec![0; kind.size()];
         match (kind, c) {
-            (Kind::Num(n), Cell::Number(l)) => {
+            (Kind::Num(n), Cell::Number(l) | Cell::Name(l)) => {
                 // through the stored form: 0xFFFFFFFF in an s32 table is -1
                 n.write(l.value, &mut b);
                 out.now[i] = kind.read(&b);
@@ -1234,19 +1370,96 @@ fn from_source(tree: &Tree, ix: &SourceIndex, s: &Spec<'_>, now: Vec<Val>) -> Ce
     if out.locked.len() == cells.len() {
         out.why_not = Some(plain.into());
     }
+    if !out.names.is_empty() {
+        out.plain = (0..cells.len())
+            .filter(|&i| {
+                matches!(cells[i], Cell::Number(_)) && out.names.contains_key(&s.column(i))
+            })
+            .collect();
+    }
     out
 }
 
-/// Whether a decomp folder's source writes out any value of each symbol of the index.
-pub(crate) fn written(ix: &SourceIndex, root: &Path, version: i64) -> Vec<bool> {
-    let tree = Tree::open(root, version);
-    let yes = |sym| {
-        spec(ix, sym).is_some_and(|s| {
-            let blank = s.decode(&vec![0; s.bytes()]);
-            from_source(&tree, ix, &s, blank).why_not.is_none()
+/// The lists of names the cells of a table can choose from, and which each cell has.
+type Lists = (Vec<Vec<Choice>>, Vec<Option<usize>>);
+
+fn name_lists(groups: &[Vec<(String, i64)>], s: &Spec<'_>, n: &Cells) -> Lists {
+    let mut lists: Vec<Vec<Choice>> = Vec::new();
+    if n.names.is_empty() {
+        return (lists, Vec::new());
+    }
+    let mut known: HashMap<String, Option<usize>> = HashMap::new();
+    let choose = (0..n.now.len())
+        .map(|i| {
+            let column = s.column(i);
+            let sets = n.names.get(&column)?;
+            *known.entry(column).or_insert_with(|| {
+                let list = s.kind(i).choices(groups, sets);
+                let at = lists.iter().position(|l| *l == list);
+                (!list.is_empty()).then(|| {
+                    at.unwrap_or_else(|| {
+                        lists.push(list);
+                        lists.len() - 1
+                    })
+                })
+            })
         })
+        .collect();
+    (lists, choose)
+}
+
+/// The name in cell `i`'s list for a value.
+fn named<'a>(
+    choices: &'a [Vec<Choice>],
+    choose: &[Option<usize>],
+    i: usize,
+    v: &Val,
+) -> Option<&'a Choice> {
+    let list = &choices[(*choose.get(i)?)?];
+    list.iter().find(|c| Val::Num(c.value) == *v)
+}
+
+type NameSets = Vec<Vec<(String, i64)>>;
+
+/// How a decomp folder's source writes a table: what goes in the index as `written`, `names`
+/// and `plain`.
+#[derive(Default)]
+pub(crate) struct Written {
+    pub written: bool,
+    pub names: BTreeMap<String, Vec<usize>>,
+    pub plain: Vec<usize>,
+}
+
+/// How a decomp folder's source writes each symbol of the index, and the sets of names it uses.
+pub(crate) fn written(ix: &SourceIndex, root: &Path, version: i64) -> (Vec<Written>, NameSets) {
+    let tree = Tree::open(root, version);
+    let mut kept: Vec<usize> = Vec::new();
+    let mut one = |sym| {
+        let Some(s) = spec(ix, sym) else {
+            return Written::default();
+        };
+        let blank = s.decode(&vec![0; s.bytes()]);
+        let mut c = from_source(&tree, ix, &s, blank);
+        let (choices, choose) = name_lists(&tree.names.groups, &s, &c);
+        c.plain
+            .retain(|&i| named(&choices, &choose, i, &c.now[i]).is_some());
+        // only the sets in use go in the index, with numbers of their own
+        for g in c.names.values_mut().flatten() {
+            let at = kept.iter().position(|k| k == g);
+            *g = at.unwrap_or_else(|| {
+                kept.push(*g);
+                kept.len() - 1
+            });
+        }
+        Written {
+            written: c.why_not.is_none(),
+            names: c.names,
+            plain: c.plain,
+        }
     };
-    ix.symbols.iter().map(yes).collect()
+    let found = ix.symbols.iter().map(&mut one).collect();
+    let sets = kept.iter().map(|&g| tree.names.groups[g].clone()).collect();
+    (found, sets)
 }
 
 fn differs(s: &Spec<'_>, n: &Cells) -> bool {
@@ -1316,6 +1529,7 @@ mod tests {
     #[test]
     fn text_has_one_cell_a_string() {
         let none = SourceIndex {
+            names: Vec::new(),
             commit: String::new(),
             symbols: Vec::new(),
             structs: Default::default(),
@@ -1346,6 +1560,51 @@ mod tests {
         assert_eq!((s.count(), s.labels().0), (1, vec![String::new()]));
         let letter = sym(&[], 1);
         assert_eq!(spec(&none, &letter).unwrap().ty, "s8");
+    }
+
+    #[test]
+    fn columns_pick_from_the_names_they_use() {
+        let root = std::env::temp_dir().join(format!("mssb_names_{}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        let text = "enum Who { WHO_NONE = -1, WHO_MARIO, WHO_LUIGI };\n\
+                    u8 pairs[2][2] = { { WHO_LUIGI, 1 }, { 0, 7 } };\n";
+        fs::write(root.join("src/a.c"), text).unwrap();
+        let sym = Symbol {
+            module: "main".into(),
+            section: ".data".into(),
+            name: "pairs".into(),
+            size: 4,
+            ty: Some("u8".into()),
+            dims: vec![2, 2],
+            ..Default::default()
+        };
+        let mut ix = SourceIndex {
+            commit: String::new(),
+            symbols: vec![sym],
+            structs: Default::default(),
+            names: Vec::new(),
+        };
+        let (found, names) = written(&ix, &root, 3);
+        ix.names = names;
+        ix.symbols[0].names = found[0].names.clone();
+        // the 0 stays a number, although WHO_MARIO is 0. The second column has no names
+        assert_eq!((found[0].written, &found[0].plain), (true, &vec![2]));
+
+        // the list stays when no name is left
+        fs::write(root.join("src/a.c"), text.replace("WHO_LUIGI, 1", "5, 1")).unwrap();
+        let tree = Tree::open(&root, 3);
+        let s = spec(&ix, &ix.symbols[0]).unwrap();
+        let n = from_source(&tree, &ix, &s, s.decode(&[1, 1, 0, 7]));
+        assert_eq!((&n.now[0], &n.plain), (&Val::Num(5.0), &vec![0, 2]));
+        let (lists, choose) = name_lists(&tree.names.groups, &s, &n);
+        assert_eq!(choose, [Some(0), None, Some(0), None]);
+        let shown: Vec<_> = lists[0]
+            .iter()
+            .map(|c| (c.label.as_str(), c.value))
+            .collect();
+        // -1 is 255 in a u8
+        assert_eq!(shown, [("None", 255.0), ("Mario", 0.0), ("Luigi", 1.0)]);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

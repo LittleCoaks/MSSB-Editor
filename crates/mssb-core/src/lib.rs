@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod chars;
 pub mod clone;
 pub mod cmacro;
+pub mod cnames;
 pub mod collision;
 pub mod config;
 pub mod copies;

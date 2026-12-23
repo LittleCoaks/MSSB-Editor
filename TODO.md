@@ -16,7 +16,7 @@ editing it as what it is.
 | Pictures and textures | replace with a PNG, any size | |
 | Character stats | edit | |
 | Character slots | clone one onto another | |
-| Game values | edit tables of numbers, text and structs | choosing a name (`CHAR_ID_MARIO`) from a list, the European version |
+| Game values | edit tables of numbers, text and structs, and pick names (`CHAR_ID_MARIO`) from a list | the European version |
 | Text | edit, any length | the demos |
 | Sound effects and voices | replace with any audio file | |
 | Stadiums, props, collision | view, export | importing |
@@ -53,7 +53,8 @@ In this order:
 - [ ] **5. Character models.** The same importer plus the skeleton and skin
       weights.
 - [ ] **6. Animations and sequenced songs.** Tracks from glTF, songs from MIDI.
-- [ ] **Game values the source writes as names**, and the European version's values.
+- [x] **Game values the source writes as names** are picked from a list.
+- [ ] **The European version's game values.**
 - [ ] **New assets in a decomp folder.** A mod adds a file to the game under a
       name, its C code loads it by that name, and Build packs it. Nothing the
       game already has moves.

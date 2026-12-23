@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::cnames;
 use crate::config::index_dir;
 use crate::cstruct::{Decls, FileDecls, Structs};
 use crate::{ctable, cver, values};
@@ -33,6 +34,9 @@ pub struct SourceIndex {
     /// The structs the tables are made of.
     #[serde(default, skip_serializing_if = "Structs::is_empty")]
     pub structs: Structs,
+    /// Sets of names for numbers that the tables choose from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<Vec<(String, i64)>>,
 }
 
 /// One data symbol of the game and what the decomp says about it.
@@ -60,6 +64,12 @@ pub struct Symbol {
     /// Whether the source writes out any of its values, so that they can be changed there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub written: bool,
+    /// The sets in [`SourceIndex::names`] that the source writes its values with, by column.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, Vec<usize>>,
+    /// The values the source writes as a number although such a set has a name for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plain: Vec<usize>,
     /// Array dimensions. Empty for a scalar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dims: Vec<usize>,
@@ -106,6 +116,7 @@ pub fn load(version: &str) -> Result<Arc<SourceIndex>> {
     let file = path(version);
     if !file.exists() {
         return Ok(Arc::new(SourceIndex {
+            names: Vec::new(),
             commit: String::new(),
             symbols: Vec::new(),
             structs: Structs::new(),
@@ -181,15 +192,15 @@ impl SourceIndex {
                 collect_files(&dir, root, "h", &mut headers)?;
             }
         }
-        let mut consts = Constants::default();
+        let mut consts = cnames::Constants::default();
         let mut decls = Decls::default();
         for rel in &headers {
             let text = fs::read(root.join(rel)).with_context(|| format!("reading {rel}"))?;
             let text = cver::active(&String::from_utf8_lossy(&text), version);
-            consts.scan(&text);
+            consts.add(&cnames::Constants::scan(&text));
             decls.add(rel, FileDecls::scan(&ctable::blank(&text)).into());
         }
-        let consts = consts.values();
+        let consts = consts.names().values;
 
         let mut defs: HashMap<String, Vec<Def>> = HashMap::new();
         let mut occs: HashMap<String, Vec<Occ>> = HashMap::new();
@@ -221,11 +232,15 @@ impl SourceIndex {
             commit,
             symbols,
             structs,
+            names: Vec::new(),
         };
-        let written = values::written(&ix, root, version);
-        for (sym, yes) in ix.symbols.iter_mut().zip(written) {
-            sym.written = yes;
+        let (found, names) = values::written(&ix, root, version);
+        for (sym, w) in ix.symbols.iter_mut().zip(found) {
+            sym.written = w.written;
+            sym.names = w.names;
+            sym.plain = w.plain;
         }
+        ix.names = names;
         Ok(ix)
     }
 }
@@ -333,6 +348,8 @@ fn read_symbols(file: &Path, module: &str, out: &mut Vec<Symbol>) -> Result<()> 
             continue;
         };
         out.push(Symbol {
+            names: BTreeMap::new(),
+            plain: Vec::new(),
             module: module.to_string(),
             section: section.to_string(),
             addr,
@@ -494,7 +511,7 @@ fn scan_file(
 
 /// The source with comments, string and char literals blanked to spaces.
 /// Columns are kept, so the line structure does not change.
-fn strip_code(raw: &[&str]) -> Vec<String> {
+pub(crate) fn strip_code(raw: &[&str]) -> Vec<String> {
     let mut in_block = false;
     raw.iter()
         .map(|line| {
@@ -806,184 +823,8 @@ pub(crate) fn dimension(text: &str, consts: &HashMap<String, i64>) -> Option<usi
 /// A dimension: a number, or an expression of numbers and named constants
 /// (`7 * 3`, `NUM_CAPTAINS * 2`). None for anything else, and for an empty `[]`.
 fn parse_dim(text: &str, consts: &HashMap<String, i64>) -> Option<usize> {
-    let v = Expr::eval(text, &|n| consts.get(n).copied())?;
+    let v = cnames::Expr::eval(text, &|n| consts.get(n).copied())?;
     usize::try_from(v).ok().filter(|&n| n > 0)
-}
-
-/// Reads an integer expression: numbers, names, `+ - * /` and brackets.
-struct Expr<'a> {
-    rest: &'a str,
-    name: &'a dyn Fn(&str) -> Option<i64>,
-}
-
-impl<'a> Expr<'a> {
-    fn eval(text: &'a str, name: &'a dyn Fn(&str) -> Option<i64>) -> Option<i64> {
-        let mut e = Expr {
-            rest: text.trim(),
-            name,
-        };
-        let v = e.sum(0)?;
-        e.rest.is_empty().then_some(v)
-    }
-
-    /// Takes one of `ops` if it comes next.
-    fn take(&mut self, ops: &[char]) -> Option<char> {
-        let c = self.rest.chars().next().filter(|c| ops.contains(c))?;
-        self.rest = self.rest[1..].trim_start();
-        Some(c)
-    }
-
-    fn sum(&mut self, depth: usize) -> Option<i64> {
-        let mut v = self.product(depth)?;
-        while let Some(op) = self.take(&['+', '-']) {
-            let r = self.product(depth)?;
-            v = if op == '+' {
-                v.checked_add(r)?
-            } else {
-                v.checked_sub(r)?
-            };
-        }
-        Some(v)
-    }
-
-    fn product(&mut self, depth: usize) -> Option<i64> {
-        let mut v = self.value(depth)?;
-        while let Some(op) = self.take(&['*', '/']) {
-            let r = self.value(depth)?;
-            v = if op == '*' {
-                v.checked_mul(r)?
-            } else {
-                v.checked_div(r)?
-            };
-        }
-        Some(v)
-    }
-
-    fn value(&mut self, depth: usize) -> Option<i64> {
-        if depth > 32 {
-            return None;
-        }
-        if self.take(&['-']).is_some() {
-            return self.value(depth + 1)?.checked_neg();
-        }
-        if self.take(&['(']).is_some() {
-            let v = self.sum(depth + 1)?;
-            self.take(&[')'])?;
-            return Some(v);
-        }
-        let end = self
-            .rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .unwrap_or(self.rest.len());
-        let word = &self.rest[..end];
-        self.rest = self.rest[end..].trim_start();
-        if !word.starts_with(|c: char| c.is_ascii_digit()) {
-            return (self.name)(word);
-        }
-        let digits = word.trim_end_matches(['u', 'U', 'l', 'L']);
-        match digits
-            .strip_prefix("0x")
-            .or_else(|| digits.strip_prefix("0X"))
-        {
-            Some(hex) => i64::from_str_radix(hex, 16).ok(),
-            None => digits.parse().ok(),
-        }
-    }
-}
-
-/// The named numbers of the source: `#define`s and enum values, as written.
-#[derive(Default)]
-struct Constants {
-    /// The expression of each name. None when files disagree about it.
-    exprs: HashMap<String, Option<String>>,
-}
-
-impl Constants {
-    fn add(&mut self, name: &str, expr: String) {
-        self.exprs
-            .entry(name.to_string())
-            .and_modify(|e| {
-                if e.as_ref() != Some(&expr) {
-                    *e = None;
-                }
-            })
-            .or_insert(Some(expr));
-    }
-
-    fn scan(&mut self, text: &str) {
-        let raw: Vec<&str> = text.lines().collect();
-        let code = strip_code(&raw);
-        for line in &code {
-            let Some(def) = line.trim_start().strip_prefix("#define") else {
-                continue;
-            };
-            let def = def.trim();
-            let end = def
-                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                .unwrap_or(def.len());
-            let (name, value) = def.split_at(end);
-            if !name.is_empty() && value.starts_with([' ', '\t']) {
-                self.add(name, value.trim().to_string());
-            }
-        }
-
-        let all = code.join("\n");
-        for (at, _) in all.match_indices("enum") {
-            let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-            if word(all[..at].chars().next_back()) || word(all[at + 4..].chars().next()) {
-                continue;
-            }
-            let after = &all[at + 4..];
-            let Some(open) = after.find(['{', ';', '(', ')', '=', ',']) else {
-                continue;
-            };
-            if !after[open..].starts_with('{') {
-                continue;
-            }
-            let Some(close) = after[open..].find('}') else {
-                continue;
-            };
-            let body = &after[open + 1..open + close];
-            if body.contains('#') {
-                // the values depend on the version being built
-                continue;
-            }
-            let mut before = "-1".to_string();
-            for item in body.split(',') {
-                let (name, value) = match item.split_once('=') {
-                    Some((n, v)) => (n.trim(), v.trim().to_string()),
-                    None => (item.trim(), format!("({before}) + 1")),
-                };
-                if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                {
-                    break;
-                }
-                self.add(name, value);
-                before = name.to_string();
-            }
-        }
-    }
-
-    /// Every constant that works out to a number.
-    fn values(&self) -> HashMap<String, i64> {
-        let mut done: HashMap<String, i64> = HashMap::new();
-        // enum values refer to the one before, so work in passes until none is new
-        loop {
-            let found: Vec<(String, i64)> = self
-                .exprs
-                .iter()
-                .filter(|(n, _)| !done.contains_key(*n))
-                .filter_map(|(n, e)| {
-                    let v = Expr::eval(e.as_deref()?, &|x| done.get(x).copied())?;
-                    Some((n.clone(), v))
-                })
-                .collect();
-            if found.is_empty() {
-                return done;
-            }
-            done.extend(found);
-        }
-    }
 }
 
 /// The text directly above a definition, cleaned, if there is one.
@@ -1262,6 +1103,7 @@ mod tests {
             ..Symbol::default()
         };
         let ix = |symbols| SourceIndex {
+            names: Vec::new(),
             commit: String::new(),
             symbols,
             structs: Structs::new(),
@@ -1495,10 +1337,13 @@ mod tests {
     #[test]
     fn at_finds_the_symbol_that_covers_the_address() {
         let idx = SourceIndex {
+            names: Vec::new(),
             structs: Structs::new(),
             commit: String::new(),
             symbols: vec![
                 Symbol {
+                    names: BTreeMap::new(),
+                    plain: Vec::new(),
                     module: "dol".into(),
                     section: ".data".into(),
                     addr: 0x800F_0000,
@@ -1515,6 +1360,8 @@ mod tests {
                     uses_total: 0,
                 },
                 Symbol {
+                    names: BTreeMap::new(),
+                    plain: Vec::new(),
                     module: "dol".into(),
                     section: ".data".into(),
                     addr: 0x800F_0010,
