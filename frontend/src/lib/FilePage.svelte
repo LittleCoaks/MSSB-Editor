@@ -141,6 +141,7 @@
   {:else}
     <div class="crumb">
       {#if owner}<a href={owner.href}>{owner.label}</a>
+      {:else if kindOf(d) === 'text'}<a href={to('text')}>Text</a>
       {:else}<a href={to('files', folder)}>All files{folder ? ' · ' + folder : ''}</a>{/if}
     </div>
     <h1>{app.nameOf(d)}</h1>

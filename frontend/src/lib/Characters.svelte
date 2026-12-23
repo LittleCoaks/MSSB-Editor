@@ -268,7 +268,7 @@
           <h2>Textures</h2>
           {#if texDetail}
             <p class="dim small" style="margin-top:0">
-              These textures are in {app.nameOf(texDetail)}{texVariant ? `, for the colour ${texVariant.name}` : ''}.{#if hasLowDetail}{' '}The low-detail model, used far from the camera, has its own textures.{/if}
+              These textures are in {app.nameOf(texDetail)}{texVariant ? `, for the colour ${texVariant.name}` : ''}.{#if hasLowDetail}{' '}{#if modelRole === 'low-detail model'}The game shows this model for players further away, such as the pitcher.{:else}The game shows the <button class="link" onclick={() => { modelRole = 'low-detail model'; pose = undefined }}>low-detail model</button> for players further away, such as the pitcher, and it has its own textures to change.{/if}{/if}
             </p>
             {#if texDetail.textures.length}
               {#key texDetail.id}<FileTextures d={texDetail} onchanged={textureChanged} />{/key}
@@ -376,6 +376,7 @@
   .jump button { background: none; border: none; color: var(--acc); padding: 4px 10px; }
   .jump button:hover { background: var(--panel2); }
   .page :global(section.block) { scroll-margin-top: 56px; }
+  .link { background: none; border: none; padding: 0; font: inherit; color: var(--acc); }
   .pagehead input[type="search"] { min-width: 240px; }
   .pick { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-bottom: 10px; }
   .group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

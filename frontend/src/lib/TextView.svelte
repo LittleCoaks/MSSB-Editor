@@ -6,7 +6,7 @@
   import { app } from './state.svelte'
   import { to } from './router.svelte'
   import { register } from './unsaved.svelte'
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
 
   // find: what to look for when the page opens, such as a string's number
   let { entry, find = '' }: { entry: number; find?: string } = $props()
@@ -55,6 +55,7 @@
   function open(n: number) {
     drafts[n] = { text: edit[n], copies: true, size: null, was: null, png: '', bad: '' }
     check(n)
+    tick().then(() => document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="String ${n}"]`)?.focus())
   }
   function close(n: number) { clearTimeout(timers[n]); delete drafts[n] }
 
