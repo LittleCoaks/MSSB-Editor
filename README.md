@@ -296,7 +296,12 @@ By default the ISO keeps the original's game ID. To give a mod its own, put a
 ```toml
 game_id = "GYQE77"   # six characters, A to Z and 0 to 9
 title = "My mod"     # optional: the name in the disc header, up to 63 plain characters
+build_date = "now"   # optional, also without a game_id: the date stamp in the code
 ```
+
+`build_date` is `now`, the time of the build, or a date (year, month, day) written exactly like the
+original's, `Ver.05/07/23-11:48:04`. Without it the stamp stays the original one.
+It needs a copy of mssb-dtk whose `configure.py` has `--build-date`.
 
 These keys are for the American release. Another release needs an ID of its own,
 in a table named after it, and keeps the original's without one:

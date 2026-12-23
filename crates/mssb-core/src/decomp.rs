@@ -305,11 +305,19 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
     let want = p.original_sha1s()?;
     let image = p.disc()?;
     let header = modtoml::read(root, r.key)?;
+    let date = modtoml::build_date(root, r.key)?;
     let configure =
         fs::read_to_string(root.join("configure.py")).context("reading configure.py")?;
     if !configure.contains("--build-file") {
         bail!(
             "this copy of mssb-dtk is too old to build a mod: update it from ProjectRio/mssb-dtk"
+        );
+    }
+    if date.is_some() && !configure.contains("--build-date") {
+        bail!(
+            "this copy of mssb-dtk is too old for the build_date in {}: \
+             update it from ProjectRio/mssb-dtk",
+            modtoml::FILE
         );
     }
     let py = python_command()?;
@@ -331,6 +339,9 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
     let mut c = python();
     c.args(["configure.py", "--version", r.key, "--non-matching"]);
     c.args(["--build-file", &ninja_file]);
+    if let Some(d) = &date {
+        c.args(["--build-date", d]);
+    }
     let code = run_logged(c, log)?;
     if code != 0 {
         bail!("configure.py failed (exit code {code}); its output says why");
