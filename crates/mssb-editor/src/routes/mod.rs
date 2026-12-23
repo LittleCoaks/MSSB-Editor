@@ -14,6 +14,7 @@ pub mod media;
 pub mod movies;
 pub mod music;
 pub mod native;
+pub mod newmod;
 pub mod play;
 pub mod roster;
 pub mod sounds;
@@ -40,6 +41,8 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/play", play::post_play),
     ("POST", "/api/build", play::post_build),
     ("POST", "/api/decomp/extract", play::post_extract),
+    ("GET", "/api/mod/tools", newmod::get_tools),
+    ("POST", "/api/mod/start", newmod::post_start),
     ("POST", "/api/decomp/release", game::post_release),
     ("POST", "/api/native/close", native::post_close),
     ("POST", "/api/native/unsaved", native::post_unsaved),

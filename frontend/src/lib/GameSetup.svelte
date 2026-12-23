@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { app } from './state.svelte'
+  import StartMod from './StartMod.svelte'
   import { to } from './router.svelte'
   import { mayGo, OPEN_GAME, EXTRACT, SWITCH_RELEASE } from './unsaved.svelte'
   import { api, native, onDropPaths, kb, pollJob, type EmulatorState, type FsListing, type Job } from './api'
@@ -96,6 +97,18 @@
     const p = await n.pick_iso()
     if (p) extractDisc(p)
   }
+  // a new decomp folder: open it, and extract the disc into it
+  let starting = $state(false)
+  async function started(folder: string, rel: string | null, disc: string) {
+    path = folder
+    // this page stays while the game opens only when it is the settings page
+    location.hash = to('settings')
+    discJob = null; discMsg = ''
+    const now = await api.setGame(folder)
+    if (rel && rel !== now.release) await api.setRelease(rel)
+    await app.refresh()
+    if (disc) await extractDisc(disc)
+  }
   // which release a decomp folder is open as
   let relMsg = $state('')
   let relBusy = $state(false)
@@ -186,9 +199,13 @@
     <div class="card choice">
       <h2>A decomp folder</h2>
       <p class="dim">Your copy of <a href="https://github.com/ProjectRio/mssb-dtk" target="_blank">mssb-dtk</a>. Change the game's code too, and build an ISO.</p>
-      <button onclick={() => pick('folder')}>Choose folder…</button>
+      <div class="row">
+        <button onclick={() => pick('folder')}>Choose folder…</button>
+        <button onclick={() => (starting = true)}>Start a new one…</button>
+      </div>
     </div>
   </div>
+  <StartMod bind:open={starting} {started} />
   {@render opener()}
 {:else}
   <h1>Game and settings</h1>
@@ -295,6 +312,7 @@
     <summary><h2>Open another game</h2></summary>
     {@render opener()}
   </details>
+  <StartMod bind:open={starting} {started} />
 {/if}
 
   <div class="card" style="margin-top:16px">

@@ -13,6 +13,7 @@ pub mod dol;
 pub mod elf;
 pub mod fst;
 pub mod lzss;
+pub mod newmod;
 pub mod pack;
 
 pub mod anim;
