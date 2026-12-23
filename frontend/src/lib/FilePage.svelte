@@ -94,6 +94,9 @@
   const isAdded = $derived(d?.archive === 'added')
   const canReplace = $derived(app.canEditFile(id) && (d?.archive === 'ZZZZ.dat' || isAdded))
 
+  // an added song takes any sound file, which is converted
+  const isStream = $derived(app.entries.get(id)?.tag === 'added:stream')
+
   let copying = $state(false)
   async function makeCopy(name: string) {
     const r = await api.copyFile(id, name)
@@ -112,7 +115,7 @@
 
   async function replaceRaw(f: File | null) {
     if (!f || !d) return
-    busy = true; rawNote = { text: 'writing…', bad: false }
+    busy = true; rawNote = { text: isStream ? 'converting…' : 'writing…', bad: false }
     try {
       const fd = new FormData(); fd.append('file', f)
       const r = await api.replace(d.id, fd)
@@ -161,7 +164,7 @@
       {#if main}<a class="btn main-btn" href={main.href}>{main.label}</a>{/if}
       <a class="btn" href={urls.data(d.id)}>Download raw file</a>
       {#if canReplace}
-        <label class="btn">Replace… <input type="file" hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; replaceRaw(el.files?.[0] ?? null); el.value = '' }}></label>
+        <label class="btn">Replace… <input type="file" accept={isStream ? 'audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.opus,.wma,.adp' : undefined} hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; replaceRaw(el.files?.[0] ?? null); el.value = '' }}></label>
       {/if}
       {#if app.canAdd && d.archive === 'ZZZZ.dat'}
         <button onclick={() => copying = true} title="Adds a second file like this one, for your C code to load">Make a copy…</button>

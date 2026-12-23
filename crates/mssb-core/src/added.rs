@@ -22,6 +22,12 @@
 //! format = "CMPR"                      # RGB5A3 without this line
 //! ```
 //!
+//! or
+//!
+//! ```toml
+//! stream = "my_song.adp"               # music the drive plays by itself, a file of its own
+//! ```
+//!
 //! A `[GYQJ01]` table replaces those lines for that release. `compress = false` stores a
 //! `file` or `pictures` as they are, for code that streams them from the disc.
 //!
@@ -39,6 +45,7 @@ use anyhow::{bail, Context, Result};
 use sha1::{Digest, Sha1};
 
 use crate::formats::{self, Texture};
+use crate::music::dtkadpcm;
 use crate::{assets, gx, image, texedit, versions};
 
 pub const FOLDER: &str = "added";
@@ -68,6 +75,8 @@ pub enum Source {
         format: u32,
         compress: bool,
     },
+    /// Streamed music, which is a file of its own on the disc and not in ZZZZ.dat.
+    Stream(PathBuf),
 }
 
 /// The texture formats a new picture can have, the first one unless a description says.
@@ -89,7 +98,7 @@ impl Source {
     /// in assets/, as the original disc has it.
     pub fn contents(&self, original: impl FnOnce(&str) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
         match self {
-            Source::File { path, .. } => read(path),
+            Source::File { path, .. } | Source::Stream(path) => read(path),
             Source::Copy { path, pictures } => {
                 let mut data = original(path)?;
                 for (n, png) in pictures {
@@ -106,6 +115,18 @@ impl Source {
 
 fn read(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).with_context(|| format!("can't read {}", path.display()))
+}
+
+/// Checks that data is streamed music. The drive reads it in blocks of 32 KB and the game stops
+/// at a file of any other length.
+pub fn check_stream(data: &[u8]) -> Result<()> {
+    // each frame has its two header bytes twice
+    let (frames, _) = data.as_chunks::<{ dtkadpcm::FRAME_BYTES }>();
+    let ok = frames.iter().all(|f| f[0] == f[2] && f[1] == f[3]);
+    if data.is_empty() || !data.len().is_multiple_of(dtkadpcm::PAD_ALIGN) || !ok {
+        bail!("this is not streamed music (.adp): add your WAV or MP3 in MSSB Editor, which converts it");
+    }
+    Ok(())
 }
 
 /// Checks that a picture is there and can be one.
@@ -189,7 +210,19 @@ pub struct Added {
 
 impl Added {
     pub fn macro_name(&self) -> String {
-        macro_name(&self.name)
+        let m = macro_name(&self.name);
+        match self.source {
+            Source::Stream(_) => m.replacen("ADDED_ASSET_", "ADDED_STREAM_", 1),
+            _ => m,
+        }
+    }
+
+    /// Where streamed music is on the disc.
+    pub fn stream(&self) -> Option<(String, &Path)> {
+        match &self.source {
+            Source::Stream(path) => Some((format!("{FOLDER}/{}.adp", self.name), path)),
+            _ => None,
+        }
     }
 }
 
@@ -276,7 +309,12 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
         None => &doc,
     };
     // a line that is skipped would give the game something else than the mod asks for
-    let known = |k: &str| matches!(k, "file" | "copy" | "compress" | "pictures" | "format");
+    let known = |k: &str| {
+        matches!(
+            k,
+            "file" | "copy" | "compress" | "pictures" | "format" | "stream"
+        )
+    };
     let mut keys = doc.keys().filter(|k| !is_release(k)).chain(own.keys());
     if let Some(k) = keys.find(|k| !known(k) && !is_release(k)) {
         bail!("this version of the editor doesn't know {k:?}");
@@ -305,6 +343,12 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
     let pictures = own.get("pictures");
     if format.is_some() && !matches!(pictures, Some(toml::Value::Array(_))) {
         bail!("format is for a file made with pictures = [...]");
+    }
+    if let Some(f) = string("stream")? {
+        if let Some(k) = own.keys().find(|k| *k != "stream" && known(k)) {
+            bail!("stream can't be used with {k}");
+        }
+        return Ok(Source::Stream(here(f)?));
     }
     match (string("file")?, string("copy")?, pictures) {
         (Some(f), None, None) => Ok(Source::File {
@@ -354,7 +398,7 @@ fn parse(text: &str, base: &str, beside: &Path) -> Result<Source> {
             bail!("pictures has to be a list of PNG files: [\"my_logo.png\"]")
         }
         (None, None, None) => {
-            bail!("it has to say file = \"...\", copy = \"...\" or pictures = [\"...\"]")
+            bail!("it has to say file = \"...\", copy = \"...\", pictures = [\"...\"] or stream = \"...\"")
         }
         _ => bail!("it can have only one of file, copy and pictures = [...]"),
     }
@@ -391,11 +435,24 @@ fn header(list: &[Added]) -> String {
          *     MatchFileDescriptor f = { ADDED_ASSET_TEX_MY_LOGO };\n \
          * The words are a marker. Building with MSSB Editor or `mssbtool decomp build`\n \
          * writes the file's record over it; ninja on its own does not.\n \
+         *\n \
+         * Streamed music has a path and its length instead:\n \
+         *     StreamDescriptor s = { ADDED_STREAM_MUSIC_MY_SONG };\n \
          */\n\n",
     );
     for a in list {
-        let m = marker(&a.name);
-        let words: Vec<_> = m.chunks(4).map(|w| format!("0x{}", hex(w))).collect();
+        let words = match a.stream() {
+            // the same four words as a row of the game's streamDescriptors
+            Some((path, file)) => {
+                let len = fs::metadata(file).map_or(0, |m| m.len());
+                let len = format!("0x{len:X}");
+                vec![format!("\"{path}\""), len.clone(), "0".to_string(), len]
+            }
+            None => {
+                let m = marker(&a.name);
+                m.chunks(4).map(|w| format!("0x{}", hex(w))).collect()
+            }
+        };
         s.push_str(&format!(
             "#define {} {} /* {} */\n",
             a.macro_name(),
@@ -555,11 +612,22 @@ pub fn create(root: &Path, name: &str, data: &[u8]) -> Result<()> {
     if data.is_empty() {
         bail!("the file is empty");
     }
+    create_with(root, name, data, "file", "dat")
+}
+
+/// Adds streamed music, already in the game's format, under a new name.
+pub fn create_stream(root: &Path, name: &str, adp: &[u8]) -> Result<()> {
+    check_free(root, name, None)?;
+    check_stream(adp)?;
+    create_with(root, name, adp, "stream", "adp")
+}
+
+fn create_with(root: &Path, name: &str, data: &[u8], key: &str, extension: &str) -> Result<()> {
     let toml = toml_of(root, name);
-    let file = toml.with_extension("dat");
+    let file = toml.with_extension(extension);
     write_new(&file, data)?;
     let leaf = file.file_name().unwrap_or_default().to_string_lossy();
-    write_new(&toml, format!("file = \"{leaf}\"\n").as_bytes())
+    write_new(&toml, format!("{key} = \"{leaf}\"\n").as_bytes())
 }
 
 /// Adds a file made of one PNG picture under a new name.
@@ -678,7 +746,8 @@ fn named_files(toml: &Path) -> Result<Vec<String>> {
                 Some(toml::Value::Table(t)) => t.values().collect(),
                 _ => Vec::new(),
             };
-            t.get("file").into_iter().chain(pictures)
+            let one = [t.get("file"), t.get("stream")];
+            one.into_iter().flatten().chain(pictures)
         })
         .filter_map(|f| Some(f.as_str()?.to_string()))
         .collect();
@@ -937,6 +1006,9 @@ mod tests {
             "copy = \"a\"\n[pictures]\n1 = \"../b.png\"",
             "[pictures]\n1 = \"b.png\"",
             "pictures = []",
+            "stream = \"a.adp\"\nfile = \"b\"",
+            "stream = \"a.adp\"\ncompress = false",
+            "stream = \"../a.adp\"",
             "pictures = [1]",
             "pictures = [\"a.png\"]\nformat = \"PNG\"",
             "file = \"a\"\n[GYQE01]\nfile = \"b\"\nsounds = 1",
@@ -1153,6 +1225,28 @@ mod tests {
         assert_eq!(fs::read(root.join("added/a.1.png")).unwrap(), new);
         set_copy_picture(&root, "a", "GYQE01", 1, None).unwrap();
         assert!(!root.join("added/p.png").exists() && root.join("added/a.1.png").is_file());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn streamed_music_has_a_path_and_a_length() {
+        let root = folder("stream", &[]);
+        let song = dtkadpcm::encode(&[1000; 60_000], &[-1000; 60_000]);
+        assert!(create_stream(&root, "music/song", &song[..100]).is_err());
+        assert!(create_stream(&root, "music/song", &[1, 2, 3, 4].repeat(8192)).is_err());
+        create_stream(&root, "music/song", &song).unwrap();
+        let list = load(&root, "GYQE01").unwrap().unwrap();
+        assert_eq!(list[0].macro_name(), "ADDED_STREAM_MUSIC_SONG");
+        let n = song.len();
+        let want = format!(
+            "#define ADDED_STREAM_MUSIC_SONG \"added/music/song.adp\", 0x{n:X}, 0, 0x{n:X} "
+        );
+        assert!(header(&list).contains(&want), "{}", header(&list));
+        rename(&root, "music/song", "tune").unwrap();
+        assert_eq!(
+            files_of(&root, "tune").unwrap(),
+            ["added/tune.toml", "added/tune.adp"]
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 

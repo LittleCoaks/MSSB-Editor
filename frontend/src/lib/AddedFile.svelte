@@ -21,8 +21,10 @@
 
   // myLogoFile for tex/my_logo
   const variable = $derived((a?.name.split('/').pop() ?? '').split(/[^A-Za-z0-9]+/).filter(Boolean)
-    .map((w, i) => i ? w[0].toUpperCase() + w.slice(1) : w.toLowerCase()).join('').replace(/^(?=\d)/, 'file') + 'File')
-  const code = $derived(a ? `#include "${a.header}"\n\nMatchFileDescriptor ${variable} = { ${a.c_name} };` : '')
+    .map((w, i) => i ? w[0].toUpperCase() + w.slice(1) : w.toLowerCase()).join('').replace(/^(?=\d)/, 'file'))
+  const code = $derived(!a ? ''
+    : a.stream ? `#include "main/sound/jukebox.h"\n#include "${a.header}"\n\nStreamDescriptor ${variable}Stream = { ${a.c_name} };`
+    : `#include "${a.header}"\n\nMatchFileDescriptor ${variable}File = { ${a.c_name} };`)
 
   async function copy() {
     await navigator.clipboard.writeText(code)
@@ -55,7 +57,7 @@
     {#if a.used_in.length}
       <p class="small">Used in {#each a.used_in.slice(0, 8) as u, i}{i ? ', ' : ''}<code>{u}</code>{/each}{a.used_in.length > 8 ? ` and ${a.used_in.length - 8} more places` : ''}.</p>
     {:else}
-      <p class="dim small">No code uses it yet, so nothing loads it. Build still packs it.</p>
+      <p class="dim small">No code uses it yet, so nothing {a.stream ? 'plays' : 'loads'} it. Build still packs it.</p>
     {/if}
     {#if a.copy}
       <p class="dim small">A copy of {#if a.copy_id !== null}<a href={to('file', a.copy_id)}>{a.copy}</a>{:else}{a.copy}{/if}, taken from your disc when you build. Your changes to that file are not in it. The pictures below can be changed for the copy alone.</p>
@@ -76,7 +78,7 @@
     {/if}
   </section>
   {#if renaming}
-    <AddedDialog title="Rename {a.name}" action="Rename" name={a.name} onsave={rename} onclose={() => renaming = false} />
+    <AddedDialog title="Rename {a.name}" action="Rename" name={a.name} stream={a.stream} onsave={rename} onclose={() => renaming = false} />
   {/if}
 {/if}
 

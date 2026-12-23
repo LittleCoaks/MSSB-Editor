@@ -25,6 +25,8 @@ pub struct Options {
     pub out: PathBuf,
     /// (disc path, host path)
     pub replacements: Vec<(String, PathBuf)>,
+    /// Files the original disc doesn't have, in new folders: (path below files/, host path).
+    pub added: Vec<(String, PathBuf)>,
     /// (disc path, patch file from `assets pack`)
     pub patches: Vec<(String, PathBuf)>,
     pub copy: bool,
@@ -342,6 +344,11 @@ fn plan(o: &Options) -> Result<Plan> {
             None => s,
         };
         files.push((*idx, path.clone(), s));
+    }
+    // at the end, so the game's own files keep their numbers
+    let new: Vec<String> = o.added.iter().map(|(p, _)| normalize(p)).collect();
+    for (idx, i) in fst::append(&mut entries, &new)? {
+        files.push((idx, new[i].clone(), host(o.added[i].1.clone(), false)?));
     }
 
     // Layout: boot, bi2, apploader, dol, fst, then files.

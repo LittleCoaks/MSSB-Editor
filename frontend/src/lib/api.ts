@@ -45,8 +45,7 @@ export interface CatalogCategory { id: string; name: string; count: number; grou
 export interface Catalog { categories: CatalogCategory[]; names: Record<string, string> }
 export interface Track {
   file: string; label: string; custom: boolean; category: string; exists: boolean; size: number; seconds: number;
-  stock_size: number | null; loop_end: number | null; in_table: boolean; modified: boolean; has_backup: boolean;
-  mismatch: boolean; entry: number | null;
+  modified: boolean; entry: number | null;
 }
 export interface MusicInfo { root: string | null; tracks: Track[]; backends: string[] }
 export interface Job { id: string; state: 'running' | 'done' | 'error'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string; log?: string[] }
@@ -99,15 +98,15 @@ const send = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Cont
 
 /** A file a decomp folder adds to the game. */
 export interface AddedFile {
-  name: string; c_name: string; header: string
+  name: string; c_name: string; header: string; stream: boolean
   copy: string | null; copy_id: number | null
   pictures: [number, string][]      // of a copy: the textures with a PNG of the mod's own
   files: string[]; used_in: string[]; built: number | null
 }
 interface Changed { ok: boolean; id: number | null }
 /** The name C code has for an added file, as the backend makes it. */
-export const cNameOf = (name: string) =>
-  'ADDED_ASSET_' + name.split(/[^A-Za-z0-9]+/).filter(Boolean).join('_').toUpperCase()
+export const cNameOf = (name: string, stream = false) =>
+  (stream ? 'ADDED_STREAM_' : 'ADDED_ASSET_') + name.split(/[^A-Za-z0-9]+/).filter(Boolean).join('_').toUpperCase()
 
 async function j<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init)

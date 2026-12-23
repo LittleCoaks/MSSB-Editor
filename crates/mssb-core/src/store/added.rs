@@ -21,6 +21,8 @@ pub const ARCHIVE: &str = "added";
 pub const COPY_TAG: &str = "added:copy";
 /// The tag of a file made from PNG pictures, which are changed one by one.
 pub const PICTURES_TAG: &str = "added:pictures";
+/// The tag of streamed music.
+pub const STREAM_TAG: &str = "added:stream";
 
 fn id_for(name: &str) -> u64 {
     let h = Sha1::digest(name.as_bytes());
@@ -82,18 +84,28 @@ impl Store {
 
     fn added_entry(&self, id: u64, a: &Added) -> Result<Entry> {
         let data = self.added_data(a)?;
-        let fi = formats::identify(&data)?;
+        let fi = match a.source {
+            Source::Stream(_) => {
+                added::check_stream(&data)?;
+                formats::dtk_info(data.len())
+            }
+            _ => formats::identify(&data)?,
+        };
         let mut e = Entry::new(id, 0, data.len() as u64, data.len() as u64, 0, 0, 0);
         e.archive = ARCHIVE.to_string();
         e.name = a.name.clone();
         match a.source {
             Source::Copy { .. } => e.tag = COPY_TAG.to_string(),
             Source::Pictures { .. } => e.tag = PICTURES_TAG.to_string(),
+            Source::Stream(_) => e.tag = STREAM_TAG.to_string(),
             Source::File { .. } => {}
         }
         media::describe(&mut e, &fi);
         e.label = a.name.rsplit('/').next().unwrap_or(&a.name).to_string();
-        e.category = catalog::categorise(&e, Some(&fi), None);
+        e.category = match a.source {
+            Source::Stream(_) => "music".to_string(),
+            _ => catalog::categorise(&e, Some(&fi), None),
+        };
         Ok(e)
     }
 
@@ -126,10 +138,12 @@ impl Store {
             .collect();
         let own = self.project.iter().flat_map(|p| &p.original);
         if let Some((path, _)) = own.into_iter().find(|(_, h)| **h == sha) {
-            bail!(
-                "this is the game's own {path}, which a mod shouldn't hold. \
-                 Open that file and use Make a copy instead"
-            );
+            let instead = if path.ends_with(".adp") {
+                "C code can play it from there"
+            } else {
+                "Open that file and use Make a copy instead"
+            };
+            bail!("this is the game's own {path}, which a mod shouldn't hold. {instead}");
         }
         Ok(())
     }
@@ -172,6 +186,18 @@ impl Store {
     pub fn add_picture(&mut self, name: &str, png: &[u8], format: u32) -> Result<u64> {
         added::create_picture(self.added_root()?, name, png, format)?;
         self.added_changed(name)
+    }
+
+    /// Adds streamed music, already in the game's format, and returns its entry's id.
+    pub fn add_stream(&mut self, name: &str, adp: &[u8]) -> Result<u64> {
+        self.check_own(adp)?;
+        added::create_stream(self.added_root()?, name, adp)?;
+        self.added_changed(name)
+    }
+
+    /// Whether an added file is streamed music.
+    pub fn added_is_stream(&self, id: u64) -> bool {
+        self.added.get(&id).is_some_and(|a| a.stream().is_some())
     }
 
     /// Whether texture pictures of an added file are PNG files in added/.
@@ -237,14 +263,20 @@ impl Store {
     /// Replaces an added file's data.
     pub fn replace_added(&mut self, id: u64, data: &[u8]) -> Result<ProjectReplace> {
         let a = self.added_file(id)?;
-        let Source::File { path, .. } = &a.source else {
-            return edit_error(match a.source {
-                Source::Copy { .. } => {
-                    "this is a copy of one of the game's files: only its pictures can be changed"
+        let path =
+            match &a.source {
+                Source::File { path, .. } => path,
+                Source::Stream(path) => {
+                    added::check_stream(data)?;
+                    path
                 }
-                _ => "this file is made from pictures: replace them instead",
-            });
-        };
+                Source::Copy { .. } => return edit_error(
+                    "this is a copy of one of the game's files: only its pictures can be changed",
+                ),
+                Source::Pictures { .. } => {
+                    return edit_error("this file is made from pictures: replace them instead")
+                }
+            };
         if data.is_empty() {
             bail!("the new file is empty");
         }

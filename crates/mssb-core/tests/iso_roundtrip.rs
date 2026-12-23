@@ -137,6 +137,7 @@ fn iso_and_folder_output() {
     // --- ISO ---
     let iso = tmp.join("out.iso");
     build_disc(&Options {
+        added: vec![],
         orig_dir: orig.clone(),
         out: iso.clone(),
         replacements: repl.clone(),
@@ -179,6 +180,7 @@ fn iso_and_folder_output() {
     // a mod's own ID and title change nothing else
     let named = tmp.join("named.iso");
     build_disc(&Options {
+        added: vec![],
         orig_dir: orig.clone(),
         out: named.clone(),
         replacements: repl.clone(),
@@ -206,6 +208,7 @@ fn iso_and_folder_output() {
     for round in 0..2 {
         // second round: idempotent re-run over previous output
         build_disc(&Options {
+            added: vec![],
             orig_dir: orig.clone(),
             out: out.clone(),
             replacements: repl.clone(),
@@ -241,6 +244,7 @@ fn iso_and_folder_output() {
     // --copy: no symlinks
     let out2 = tmp.join("outcopy");
     build_disc(&Options {
+        added: vec![],
         orig_dir: orig.clone(),
         out: out2.clone(),
         replacements: vec![],
@@ -263,6 +267,7 @@ fn iso_and_folder_output() {
     // and the same output with replacements.
     let base = tmp.join("base.iso");
     build_disc(&Options {
+        added: vec![],
         orig_dir: orig.clone(),
         out: base.clone(),
         replacements: vec![],
@@ -273,6 +278,7 @@ fn iso_and_folder_output() {
     .unwrap();
     let again = tmp.join("again.iso");
     build_disc(&Options {
+        added: vec![],
         orig_dir: base.clone(),
         out: again.clone(),
         replacements: vec![],
@@ -287,6 +293,7 @@ fn iso_and_folder_output() {
     );
     let from_img = tmp.join("from_img.iso");
     build_disc(&Options {
+        added: vec![],
         orig_dir: base.clone(),
         out: from_img.clone(),
         replacements: repl.clone(),
@@ -302,6 +309,7 @@ fn iso_and_folder_output() {
     // Folder output from an image: every file written out.
     let out3 = tmp.join("outimg");
     build_disc(&Options {
+        added: vec![],
         orig_dir: base.clone(),
         out: out3.clone(),
         replacements: repl.clone(),
@@ -324,6 +332,7 @@ fn iso_and_folder_output() {
     // --- errors ---
     let bad = |disc: &str| {
         build_disc(&Options {
+            added: vec![],
             orig_dir: orig.clone(),
             out: tmp.join("bad.iso"),
             replacements: vec![(disc.into(), tmp.join("new.dol"))],
@@ -337,6 +346,7 @@ fn iso_and_folder_output() {
     assert!(bad("sys/fst.bin").is_err());
     // refuses to wipe the original
     assert!(build_disc(&Options {
+        added: vec![],
         orig_dir: orig.clone(),
         out: orig.clone(),
         replacements: vec![],
@@ -378,6 +388,7 @@ fn patched_file() {
     let iso = tmp.join("out.iso");
     let patches = vec![("files/sub/deep/y.bin".to_string(), tmp.join("y.patch"))];
     build_disc(&Options {
+        added: vec![],
         orig_dir: orig.clone(),
         out: iso.clone(),
         replacements: vec![],
@@ -401,6 +412,7 @@ fn patched_file() {
     fs::write(tmp.join("empty.patch"), patch_file(&[])).unwrap();
     let patches = vec![("files/sub/deep/y.bin".to_string(), tmp.join("empty.patch"))];
     build_disc(&Options {
+        added: vec![],
         orig_dir: orig.clone(),
         out: iso.clone(),
         replacements: vec![],

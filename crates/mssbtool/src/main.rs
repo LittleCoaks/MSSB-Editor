@@ -187,6 +187,7 @@ fn main() -> Result<()> {
                 .map(|f| builddisc::parse_replacement(f))
                 .collect::<Result<Vec<_>>>()?;
             builddisc::build_disc(&builddisc::Options {
+                added: vec![],
                 orig_dir,
                 out,
                 replacements,

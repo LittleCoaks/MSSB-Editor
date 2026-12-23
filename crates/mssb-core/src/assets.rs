@@ -455,7 +455,7 @@ pub fn check_added(manifest: &Path, hashes: &Path, files: &[Added]) -> Result<()
                     added::check_png(png).with_context(|| shown.clone())?;
                 }
             }
-            Source::File { path, .. } => {
+            Source::File { path, .. } | Source::Stream(path) => {
                 let data = fs::read(path)
                     .with_context(|| format!("{shown}: can't read {}", path.display()))?;
                 if data.is_empty() {
@@ -468,7 +468,17 @@ pub fn check_added(manifest: &Path, hashes: &Path, files: &[Added]) -> Result<()
                         data.len()
                     );
                 }
+                if matches!(a.source, Source::Stream(_)) {
+                    added::check_stream(&data).with_context(|| shown.clone())?;
+                }
                 if let Some(own) = game_file(&vanilla, &data) {
+                    if own.ends_with(".adp") {
+                        bail!(
+                            "{shown}: {} is the game's own {own}, which a mod shouldn't hold. \
+                             C code can play it by that path",
+                            path.display()
+                        );
+                    }
                     bail!(
                         "{shown}: {} is the game's own {own}. Write copy = \"{own}\" instead, \
                          so that the mod doesn't hold the game's data",
@@ -675,7 +685,8 @@ fn write_pack(
     let mut added_records = added::Records::new();
     if !files.is_empty() {
         let mut arc = ArchiveReader::open(disc)?;
-        for a in files {
+        // streamed music isn't in ZZZZ.dat
+        for a in files.iter().filter(|a| a.stream().is_none()) {
             let of = match &a.source {
                 Source::Copy { path, .. } => {
                     let o = m.assets.iter().find(|x| &x.path == path);

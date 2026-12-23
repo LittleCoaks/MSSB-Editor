@@ -61,8 +61,8 @@ In this order:
         ([docs/added-assets.md](docs/added-assets.md)).
   - [x] Pages for added files in the editor.
   - [x] Stage 2, pictures: added files made of PNGs, and other pictures in a copy.
-  - [ ] Stage 2, the rest: sounds, songs and animations from WAV, MIDI and glTF,
-        and new streamed music.
+  - [x] Stage 2, streamed music: songs from WAV, MP3 and more, as new files on the disc.
+  - [ ] Stage 2, the rest: sounds, songs and animations from WAV, MIDI and glTF.
 
 Small things:
 

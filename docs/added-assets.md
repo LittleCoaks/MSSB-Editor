@@ -8,8 +8,8 @@ it. The game's own files keep their places.
 
 ## Add a file
 
-In the editor, **All files** has **Add a file…**, for a PNG picture or a file
-already in the game's format. **Make a copy…** on the page of one of the game's
+In the editor, **All files** has **Add a file…**, for a PNG picture, a song or a
+file already in the game's format. **Make a copy…** on the page of one of the game's
 files adds a second file like it, and you can replace the pictures in the copy.
 Added files are in the `added` folder there. Each has a page with its C name, the
 places your code uses it, and Rename and Remove. Commit the folder's `added/` with
@@ -25,6 +25,10 @@ name: `added/tex/my_logo.toml` adds `tex/my_logo`. It says one of these:
 ```toml
 pictures = ["my_logo.png"]           # beside the description
 format = "CMPR"                      # how to store them; RGB5A3 without this line
+```
+
+```toml
+stream = "my_song.adp"               # streamed music; see below
 ```
 
 ```toml
@@ -82,6 +86,43 @@ start a load, and again before you use the data.
 
 A file no code uses is packed too, and Build says so.
 
+## Streamed music
+
+Stadium and menu music is streamed: the disc drive plays the file by itself, and
+nothing is loaded into memory. **Add a file…** converts a WAV, MP3, FLAC or OGG
+song to the game's format (`.adp`) and describes it with a `stream` line. It can
+have any length. Build puts it on the disc as a file of its own,
+`added/music/my_song.adp` for `music/my_song`.
+
+Its C name starts with `ADDED_STREAM_` and has the four words of a
+`StreamDescriptor`. To play it in place of one of the game's songs, change that
+song's row of `streamDescriptors` in `src/main/team_management/character_tables.c`,
+and include `added_assets.h` there:
+
+```c
+    { ADDED_STREAM_MUSIC_MY_SONG }, // was marioStreamPath
+```
+
+To play it beside them, for example in a menu:
+
+```c
+#include "main/sound/jukebox.h"
+#include "added_assets.h"
+
+static StreamDescriptor mySongStream = { ADDED_STREAM_MUSIC_MY_SONG };
+static JukeboxTrack mySongTrack;
+
+void playMySong(void) {
+    jukeboxSetVolume(127, 127);
+    jukeboxSetMode(JUKEBOX_MODE_REPEAT_TRACK);
+    jukeboxQueueTrackUnchecked((char**)&mySongStream, &mySongTrack, 0, NULL);
+    jukeboxCmd(JUKEBOX_CMD_NEXT);
+    jukeboxCmd(JUKEBOX_CMD_PLAY);
+}
+```
+
+These are the steps of the game's own `playStream`.
+
 ## When something goes wrong
 
 **The file 'added_assets.h' cannot be opened.** The header is written into
@@ -116,8 +157,8 @@ find added files. Build with the editor or `mssbtool decomp build`.
 
 ## Planned
 
-- **The rest of stage 2:** make added files from WAV, MIDI and glTF, and add
-  streamed music, which is separate files on the disc.
+- **The rest of stage 2:** make added sounds, songs and animations from WAV, MIDI
+  and glTF.
 - **Stage 3, after v1.0:** new stadiums and characters. They need new rows in many
   of the code's tables, and a new character changes the save's layout. mssb-dtk's
   [Getting started](https://github.com/ProjectRio/mssb-dtk/blob/main/docs/getting_started.md#adding-a-character-or-a-stadium-what-the-compiler-will-point-to)

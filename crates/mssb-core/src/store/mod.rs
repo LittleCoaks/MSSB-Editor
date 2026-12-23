@@ -772,7 +772,7 @@ impl Store {
         if let Some(fi) = lock(&self.info).get(&e.id) {
             return Ok(fi.clone());
         }
-        let fi = Arc::new(if e.archive == "disc" {
+        let fi = Arc::new(if e.archive == "disc" || self.added_is_stream(e.id) {
             formats::dtk_info(e.size as usize)
         } else {
             formats::identify(&self.data(e)?)?

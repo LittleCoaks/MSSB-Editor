@@ -20,6 +20,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 use sha1::{Digest, Sha1};
 
+use crate::added::Added;
 use crate::assets::ArchiveReader;
 use crate::playtest::{find_on_path, python_command, run_logged, Built};
 use crate::{added, assets, builddisc, cver, disc, modtoml, pack};
@@ -408,7 +409,11 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
         added: added::read_records(&packed_assets)?,
     })?;
     added::save_uses(&p.out, &uses)?;
-    for a in files.iter().filter(|a| uses.get(&a.name) == Some(&0)) {
+    let unused = |a: &&Added| match a.stream() {
+        Some(_) => added::used_in(root, &a.macro_name()).is_empty(),
+        None => uses.get(&a.name) == Some(&0),
+    };
+    for a in files.iter().filter(unused) {
         log(&format!(
             "Note: no code uses {} yet. In C it is {}.",
             a.name,
@@ -440,6 +445,11 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
         orig_dir: image,
         out: tmp.clone(),
         replacements,
+        added: files
+            .iter()
+            .filter_map(|a| a.stream())
+            .map(|(on_disc, file)| (on_disc, file.to_path_buf()))
+            .collect(),
         patches: vec![(
             "files/ZZZZ.dat".to_string(),
             packed_assets.join("zzzz.patch"),

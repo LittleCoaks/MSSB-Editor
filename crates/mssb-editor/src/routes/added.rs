@@ -1,7 +1,11 @@
 //! The files a decomp folder adds to the game.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
+
 use mssb_core::added::{self, Source};
 use mssb_core::decomp;
+use mssb_core::music::installer;
 use mssb_core::store::Store;
 use serde::Deserialize;
 use serde_json::json;
@@ -48,6 +52,7 @@ pub fn get_one(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     Resp::json(&json!({
         "name": a.name,
         "c_name": c_name,
+        "stream": a.stream().is_some(),
         "header": added::HEADER,
         "copy": copy,
         "copy_id": copy.and_then(|c| st.game_file(c)).map(|e| e.id),
@@ -74,6 +79,10 @@ pub fn post_added(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let data = payload(&form)?;
     let text = |key: &str| form.get(key).and_then(Field::text).unwrap_or("").trim();
     let name = text("name");
+    if text("as") == "stream" {
+        let adp = stream_data(&form, data)?;
+        return change(ctx, |st| st.add_stream(name, &adp).map(Some));
+    }
     if !data.starts_with(b"\x89PNG") {
         return change(ctx, |st| st.add_file(name, &data).map(Some));
     }
@@ -82,6 +91,39 @@ pub fn post_added(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         f => added::format_by_name(f).map_err(bad)?,
     };
     change(ctx, |st| st.add_picture(name, &data, format).map(Some))
+}
+
+/// An uploaded song as streamed music. It takes a few seconds, so nothing is locked here.
+pub(super) fn stream_data(
+    form: &HashMap<String, Field>,
+    data: Vec<u8>,
+) -> Result<Vec<u8>, ApiError> {
+    if added::check_stream(&data).is_ok() {
+        return Ok(data);
+    }
+    let (path, temporary) = match form.get("file") {
+        Some(Field::File { name, .. }) => (super::music::temp_name(name), true),
+        _ => {
+            let path = form.get("path").and_then(Field::text).unwrap_or("");
+            (PathBuf::from(path), false)
+        }
+    };
+    if temporary {
+        std::fs::write(&path, &data).map_err(anyhow::Error::from)?;
+    }
+    let song = installer::encode(&path, None);
+    if temporary {
+        let _ = std::fs::remove_file(&path);
+    }
+    // an error names the file it read
+    let shown = |p: &std::path::Path| p.file_name().map(|f| f.to_string_lossy().into_owned());
+    let named = |e: anyhow::Error| match (form.get("file"), shown(&path)) {
+        (Some(Field::File { name, .. }), Some(temp)) => {
+            ApiError::bad(format!("{e:#}").replace(&temp, name))
+        }
+        _ => bad(e),
+    };
+    Ok(song.map_err(named)?.data)
 }
 
 /// Gives a copy the game's own picture again.

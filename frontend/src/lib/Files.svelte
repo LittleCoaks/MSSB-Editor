@@ -56,11 +56,11 @@
     })
   })
   let adding = $state(false)
-  async function add(name: string, file: File | null, format: string) {
+  async function add(name: string, file: File | null, options: Record<string, string>) {
     const fd = new FormData()
     fd.append('name', name)
     if (file) fd.append('file', file)
-    if (format) fd.append('format', format)
+    for (const [k, v] of Object.entries(options)) fd.append(k, v)
     const r = await api.addFile(fd)
     await app.edited()
     adding = false

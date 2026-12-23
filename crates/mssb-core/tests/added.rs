@@ -254,6 +254,18 @@ fn added_files_are_entries_like_the_games_own() {
     st.set_added_picture(copy, 5, None).unwrap();
     assert!(*content(&st, copy) == own);
 
+    // a song
+    let adp = mssb_core::music::dtkadpcm::encode(&[900; 60_000], &[-900; 60_000]);
+    let song = st.add_stream("zz_test/song", &adp).unwrap();
+    let e = st.get(&song.to_string()).unwrap();
+    assert_eq!((e.kind.as_str(), e.naud), ("dtk-adpcm", 1));
+    assert_eq!(st.info(e).unwrap().audio.len(), 1);
+    assert!(st.replace_added(song, b"RIFF").is_err());
+    st.replace_added(song, &adp).unwrap();
+    let theirs = fs::read(root.join("assets/snd/my_snd_h/home_in_h.adp")).unwrap();
+    assert!(st.add_stream("zz_test/theirs", &theirs).is_err());
+    st.remove_added(song).unwrap();
+
     // a file made of a PNG
     let cmpr = added::format_by_name("CMPR").unwrap();
     let made = st.add_picture("zz_test/sign", &sign, cmpr).unwrap();

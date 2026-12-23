@@ -173,12 +173,16 @@ pub(super) fn change_all(
 
 pub fn post_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     // Python looks the entry up before it reads the form
-    {
+    let stream = {
         let r = ctx.read();
-        entry(open(ctx, &r)?, p.str("id"))?;
-    }
+        let st = open(ctx, &r)?;
+        st.added_is_stream(entry(st, p.str("id"))?.id)
+    };
     let form = req.form()?;
-    let data = payload(&form)?;
+    let mut data = payload(&form)?;
+    if stream {
+        data = super::added::stream_data(&form, data)?;
+    }
     let mut w = ctx.write();
     let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
     let id = id_of(st, p.str("id"))?;

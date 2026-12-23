@@ -106,6 +106,59 @@ pub fn build(entries: &[Entry]) -> Vec<u8> {
     out
 }
 
+/// Adds files to a disc, by their paths, after everything it has. Their folders have to be new
+/// too. Returns each file's place in `entries` with its place in `paths`.
+pub fn append(entries: &mut Vec<Entry>, paths: &[String]) -> Result<Vec<(usize, usize)>> {
+    let had = entries.len();
+    let mut order: Vec<usize> = (0..paths.len()).collect();
+    // a folder's files together: '/' before anything a name can have
+    order.sort_by_key(|&i| paths[i].split('/').collect::<Vec<_>>());
+    let mut out = Vec::new();
+    let mut open: Vec<(usize, &str)> = Vec::new(); // the folders the last file is in
+    let close = |entries: &mut Vec<Entry>, open: &mut Vec<(usize, &str)>, keep: usize| {
+        let end = entries.len() as u32;
+        for (i, _) in open.drain(keep..) {
+            if let Kind::Dir { next, .. } = &mut entries[i].kind {
+                *next = end;
+            }
+        }
+    };
+    for i in order {
+        let mut parts: Vec<&str> = paths[i].split('/').collect();
+        let file = parts.pop().unwrap_or_default();
+        let taken = entries[1..had].iter().any(|e| {
+            parts
+                .first()
+                .is_some_and(|p| e.name.eq_ignore_ascii_case(p))
+        });
+        if parts.is_empty() || taken || !parts.iter().chain([&file]).all(|p| usable_name(p)) {
+            bail!("{} can't be added to the disc", paths[i]);
+        }
+        let same = open.iter().zip(&parts).take_while(|(o, p)| o.1 == **p);
+        let same = same.count();
+        close(entries, &mut open, same);
+        for p in &parts[same..] {
+            let parent = open.last().map_or(0, |o| o.0) as u32;
+            open.push((entries.len(), p));
+            entries.push(Entry {
+                name: p.to_string(),
+                kind: Kind::Dir { parent, next: 0 },
+            });
+        }
+        out.push((entries.len(), i));
+        entries.push(Entry {
+            name: file.to_string(),
+            kind: Kind::File { offset: 0, size: 0 },
+        });
+    }
+    close(entries, &mut open, 0);
+    let count = entries.len() as u32;
+    if let Some(Kind::Dir { next, .. }) = entries.first_mut().map(|e| &mut e.kind) {
+        *next = count;
+    }
+    Ok(out)
+}
+
 /// Whether a name from a disc can be a file's name here and stay inside the folder.
 pub fn usable_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':'])
@@ -174,6 +227,28 @@ pub(crate) mod tests {
         assert_eq!(parse(&b).unwrap(), e);
         assert_eq!(build(&parse(&b).unwrap()), b);
         assert_eq!(&b[..12], &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]);
+    }
+
+    #[test]
+    fn added_files_go_last() {
+        let mut e = sample();
+        let new = ["added/music/b.adp", "added/x.adp", "added/music/a.adp"].map(String::from);
+        let at = append(&mut e, &new).unwrap();
+        let e = parse(&build(&e)).unwrap();
+        assert_eq!(files(&e).unwrap()[..4], files(&sample()).unwrap()[..]);
+        let all = paths(&e).unwrap();
+        assert_eq!(at.len(), 3);
+        for (idx, i) in at {
+            assert_eq!(all[idx], new[i]);
+        }
+        let ends = |n: &str| e.iter().find(|x| x.name == n).unwrap().kind.clone();
+        let dir = |parent, next| Kind::Dir { parent, next };
+        assert_eq!(ends("added"), dir(0, 12));
+        assert_eq!(ends("music"), dir(7, 11));
+        assert_eq!(ends(""), dir(0, 12));
+        for bad in ["sub/x", "x", "added//x", "added/../x"] {
+            assert!(append(&mut sample(), &[bad.to_string()]).is_err(), "{bad}");
+        }
     }
 
     #[test]

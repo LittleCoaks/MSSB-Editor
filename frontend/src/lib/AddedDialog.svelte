@@ -2,10 +2,11 @@
   // Asks for the name of an added file: a new one, a copy of one of the game's, or a new name.
   import { cNameOf } from './api'
 
-  let { title, action, name = '', pick = false, onsave, onclose }: {
+  let { title, action, name = '', pick = false, stream = false, onsave, onclose }: {
     title: string; action: string; name?: string
     pick?: boolean                                      // also asks for the file
-    onsave: (name: string, file: File | null, format: string) => Promise<void>; onclose: () => void
+    stream?: boolean                                    // the file is streamed music
+    onsave: (name: string, file: File | null, options: Record<string, string>) => Promise<void>; onclose: () => void
   } = $props()
 
   // svelte-ignore state_referenced_locally
@@ -31,6 +32,8 @@
   let format = $state('RGB5A3')
   const picture = $derived(!!file && /\.png$/i.test(file.name))
 
+  const song = $derived(pick ? !!file && /\.(wav|mp3|flac|ogg|m4a|aac|opus|wma|adp)$/i.test(file.name) : stream)
+
   const clean = $derived(value.trim())
   function choose(f: File | null) {
     file = f
@@ -40,7 +43,7 @@
   async function save(e: Event) {
     e.preventDefault()
     busy = true; error = ''
-    try { await onsave(clean, file, picture ? format : '') } catch (x: any) { error = x.message } finally { busy = false }
+    try { await onsave(clean, file, picture ? { format } : song ? { as: 'stream' } : {}) } catch (x: any) { error = x.message } finally { busy = false }
   }
 </script>
 
@@ -53,21 +56,23 @@
     {#if pick}
       <div class="row">
         <label class="btn">Choose a file… <input type="file" hidden onchange={e => choose((e.target as HTMLInputElement).files?.[0] ?? null)}></label>
-        <span class="small" class:dim={!file}>{file ? file.name : "A PNG picture, or a file in the game's own format."}</span>
+        <span class="small" class:dim={!file}>{file ? file.name : "A PNG picture, a song (WAV, MP3, FLAC or OGG), or a file in the game's own format."}</span>
       </div>
       {#if picture}
         <label class="name">Stored as
           <select bind:value={format}>{#each FORMATS as [f, about]}<option value={f}>{f}: {about}</option>{/each}</select>
         </label>
+      {:else if song}
+        <p class="dim small">It is added as streamed music, which plays from the disc. It is converted now, which takes a few seconds.</p>
       {/if}
     {/if}
     <label class="name">Name <input type="text" bind:this={box} bind:value placeholder="tex/my_logo" spellcheck="false" autocomplete="off"></label>
     <p class="dim small">
-      {#if clean}In C it is <code>{cNameOf(clean)}</code>.{:else}Letters, digits, _ and -, with / between folders.{/if}
+      {#if clean}In C it is <code>{cNameOf(clean, song)}</code>.{:else}Letters, digits, _ and -, with / between folders.{/if}
     </p>
     {#if error}<p class="warn small">{error}</p>{/if}
     <div class="buttons">
-      <button class="primary" type="submit" disabled={busy || !clean || (pick && !file)}>{action}</button>
+      <button class="primary" type="submit" disabled={busy || !clean || (pick && !file)}>{busy && pick && song ? 'Converting…' : action}</button>
       <button type="button" onclick={onclose} disabled={busy}>Cancel</button>
     </div>
   </form>
