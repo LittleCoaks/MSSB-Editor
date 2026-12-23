@@ -266,10 +266,16 @@ title = "My mod"     # optional: the name in the disc header, up to 63 plain cha
 The ID can't be another release's. A mistake in the file stops the build with a
 message. Without the file, or without `game_id`, nothing in the header's ID or
 title changes. Keys the editor doesn't know are ignored. The editor opens such an
-ISO as the release it was made from. Dolphin keeps settings, codes and texture
-packs per game ID, and a memory card save belongs to the ID that made it, so a
-mod with its own ID starts without the original's. Programs that look for `GYQE01`
-won't recognise it (`crates/mssb-core/src/modtoml.rs`).
+ISO as the release it was made from (`crates/mssb-core/src/modtoml.rs`).
+
+Before you choose a new ID:
+
+- **Project Rio looks for `GYQE01`** in its netplay game list, its Gecko codes and
+  more. Expect Rio's own features not to work with another ID, so leave a mod
+  meant for playing on Rio without one.
+- A memory card save belongs to the ID that made it. The mod starts without the
+  player's saves from the original, and can't share them.
+- Dolphin keeps settings, codes and texture packs per game ID.
 
 A folder with a `build.py` of its own is built with that instead, and
 `python build.py --disc <image>` extracts the disc into it.
