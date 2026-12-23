@@ -55,6 +55,7 @@ pub mod presets;
 pub mod project;
 pub mod rebase;
 pub mod render;
+pub mod resident;
 pub mod roster;
 pub mod sf2;
 pub mod song;

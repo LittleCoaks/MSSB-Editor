@@ -8,6 +8,7 @@ use mssb_core::buffers;
 use mssb_core::copies::{copies_of, in_aram};
 use mssb_core::index::Entry;
 use mssb_core::project::{editor_for, Replaced};
+use mssb_core::resident;
 use mssb_core::store::Store;
 use mssb_core::texedit::replace_texture;
 use mssb_core::text;
@@ -220,10 +221,17 @@ pub fn post_text(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     }
     let now = st.data(st.get(&id.to_string())?)?;
     let new = text::with_strings(&now, &body.changes, st.script())?;
+    let new = resident::keep_place(st, id, new)?;
     if new != *now {
         replace_all(ctx, st, id, &new)?;
     }
     Resp::json(&json!({ "ok": true }))
+}
+
+/// How far the edits move the game's code in memory, or null.
+pub fn get_moved(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
+    let r = ctx.read();
+    Resp::json(&resident::moved(open(ctx, &r)?)?)
 }
 
 /// Whether the form's `resize` field is on.

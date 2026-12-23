@@ -513,6 +513,24 @@ pub fn with_strings(
     Ok(head)
 }
 
+/// Where the last string's end word ends.
+fn end_of_text(data: &[u8]) -> Result<usize> {
+    let codes = codes_of(data)?;
+    let offs = be_u32_vec(data, 4, codes.len());
+    match (codes.last(), offs.as_deref().and_then(<[u32]>::last)) {
+        (Some(last), Some(&at)) => Ok(at as usize + 2 * (last.len() + 1)),
+        _ => Err(anyhow!("the text table is empty")),
+    }
+}
+
+/// `data` with zeros after its last string when its text is shorter than `original`'s, up to
+/// where that ends. Zeros from an earlier time go away again.
+pub fn filled_to(mut data: Vec<u8>, original: &[u8]) -> Result<Vec<u8>> {
+    data.truncate(end_of_text(&data)?);
+    data.resize(data.len().max(end_of_text(original)?), 0);
+    Ok(data)
+}
+
 /// The table as numbered lines for a .txt export (line breaks shown as |).
 pub fn as_text(data: &[u8], script: Script) -> Result<String> {
     let mut out = String::new();
@@ -662,6 +680,20 @@ mod tests {
         assert_eq!(&new[..4], &data[..4]);
         let empty = with_strings(&new, &BTreeMap::from([(1, String::new())]), Latin).unwrap();
         assert_eq!(codes_of(&empty).unwrap()[1], Vec::<u16>::new());
+
+        // shorter text is filled up, and the filling goes away again
+        let set = |d: &[u8], s: &str| {
+            let new = with_strings(d, &BTreeMap::from([(1, s.to_string())]), Latin).unwrap();
+            filled_to(new, &data).unwrap()
+        };
+        let old = strings(&data, Latin).unwrap()[1].text.clone();
+        let short = set(&data, "");
+        assert!(is_table(&short));
+        assert_eq!(short.len(), end_of_text(&data).unwrap());
+        assert_eq!(strings(&short, Latin).unwrap()[2].text, "Three");
+        assert_eq!(set(&short, "Longer <A>"), set(&data, "Longer <A>"));
+        assert!(set(&short, "Longer <A>").len() > data.len());
+        assert_eq!(set(&short, &old), data[..end_of_text(&data).unwrap()]);
 
         assert!(with_strings(&data, &BTreeMap::from([(3, "x".into())]), Latin).is_err());
         let err = with_strings(&data, &BTreeMap::from([(1, "é".into())]), Latin).unwrap_err();

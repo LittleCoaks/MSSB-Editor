@@ -254,6 +254,23 @@ fn every_kind_of_edit_can_be_undone() {
     .to_string()
     .contains(longer));
 
+    // it moves the game's code in memory, until the text is short enough again
+    let moved = get_json("/api/moved");
+    assert_eq!(moved["files"][0]["id"], json!(menus));
+    assert_eq!(moved["total"], json!(64), "{moved}");
+    let letters = moved["letters"].as_u64().unwrap() as usize;
+    let text = |n: usize| json!({"changes": {"8": longer[..longer.len() - n]}});
+    let size = data(menus).len();
+    let path = format!("/api/entry/{menus}/text");
+    post(&path, &text(letters - 1));
+    assert_eq!(get_json("/api/moved")["letters"], json!(1));
+    post(&path, &text(letters));
+    assert_eq!(get_json("/api/moved"), Value::Null);
+    post(&path, &json!({"changes": {"8": ""}}));
+    assert_eq!(get_json("/api/moved"), Value::Null);
+    post(&path, &text(0));
+    assert_eq!(data(menus).len(), size);
+
     // the stat table, as a file
     let stats = id_of("data/character_stats_and_lineups.dat");
     let mut table = data(stats);

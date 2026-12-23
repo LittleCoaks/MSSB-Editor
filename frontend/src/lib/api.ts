@@ -103,6 +103,9 @@ async function j<T>(url: string, init?: RequestInit): Promise<T> {
   return d as T
 }
 
+/** How far the edits move the game's code in memory. */
+export interface Moved { total: number; files: { id: number; path: string; bytes: number }[]; letters: number | null }
+
 export const api = {
   index: () => j<IndexDoc>('/api/index'),
   game: () => j<GameInfo>('/api/game'),
@@ -122,6 +125,7 @@ export const api = {
   text: (id: number) => j<TextDoc>(`/api/entry/${id}/text`),
   textPreview: (id: number, n: number, text: string, style: number) =>
     j<{ size: TextSize | null; was: TextSize | null }>(`/api/entry/${id}/text/${n}/preview?style=${style}&text=${encodeURIComponent(text)}`),
+  moved: () => j<Moved | null>('/api/moved'),
   saveText: (id: number, changes: Record<number, string>) => j<{ ok: boolean }>(`/api/entry/${id}/text`, send({ changes })),
   textSearch: (q: string) => j<{ q: string; matches: { entry: number; n: number; text: string }[] }>(`/api/text/search?q=${encodeURIComponent(q)}`),
   rosterData: (id: number) => j<RosterData>(`/api/entry/${id}/roster`),
