@@ -47,7 +47,7 @@ export interface Track {
   stock_size: number | null; loop_end: number | null; in_table: boolean; modified: boolean; has_backup: boolean;
   mismatch: boolean; entry: number | null;
 }
-export interface MusicInfo { root: string | null; tracks: Track[]; numpy: boolean; backends: string[]; can_install_decoder: boolean }
+export interface MusicInfo { root: string | null; tracks: Track[]; backends: string[] }
 export interface Job { id: string; state: 'running' | 'done' | 'error'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string; log?: string[] }
 export interface EmulatorState { path: string | null; configured: boolean; exists: boolean }
 export interface ReplaceResult { path?: string; offset: number; disc_size: number; size: number; in_place: boolean; descriptors: number }
