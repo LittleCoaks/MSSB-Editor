@@ -2,21 +2,19 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use mssb_core::copies::{copies_of, in_aram};
+use mssb_core::change;
 use mssb_core::gx::to_png;
 use mssb_core::image::{read_png, resize as resize_image};
-use mssb_core::index::Entry;
 use mssb_core::model_import;
 use mssb_core::park_collision;
 use mssb_core::park_size;
-use mssb_core::project::{editor_for, Replaced};
+use mssb_core::project::Replaced;
 use mssb_core::resident;
 use mssb_core::store::Store;
 use mssb_core::texedit::replace_texture;
 use mssb_core::text;
-use mssb_core::together::{plan, Change};
+use mssb_core::together::Change;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -44,41 +42,9 @@ pub(super) fn no_game(ctx: &Ctx) -> ApiError {
     ApiError::from(anyhow::Error::new(ctx.no_game()))
 }
 
-/// Puts the changed entry back in the store, as Python's `e` was changed in place.
-fn store_entry(st: &mut Store, id: u64, changed: Entry) {
-    if let Some(&pos) = st.by_id.get(&id) {
-        st.entries[pos] = changed;
-    }
-}
-
 /// The numeric id of the entry the route names.
 pub(super) fn id_of(st: &Store, id: &str) -> Result<u64, ApiError> {
     Ok(entry(st, id)?.id)
-}
-
-/// Writes `data` as one entry's file and refreshes what is cached of it.
-fn replace_one(st: &mut Store, id: u64, data: &[u8]) -> anyhow::Result<Replaced> {
-    if st.added.contains_key(&id) {
-        return st.replace_added(id, data).map(Replaced::Project);
-    }
-    let mut changed = st.get(&id.to_string())?.clone();
-    let r = editor_for(&st.game, st.paths.clone())?.replace(&mut changed, data);
-    // even a refused change can have moved the files after the ARAM chunk
-    st.follow_chunk()?;
-    let r = r?;
-    store_entry(st, id, changed);
-    st.forget(id);
-    Ok(r)
-}
-
-fn restore_one(st: &mut Store, id: u64) -> anyhow::Result<()> {
-    let mut changed = st.get(&id.to_string())?.clone();
-    let r = editor_for(&st.game, st.paths.clone())?.restore(&mut changed);
-    st.follow_chunk()?;
-    r?;
-    store_entry(st, id, changed);
-    st.forget(id);
-    Ok(())
 }
 
 /// Draws the changed files' pictures again. A file whose picture can't be drawn is still
@@ -98,70 +64,27 @@ pub(super) fn replace_all(
     id: u64,
     data: &[u8],
 ) -> anyhow::Result<Replaced> {
-    let mut ids = vec![id];
-    ids.extend(copies_of(st, st.get(&id.to_string())?)?);
-    let data = Arc::new(data.to_vec());
-    let changes = ids.into_iter().map(|i| (i, Change::Write(data.clone())));
-    let mut result = None;
-    for (i, r) in change_all(ctx, st, changes.collect())? {
-        if i == id {
-            result = r;
-        }
-    }
-    result.ok_or_else(|| anyhow::anyhow!("entry {id} was not replaced"))
+    let (own, done) = change::replace(st, id, data)?;
+    changed(ctx, st, &done);
+    Ok(own)
 }
 
-/// Changes every file and the ones that go with them (`together.rs`), or none when one of
-/// them can't be.
+/// Changes every file and the ones that go with them, or none when one of them can't be.
 pub(super) fn change_all(
     ctx: &Ctx,
     st: &mut Store,
     changes: BTreeMap<u64, Change>,
-) -> anyhow::Result<Vec<(u64, Option<Replaced>)>> {
-    let mut changes: Vec<(u64, Change)> = plan(st, &changes)?.into_iter().collect();
-    // a file in ARAM can only grow so far, so those go first and refuse before the others
-    // are written
-    changes.sort_by_key(|(i, _)| !in_aram(st, *i));
-    let written = changes.iter().filter_map(|(i, c)| match c {
-        Change::Write(data) => Some((*i, data.clone())),
-        Change::Restore => None,
-    });
-    park_size::check(st, &written.collect())?;
-    let modified = st.modified_ids()?;
-    let mut done: Vec<(u64, Arc<Vec<u8>>)> = Vec::new();
-    let mut results = Vec::new();
-    for (i, change) in &changes {
-        let i = *i;
-        let before = st.bytes(i)?;
-        let made = match change {
-            Change::Write(data) => replace_one(st, i, data.as_slice()).map(Some),
-            Change::Restore => restore_one(st, i).map(|()| None),
-        };
-        match made {
-            Ok(r) => results.push((i, r)),
-            Err(e) => {
-                // every one is put back, whatever happens to the others
-                let mut back = Ok(());
-                for (k, old) in done {
-                    let r = if modified.contains(&k) {
-                        replace_one(st, k, &old).map(|_| ())
-                    } else {
-                        restore_one(st, k)
-                    };
-                    back = back.and(r);
-                }
-                return Err(match back {
-                    Ok(()) => e,
-                    Err(b) => e.context(format!("a copy could not be put back: {b:#}")),
-                });
-            }
-        }
-        done.push((i, before));
-    }
-    let ids: Vec<u64> = changes.iter().map(|(i, _)| *i).collect();
+) -> anyhow::Result<()> {
+    let done = change::change_all(st, &changes)?;
+    changed(ctx, st, &done);
+    Ok(())
+}
+
+/// Forgets what was known of changed files.
+fn changed(ctx: &Ctx, st: &Store, done: &change::Done) {
+    let ids: Vec<u64> = done.iter().map(|(i, _)| *i).collect();
     new_thumbs(st, &ids);
     ctx.invalidate();
-    Ok(results)
 }
 
 pub fn post_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
@@ -193,16 +116,8 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         super::music::restore_track(st, &track)?;
         return Resp::json(&json!({ "ok": true }));
     }
-    // the copies that were changed along with it go back along with it
-    let modified = st.modified_ids()?;
-    let mut ids = copies_of(st, st.get(&id.to_string())?)?;
-    ids.retain(|i| modified.contains(i));
-    ids.insert(0, id);
-    change_all(
-        ctx,
-        st,
-        ids.into_iter().map(|i| (i, Change::Restore)).collect(),
-    )?;
+    let done = change::restore(st, id)?;
+    changed(ctx, st, &done);
     Resp::json(&json!({ "ok": true }))
 }
 
@@ -252,8 +167,12 @@ pub fn get_model_replace(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let st = open(ctx, &r)?;
     let e = entry(st, p.str("id"))?;
     let path = st.paths.get(&e.id).map(String::as_str);
+    let skeleton = st.skin_section(e, section).ok().flatten();
+    let shapes = st.morph(e, section).ok().flatten();
     Resp::json(&json!({
         "why": model_import::refusal(st, e, section),
+        "skeleton": skeleton.is_some(),
+        "shapes": shapes.is_some_and(|m| m.moves_points()),
         "stadium": path.is_some_and(park_size::is_stadium),
     }))
 }
@@ -268,8 +187,10 @@ pub fn post_model_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let id = id_of(st, p.str("id"))?;
     let made = model_import::import(st, st.get(&id.to_string())?, section, &file)
         .map_err(|e| ApiError::bad(format!("{e:#}")))?;
-    let r = replace_all(ctx, st, id, &made.data)?;
-    let mut out = match serde_json::to_value(r)? {
+    let done = change::replace_all(st, &made.files)?;
+    changed(ctx, st, &done);
+    let own = done.into_iter().find(|(i, _)| *i == id);
+    let mut out = match serde_json::to_value(own.and_then(|(_, r)| r))? {
         Value::Object(m) => m,
         _ => serde_json::Map::new(),
     };

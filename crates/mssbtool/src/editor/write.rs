@@ -3,11 +3,10 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use anyhow::Result;
 
-use mssb_core::buffers;
+use mssb_core::change;
 use mssb_core::clone::Cloner;
 use mssb_core::config;
 use mssb_core::edit::Editor;
@@ -16,8 +15,7 @@ use mssb_core::game::dump_iso;
 use mssb_core::index;
 use mssb_core::model_import;
 use mssb_core::park_collision;
-use mssb_core::park_size;
-use mssb_core::project::{editor_for, Replaced};
+use mssb_core::project::Replaced;
 use mssb_core::store::Store;
 use mssb_core::texedit::replace_texture as replace_texture_png;
 use mssb_core::{thumbs, twins};
@@ -119,21 +117,12 @@ fn where_text(r: &Replaced) -> String {
     }
 }
 
-/// Refuses data the game would load into too little memory.
-fn fits(store: &Store, id: u64, data: &[u8]) -> Result<()> {
-    let new = BTreeMap::from([(id, Arc::new(data.to_vec()))]);
-    buffers::check(store, &new)?;
-    park_size::check(store, &new)
-}
-
 /// Python's `replace` command.
 pub fn replace(entry: &str, file: &Path) -> Result<()> {
-    let store = open()?;
-    let mut e = store.get(entry)?.clone();
+    let mut store = open()?;
+    let e = store.get(entry)?.clone();
     let data = fs::read(file)?;
-    let mut editing = editor_for(&store.game, store.paths.clone())?;
-    fits(&store, e.id, &data)?;
-    let r = editing.replace(&mut e, &data)?;
+    let (r, done) = change::replace(&mut store, e.id, &data)?;
     match &r {
         Replaced::Project(_) => println!("replaced entry {}: {}", e.id, where_text(&r)),
         Replaced::Disc(d) => println!(
@@ -150,23 +139,32 @@ pub fn replace(entry: &str, file: &Path) -> Result<()> {
             d.descriptors
         ),
     }
+    others(&store, e.id, &done);
     Ok(())
+}
+
+/// Says which other files changed along with one.
+fn others(store: &Store, id: u64, done: &change::Done) {
+    for (i, r) in done.iter().filter(|(i, _)| *i != id) {
+        let path = store.paths.get(i).map(String::as_str).unwrap_or_default();
+        let what = if r.is_some() { "changed" } else { "restored" };
+        println!("  {what} along with it: entry {i} {path}");
+    }
 }
 
 /// Puts a glTF file in place of a model.
 pub fn replace_model(entry: &str, section: usize, glb: &Path) -> Result<()> {
-    let store = open()?;
-    let mut e = store.get(entry)?.clone();
+    let mut store = open()?;
+    let e = store.get(entry)?.clone();
     let made = model_import::import(&store, &e, section, &fs::read(glb)?)?;
-    fits(&store, e.id, &made.data)?;
-    let r = editor_for(&store.game, store.paths.clone())?.replace(&mut e, &made.data)?;
+    let done = change::replace_all(&mut store, &made.files)?;
     println!(
-        "model {section} of entry {}: {} triangles, {} new texture(s); {}",
+        "model {section} of entry {}: {} triangles, {} new texture(s)",
         e.id,
         commas(made.triangles as u64),
         made.textures,
-        where_text(&r)
     );
+    others(&store, e.id, &done);
     for n in made.notes {
         println!("  {n}");
     }
@@ -175,11 +173,10 @@ pub fn replace_model(entry: &str, section: usize, glb: &Path) -> Result<()> {
 
 /// Puts the surfaces of a glTF file in place of a stadium's collision.
 pub fn replace_collision(entry: &str, glb: &Path) -> Result<()> {
-    let store = open()?;
-    let mut e = store.get(entry)?.clone();
+    let mut store = open()?;
+    let e = store.get(entry)?.clone();
     let made = park_collision::import(&store, &e, &fs::read(glb)?)?;
-    fits(&store, e.id, &made.data)?;
-    let r = editor_for(&store.game, store.paths.clone())?.replace(&mut e, &made.data)?;
+    let (r, _) = change::replace(&mut store, e.id, &made.data)?;
     println!(
         "collision of entry {}: {} triangles; {}",
         e.id,
@@ -205,17 +202,13 @@ pub fn collision(entry: &str, out: &Path) -> Result<()> {
 
 /// Python's `replace-texture` command.
 pub fn replace_texture(entry: &str, texture: i64, png: &Path) -> Result<()> {
-    let store = open()?;
+    let mut store = open()?;
     let e = store.get(entry)?.clone();
     let data = store.data(&e)?;
     let fi = store.info(&e)?;
     let image = fs::read(png)?;
     let (new, info) = replace_texture_png(&data, &fi, texture, &image, false)?;
-    let mut target = e.clone();
-    let mut editing = editor_for(&store.game, store.paths.clone())?;
-    fits(&store, e.id, &new)?;
-    let r = editing.replace(&mut target, &new)?;
-    store.forget(e.id);
+    let (r, done) = change::replace(&mut store, e.id, &new)?;
     let mut line = format!(
         "texture {} of entry {}: {}x{} {}, {} level(s)",
         info.n, e.id, info.width, info.height, info.fmt, info.levels
@@ -230,6 +223,7 @@ pub fn replace_texture(entry: &str, texture: i64, png: &Path) -> Result<()> {
         line += &format!(", {} palette colours", info.palette);
     }
     println!("{line}; {}", where_text(&r));
+    others(&store, e.id, &done);
     Ok(())
 }
 
@@ -259,12 +253,10 @@ pub fn restore_character(target: usize) -> Result<()> {
 
 /// Python's `restore-entry` command.
 pub fn restore_entry(entry: &str) -> Result<()> {
-    let store = open()?;
-    let mut e = store.get(entry)?.clone();
-    if let Some(old) = store.original(&e)? {
-        fits(&store, e.id, &old)?;
-    }
-    editor_for(&store.game, store.paths.clone())?.restore(&mut e)?;
-    println!("restored entry {}", e.id);
+    let mut store = open()?;
+    let id = store.get(entry)?.id;
+    let done = change::restore(&mut store, id)?;
+    println!("restored entry {id}");
+    others(&store, id, &done);
     Ok(())
 }

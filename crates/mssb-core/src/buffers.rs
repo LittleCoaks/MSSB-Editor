@@ -143,6 +143,15 @@ impl Rule {
 /// A rule's name, the same before and after a change.
 pub(crate) type Key = (u8, usize);
 
+/// What a character's model file is to its colours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Colours {
+    /// They all have this model. These files have the textures of the other ones.
+    All(Vec<u64>),
+    /// The game only looks at how large this file is. The model is in that one.
+    SizeOnly(Option<u64>),
+}
+
 /// The files of the character tables, with their sizes and contents.
 pub(crate) struct Files<'a> {
     st: &'a Store,
@@ -191,6 +200,24 @@ impl<'a> Files<'a> {
             .collect()
     }
 
+    /// Which colours of a character a model file is for.
+    pub fn colours_of(&self, id: u64) -> Colours {
+        let mut over = Vec::new();
+        for (slot, (base, variant)) in MODEL_PARTS.into_iter().enumerate() {
+            let model = self.aram(base);
+            let own = self.disc(slot, 0) == Some(id);
+            match variant {
+                Some(_) if own => return Colours::SizeOnly(model),
+                Some(v) if model == Some(id) => over.extend(self.aram(v)),
+                None if own && model != Some(id) => {
+                    return model.map_or(Colours::All(Vec::new()), |m| self.colours_of(m));
+                }
+                _ => {}
+            }
+        }
+        Colours::All(over)
+    }
+
     pub fn data(&self, id: u64) -> Result<Arc<Vec<u8>>> {
         match self.new.get(&id) {
             Some(d) => Ok(d.clone()),
@@ -211,7 +238,7 @@ impl<'a> Files<'a> {
             .copied()
     }
 
-    fn disc(&self, slot: usize, track: usize) -> Option<u64> {
+    pub(crate) fn disc(&self, slot: usize, track: usize) -> Option<u64> {
         let n = (slot * TRACKS + track) as u64;
         self.at.get(&(self.layout.subfiles_va + n * 16)).copied()
     }

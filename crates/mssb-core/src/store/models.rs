@@ -16,24 +16,25 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{lock, safe_name, BlobCache, Lru, Store};
-use crate::anim::{self, OrderedMap};
+use crate::anim;
 use crate::c3::{self, Bone, Draw, Mesh, Model};
 use crate::catalog;
 use crate::chars;
 use crate::collision;
 use crate::dae;
-use crate::formats::{FileInfo, Section, Texture};
-use crate::gltf::{self, RigBank};
+use crate::formats::{span, FileInfo, Section, Texture};
+use crate::geo::Palette;
+use crate::gltf::{self, Moves, RigBank, Shapes};
 use crate::gx;
 use crate::handpose::{self, Poses};
 use crate::index::Entry;
+use crate::morph::{self, Fit, Morph, Target};
+use crate::skin::{self, Skin, SkinWeights};
 use crate::stadiums;
 use crate::twins;
 
 /// A texture as `FileInfo::all_textures` lists it.
 type Tex<'a> = (Option<&'a Section>, &'a Texture);
-/// Per-vertex bone weights of a body mesh (Python `skin_weights`).
-pub type SkinWeights = OrderedMap<usize, Vec<(u16, f64)>>;
 /// The meshes of one part with its file's info and bytes (Python `_part_meshes`).
 pub type PartMeshes = (Vec<Mesh>, Arc<FileInfo>, Arc<Vec<u8>>);
 /// The output of `export_model`: model, PNGs, composite kinds, skeleton.
@@ -571,64 +572,172 @@ impl Store {
         Ok(None)
     }
 
-    /// The container's skin section.
-    pub fn skin(&self, e: &Entry) -> Result<Option<anim::Skin>> {
-        let data = self.data(e)?;
-        let fi = self.info(e)?;
-        for s in &fi.sections {
-            if s.kind == "unknown" && anim::is_skin(&data, s.offset) {
-                return Ok(anim::parse_skin(&data, s.offset));
-            }
-        }
-        Ok(None)
-    }
-
-    /// The skin of GeoPalette `section`: in a pack of several objects, the skin
-    /// section between this GeoPalette and the next one; a file with one model
-    /// has one skin.
-    pub fn skin_for(&self, e: &Entry, section: usize) -> Result<Option<anim::Skin>> {
+    /// The section with the skin of GeoPalette `section`: in a pack of several objects, the one
+    /// between this GeoPalette and the next; a file with one model has one skin.
+    pub fn skin_section(&self, e: &Entry, section: usize) -> Result<Option<usize>> {
         let data = self.data(e)?;
         let fi = self.info(e)?;
         let secs = &fi.sections;
-        if secs.iter().filter(|s| s.kind == "geopalette").count() < 2 {
-            return self.skin(e);
-        }
-        for s in secs.get(section + 1..).unwrap_or(&[]) {
-            if s.kind == "geopalette" {
-                break;
-            }
-            if s.kind == "unknown" && anim::is_skin(&data, s.offset) {
-                return Ok(anim::parse_skin(&data, s.offset));
-            }
-        }
-        Ok(None)
+        let models = secs.iter().filter(|s| s.kind == "geopalette").count();
+        let from = if models < 2 { 0 } else { section + 1 };
+        let own = secs.get(from..).unwrap_or_default().iter();
+        let skin = own
+            .take_while(|s| models < 2 || s.kind != "geopalette")
+            .find(|s| s.kind == "unknown" && skin::is_skin(&data, s.offset));
+        Ok(skin.map(|s| s.index))
     }
 
-    /// Per-vertex bone weights for the body mesh, with the vertices the skin
-    /// lists leave between their runs filled in (see `anim::fill_weight_gaps`).
-    pub fn skin_weights(
-        &self,
-        e: &Entry,
-        model: &Model,
-        bones: &[Bone],
-        section: Option<usize>,
-    ) -> Result<Option<SkinWeights>> {
-        let sk = match section {
-            None => self.skin(e)?,
-            Some(s) => self.skin_for(e, s)?,
-        };
-        let Some(sk) = sk else {
+    /// The skin of GeoPalette `section`.
+    pub fn skin(&self, e: &Entry, section: usize) -> Result<Option<Skin>> {
+        let Some(at) = self.skin_section(e, section)? else {
             return Ok(None);
         };
-        let mi = if bones.is_empty() {
-            None
-        } else {
-            c3::skinned_mesh_index(model, bones)
+        let s = self.info(e)?.sections[at].clone();
+        let data = self.data(e)?;
+        Ok(Some(Skin::read(span(&data, s.offset, s.offset + s.size))?))
+    }
+
+    /// The section with the shapes of GeoPalette `section`. Files with several models have them in
+    /// no fixed order, so there the shapes tell which model they are of: one of them is the model
+    /// as it is.
+    pub fn morph_section(&self, e: &Entry, section: usize) -> Result<Option<usize>> {
+        let data = self.data(e)?;
+        let fi = self.info(e)?;
+        let all = |f: &dyn Fn(&Section) -> bool| -> Vec<&Section> {
+            let mut out: Vec<&Section> = Vec::new();
+            for s in fi.sections.iter().filter(|s| f(s)) {
+                // some files list a section more than once
+                if out.iter().all(|o| o.offset != s.offset) {
+                    out.push(s);
+                }
+            }
+            out
         };
-        Ok(Some(match mi {
-            Some(i) => anim::fill_weight_gaps(&sk, &model.meshes[i].positions),
-            None => sk.weights.clone(),
-        }))
+        let models = all(&|s| s.kind == "geopalette");
+        let shapes = all(&|s| s.kind == "unknown" && morph::is_morph(&data, s.offset));
+        if models.len() == 1 || shapes.is_empty() {
+            return Ok(shapes.first().map(|s| s.index));
+        }
+        let bytes = |s: &Section| span(&data, s.offset, s.offset + s.size);
+        let mut open: Vec<Option<Morph>> =
+            shapes.iter().map(|s| Morph::read(bytes(s)).ok()).collect();
+        if open.iter().any(Option::is_none) {
+            return Err(anyhow!("shapes of a kind that no known model has"));
+        }
+        let own = fi.sections[section].offset;
+        // the models that are none of the shapes, with those they have points for
+        let mut unclear: Vec<(usize, Vec<usize>)> = Vec::new();
+        for m in models {
+            let p = Palette::read(bytes(m)).ok();
+            let fit = |i: &usize| match (&open[*i], &p) {
+                (Some(s), Some(p)) => s.fit(p),
+                (Some(_), None) => Fit::Maybe,
+                _ => Fit::No,
+            };
+            let found = (0..shapes.len()).find(|i| fit(i) == Fit::Same);
+            if let Some(i) = found {
+                if m.offset == own {
+                    return Ok(Some(shapes[i].index));
+                }
+                open[i] = None;
+            } else {
+                let maybe = (0..shapes.len()).filter(|i| fit(i) == Fit::Maybe);
+                unclear.push((m.offset, maybe.collect()));
+            }
+        }
+        for (_, maybe) in &mut unclear {
+            maybe.retain(|&i| open[i].is_some());
+        }
+        let mine = unclear.iter().find(|m| m.0 == own).map(|m| &m.1[..]);
+        match mine.unwrap_or_default() {
+            [] => Ok(None),
+            [i] if unclear.iter().filter(|m| m.1.contains(i)).count() == 1 => {
+                Ok(Some(shapes[*i].index))
+            }
+            _ => Err(anyhow!(
+                "which of the shapes in this file are its own is not known"
+            )),
+        }
+    }
+
+    /// The shapes of GeoPalette `section`.
+    pub fn morph(&self, e: &Entry, section: usize) -> Result<Option<Morph>> {
+        let Some(at) = self.morph_section(e, section)? else {
+            return Ok(None);
+        };
+        let s = self.info(e)?.sections[at].clone();
+        let data = self.data(e)?;
+        Ok(Some(Morph::read(span(&data, s.offset, s.offset + s.size))?))
+    }
+
+    /// How the points of the model `m` move, which is GeoPalette `section`.
+    fn moves(&self, e: &Entry, section: usize, m: &Model) -> Result<Moves> {
+        let mut out = Moves {
+            skin: self.skin_weights(e, section)?.unwrap_or_default(),
+            ..Moves::default()
+        };
+        let s = self.info(e)?.sections[section].clone();
+        let data = self.data(e)?;
+        // the shapes of a few props are of kinds that aren't known
+        let (Ok(Some(all)), Ok(p)) = (
+            self.morph(e, section),
+            Palette::read(span(&data, s.offset, s.offset + s.size)),
+        ) else {
+            return Ok(out);
+        };
+        for moved in &all.moved {
+            let Target::Points(object) = moved.target else {
+                continue;
+            };
+            let at = usize::from(object);
+            let (Some(o), Some(mesh)) = (p.objects.get(at), m.meshes.get(at)) else {
+                continue;
+            };
+            let scale = f64::from(1u32 << (o.positions.format & 0xF));
+            let mut shapes = Shapes {
+                normals: moved.width == 6,
+                ..Shapes::default()
+            };
+            for &i in moved.values.keys() {
+                let i = usize::from(i);
+                let (Some(rest), Some(normal)) = (
+                    mesh.positions.get(i),
+                    mesh.normals
+                        .get(i)
+                        .or((moved.width == 3).then_some(&[0.0; 3])),
+                ) else {
+                    continue;
+                };
+                let offsets = (0..all.shapes).filter_map(|shape| {
+                    let v = moved.at(i, shape)?;
+                    let from = |k: usize, rest: &[f64; 3]| {
+                        std::array::from_fn(|c| match v.get(k + c) {
+                            Some(&v) => f64::from(v) / scale - rest[c],
+                            None => 0.0,
+                        })
+                    };
+                    Some([from(0, rest), from(3, normal)])
+                });
+                shapes.points.insert(i, offsets.collect());
+            }
+            // the first shape nearly always is the model itself
+            let still = |v: &Vec<[[f64; 3]; 2]>| v[0].iter().flatten().all(|&v| v == 0.0);
+            let first = usize::from(shapes.points.values().all(still));
+            shapes.numbers = (first..all.shapes).collect();
+            shapes
+                .points
+                .values_mut()
+                .for_each(|v| drop(v.drain(..first)));
+            if !shapes.numbers.is_empty() {
+                out.shapes.insert(at, shapes);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The bone weights of the body mesh in GeoPalette `section`.
+    pub fn skin_weights(&self, e: &Entry, section: usize) -> Result<Option<SkinWeights>> {
+        Ok(self.skin(e, section)?.map(|s| skin::four(&s.weights())))
     }
 
     /// Animation banks usable with this entry's skeleton: ANIM sections in the
@@ -1145,8 +1254,17 @@ impl Store {
         Ok((m, pngs, modes, bones))
     }
 
+    /// The options for a file that other programs open: a model that bends always has its skeleton.
+    fn with_skeleton(&self, e: &Entry, section: usize, opts: &ModelOpts) -> Result<ModelOpts> {
+        Ok(ModelOpts {
+            rig: opts.rig || self.skin_section(e, section)?.is_some(),
+            ..opts.clone()
+        })
+    }
+
     /// Binary glTF of one section (Python `glb`), cached.
     pub fn glb(&self, e: &Entry, section: usize, opts: &ModelOpts) -> Result<Arc<Vec<u8>>> {
+        let opts = &self.with_skeleton(e, section, opts)?;
         let bank_keys = self.own_banks(e, section, &opts.bank_keys)?;
         let key = (
             e.id,
@@ -1160,6 +1278,7 @@ impl Store {
             return Ok(g);
         }
         let (m, pngs, modes, bones) = self.export_model(e, section, opts)?;
+        let moves = self.moves(e, section, &m)?;
         let g = if !bones.is_empty() {
             let mut owned: Vec<(String, anim::Bank, String)> = Vec::new();
             for k in &bank_keys {
@@ -1175,10 +1294,9 @@ impl Store {
                     key: Some(Value::String(k.clone())),
                 })
                 .collect();
-            let sw = self.skin_weights(e, &m, &bones, Some(section))?;
-            gltf::to_glb(&m, &pngs.to_map(), &bones, sw.as_ref(), &banks, &modes)
+            gltf::to_glb(&m, &pngs.to_map(), &bones, &moves, &banks, &modes)
         } else {
-            gltf::to_glb(&m, &pngs.to_map(), &[], None, &[], &modes)
+            gltf::to_glb(&m, &pngs.to_map(), &[], &moves, &[], &modes)
         };
         let g = Arc::new(g);
         lock(&self.models.glb).put(key, g.clone());
@@ -1194,6 +1312,7 @@ impl Store {
         stem: &str,
         opts: &ModelOpts,
     ) -> Result<(String, Pngs)> {
+        let opts = &self.with_skeleton(e, section, opts)?;
         let bank_keys = self.own_banks(e, section, &opts.bank_keys)?;
         let (m, pngs, _modes, bones) = self.export_model(e, section, opts)?;
         let names = tex_names(&pngs, stem);
@@ -1212,7 +1331,7 @@ impl Store {
                     key: None,
                 })
                 .collect();
-            let sw = self.skin_weights(e, &m, &bones, Some(section))?;
+            let sw = self.skin_weights(e, section)?;
             dae::to_dae(&m, &names, &bones, sw.as_ref(), &banks)
         } else {
             dae::to_dae(&m, &names, &[], None, &[])
@@ -1346,7 +1465,14 @@ impl Store {
             return Ok(g);
         }
         let (m, pngs, modes) = self.scene_model(e)?;
-        let g = Arc::new(gltf::to_glb(&m, &pngs.to_map(), &[], None, &[], &modes));
+        let g = Arc::new(gltf::to_glb(
+            &m,
+            &pngs.to_map(),
+            &[],
+            &Moves::default(),
+            &[],
+            &modes,
+        ));
         lock(&self.models.glb).put(key, g.clone());
         Ok(g)
     }

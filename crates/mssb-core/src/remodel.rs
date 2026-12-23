@@ -13,7 +13,10 @@ use crate::c3::{invert, mul, unit, xform, Mat4};
 use crate::geo::Palette;
 use crate::glb::{Material, Part, PlacedMesh, Scene};
 use crate::image::{read_png, resize};
-use crate::surface::{build, color, emptied, surfaces, Corner, Look, Surface};
+use crate::morph::Morph;
+use crate::rigged::{at_rest, Bones, Motions, Rig};
+use crate::skin::Skin;
+use crate::surface::{color, emptied, surfaces, Corner, Look, Surface};
 
 /// What a new model may have that the old one doesn't, and the reverse. An `Err` holds the
 /// reason why not.
@@ -53,15 +56,24 @@ pub struct Picture {
 #[derive(Debug, Clone)]
 pub struct Remodel {
     pub palette: Palette,
+    pub skin: Option<Skin>,
+    pub morph: Option<Morph>,
     pub pictures: Vec<Picture>,
     /// What the user should know about how the file was read.
     pub notes: Vec<String>,
 }
 
-/// `old` with the meshes of `new`. `export` is the export of `old`, with its skeleton.
+/// `old` with the meshes of `new`. `rig` is what moves the points of `old`, and `export` is
+/// the export of `old`, with its skeleton.
 ///
 /// Objects of `old` that the export leaves out, because they draw nothing, stay as they are.
-pub fn replace(old: &Palette, export: &Scene, new: &Scene, rules: &Rules) -> Result<Remodel> {
+pub fn replace(
+    old: &Palette,
+    rig: &Rig,
+    export: &Scene,
+    new: &Scene,
+    rules: &Rules,
+) -> Result<Remodel> {
     let mut out = old.clone();
     let mut notes = Vec::new();
     // the export lists the meshes in the model's order, and its nodes in the skeleton's
@@ -85,11 +97,35 @@ pub fn replace(old: &Palette, export: &Scene, new: &Scene, rules: &Rules) -> Res
         }
     }
 
+    // a character's body, which takes everything that bends
+    let body = places.iter().position(|(_, p)| p.skeleton.is_some());
+    let bones = body
+        .and_then(|b| export.skeletons.get(places[b].1.skeleton?))
+        .map(|joints| Bones { joints });
+    let materials = places.iter().map(|(i, p)| {
+        let names = p.parts.iter().map(|p| p.material.as_deref());
+        let names = names.map(Option::unwrap_or_default);
+        (*i, names.zip(&taken[*i]).collect())
+    });
+    let mut motions = Motions::new(rig, &old.objects, materials);
+
     // which part each mesh of the file goes to
     let mut hosts: Vec<usize> = Vec::new();
     for m in &new.meshes {
+        if let (Some(body), true) = (body, m.skeleton.is_some()) {
+            hosts.push(body);
+            continue;
+        }
         if let Some(own) = places.iter().position(|(_, p)| same_mesh(p, m)) {
             hosts.push(own);
+            continue;
+        }
+        if let Some(body) = body {
+            notes.push(format!(
+                "{} is new, and became a piece of the body.",
+                m.node
+            ));
+            hosts.push(body);
             continue;
         }
         if let Err(why) = &rules.new_parts {
@@ -112,6 +148,8 @@ pub fn replace(old: &Palette, export: &Scene, new: &Scene, rules: &Rules) -> Res
     let mut fresh = Fresh::default();
     let mut colorless = false;
     let mut repainted: Vec<&str> = Vec::new();
+    let mut skin = None;
+    let mut loose = 0;
     for (at, (i, place)) in places.iter().enumerate() {
         let object = &old.objects[*i];
         let to_own = invert(&place.world);
@@ -137,12 +175,31 @@ pub fn replace(old: &Palette, export: &Scene, new: &Scene, rules: &Rules) -> Res
             // A bone that hides its part has no size, and no way back. All there is to go by then
             // is where the part is on its bone, which a 3D program may have lost too.
             let flat = |m: &Mat4| determinant(m).abs() < 1e-9;
+            let world = match &bones {
+                Some(b) => b.sized(m, new),
+                None => m.world,
+            };
             let matrix = match (flat(&place.world), flat(&m.own)) {
-                (false, _) => mul(&to_own, &m.world),
+                (false, _) => mul(&to_own, &world),
                 (true, false) => m.own,
                 (true, true) => place.own,
             };
+            // what a skeleton bends goes where its bones are, wherever its node is
+            let joints = m.skeleton.and_then(|s| new.skeletons.get(s));
+            let matrix = match joints.and_then(|j| at_rest(j)) {
+                Some(place) if body == Some(at) => mul(&to_own, &place),
+                _ => matrix,
+            };
+            let bound = match &bones {
+                Some(b) if body == Some(at) => Some(b.bind(m, joints, &matrix, &mut notes)?),
+                _ => None,
+            };
             for p in m.parts.iter().filter(|p| !p.triangles.is_empty()) {
+                let (weights, ways) = match &bound {
+                    Some(b) => b.points(p, &matrix, &mut loose)?,
+                    None => Default::default(),
+                };
+                let mut tags = [motions.points(p, &matrix, &ways, weights), Vec::new()];
                 let material = p.material.as_deref().unwrap_or("without a name");
                 let known = [material, plain(material)];
                 let known = known
@@ -184,7 +241,7 @@ pub fn replace(old: &Palette, export: &Scene, new: &Scene, rules: &Rules) -> Res
                     } else if made.set < p.coords.len() {
                         p.coords.swap(0, made.set);
                     }
-                    let triangles = triangles(&p, &matrix, &look, plain_color)
+                    let triangles = triangles(&p, &matrix, &look, plain_color, &ways, &tags)
                         .with_context(|| format!("the material {material} of {}", m.node))?;
                     // solid ones are there before anything is laid over them or seen through
                     let at = if made.clear { usize::MAX } else { 0 };
@@ -202,7 +259,8 @@ pub fn replace(old: &Palette, export: &Scene, new: &Scene, rules: &Rules) -> Res
                 {
                     repainted.push(material);
                 }
-                let triangles = triangles(p, &matrix, look, plain_color)
+                tags[1] = motions.coords(p, material);
+                let triangles = triangles(p, &matrix, look, plain_color, &ways, &tags)
                     .with_context(|| format!("the material {material} of {}", m.node))?;
                 // where the object had this material, or else last
                 let code = look_code(material);
@@ -213,6 +271,11 @@ pub fn replace(old: &Palette, export: &Scene, new: &Scene, rules: &Rules) -> Res
             }
         }
         if all.is_empty() {
+            ensure!(
+                body != Some(at),
+                "the file has nothing that bends with the skeleton, and the model needs a body. \
+                 Check that Skinning is on in the glTF export"
+            );
             if let Err(why) = &rules.missing_parts {
                 bail!(
                     "the file has no {}, which the model needs: {why}",
@@ -232,9 +295,20 @@ pub fn replace(old: &Palette, export: &Scene, new: &Scene, rules: &Rules) -> Res
             .into_iter()
             .map(|(_, look, triangles)| Surface { look, triangles })
             .collect();
-        out.objects[*i] =
-            build(object, &all).with_context(|| format!("the part {}", place.name))?;
+        let (object, bent) = motions
+            .build(*i, object, &all)
+            .with_context(|| format!("the part {}", place.name))?;
+        out.objects[*i] = object;
+        skin = skin.or(bent);
     }
+    if loose > 0 {
+        notes.push(format!(
+            "{loose} points have no bone, and now move with the first one, {}. Give them a vertex \
+             group.",
+            bones.as_ref().map_or("", |b| &b.joints[0].name)
+        ));
+    }
+    let morph = motions.finish(rig, &out.objects, &mut notes);
     ensure!(
         out.objects.iter().any(|o| !o.states.is_empty()),
         "the file has nothing to draw"
@@ -263,6 +337,8 @@ pub fn replace(old: &Palette, export: &Scene, new: &Scene, rules: &Rules) -> Res
     }
     Ok(Remodel {
         palette: out,
+        skin,
+        morph,
         pictures: fresh.pictures,
         notes,
     })
@@ -453,7 +529,7 @@ fn look_code(name: &str) -> Option<&str> {
 }
 
 /// A name without the number that Blender adds to a second thing of that name.
-fn plain(name: &str) -> &str {
+pub(crate) fn plain(name: &str) -> &str {
     match name.rsplit_once('.') {
         Some((stem, n)) if n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()) => stem,
         _ => name,
@@ -464,7 +540,7 @@ fn same_mesh(old: &PlacedMesh, new: &PlacedMesh) -> bool {
     old.name == new.node || old.name == plain(&new.node) || old.name == plain(&new.name)
 }
 
-fn determinant(m: &Mat4) -> f64 {
+pub(crate) fn determinant(m: &Mat4) -> f64 {
     m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
         - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
@@ -518,12 +594,28 @@ fn flat_normals(p: &Part) -> Vec<[f32; 3]> {
     out
 }
 
-/// The triangles of a part in the space of the object it goes to.
+/// What takes the normals of a surface that goes through `m`. They go through the inverse the
+/// other way round, which keeps them upright on a surface that is stretched.
+pub(crate) fn upright(m: &Mat4) -> Mat4 {
+    let back = invert(m);
+    let mut out = *m;
+    for (r, row) in out.iter_mut().enumerate() {
+        for (c, v) in row.iter_mut().enumerate() {
+            *v = back[c][r];
+        }
+    }
+    out
+}
+
+/// The triangles of a part in the space of the object it goes to: through `matrix`, or each
+/// point its own way.
 fn triangles(
     p: &Part,
     matrix: &Mat4,
     look: &Look,
     plain_color: Option<[f32; 4]>,
+    ways: &[Mat4],
+    tags: &[Vec<usize>; 2],
 ) -> Result<Vec<[Corner; 3]>> {
     let sets = look.sets();
     ensure!(
@@ -531,15 +623,7 @@ fn triangles(
         "needs {sets} UV map{}, and has too few",
         if sets == 1 { "" } else { "s" }
     );
-    // normals go through the inverse the other way round, which keeps them upright on a surface
-    // that is stretched
-    let back = invert(matrix);
-    let mut upright = *matrix;
-    for (r, row) in upright.iter_mut().enumerate() {
-        for (c, v) in row.iter_mut().enumerate() {
-            *v = back[c][r];
-        }
-    }
+    let all_up = upright(matrix);
     let narrow = |v: [f64; 3]| v.map(|c| c as f32);
     let wide = |v: [f32; 3]| v.map(f64::from);
     let flat = match p.normals.is_empty() {
@@ -553,11 +637,15 @@ fn triangles(
             for (to, from) in coords.iter_mut().zip(&p.coords).take(sets) {
                 *to = from.get(i).copied();
             }
+            let way = ways.get(i);
+            let at = xform(way.unwrap_or(matrix), wide(p.positions[i]), 1.0);
+            let up = way.map_or(all_up, upright);
             Corner {
-                position: narrow(xform(matrix, wide(p.positions[i]), 1.0)),
+                tags: [0, 1].map(|k: usize| tags[k].get(i).copied().unwrap_or(0)),
+                position: narrow(at),
                 normal: normals
                     .get(i)
-                    .map(|&n| narrow(unit(xform(&upright, wide(n), 0.0)))),
+                    .map(|&n| narrow(unit(xform(&up, wide(n), 0.0)))),
                 color: p.colors.get(i).copied().or(plain_color),
                 coords,
             }
@@ -576,14 +664,20 @@ fn triangles(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
-    use crate::c3::{parse_geopalette, Model};
+    use crate::c3::{parse_geopalette, Model, IDENTITY};
     use crate::geo::{Array, Coords, Name, Object};
-    use crate::gltf::to_glb;
+    use crate::glb::{Joint, Shape};
+    use crate::gltf::{to_glb, Moves};
+    use crate::morph::{Moved, Target};
+    use crate::surface::build;
 
     /// A lit object of two materials: a floor of two triangles, and one triangle above it.
     fn model() -> Palette {
         let corner = |p: [f32; 3], shade: f32| Corner {
+            tags: [0; 2],
             position: p,
             normal: Some([0.0, 0.0, 1.0]),
             color: Some([shade, 1.0, 1.0, 1.0]),
@@ -642,7 +736,7 @@ mod tests {
     fn export(p: &Palette) -> (Model, Vec<u8>) {
         let m = parse_geopalette(&p.write().unwrap(), 0).unwrap().unwrap();
         let none = HashMap::new();
-        let glb = to_glb(&m, &none, &[], None, &[], &HashMap::new());
+        let glb = to_glb(&m, &none, &[], &Moves::default(), &[], &HashMap::new());
         (m, glb)
     }
 
@@ -661,7 +755,8 @@ mod tests {
                 let mut t: Vec<String> = s
                     .triangles
                     .iter()
-                    .map(|&t| {
+                    .map(|t| {
+                        let t = t.map(|c| Corner { tags: [0; 2], ..c });
                         let first = (0..3).min_by_key(|&i| format!("{:?}", t[i])).unwrap();
                         format!("{:?}", [0, 1, 2].map(|i| t[(first + i) % 3]))
                     })
@@ -673,7 +768,7 @@ mod tests {
         };
         assert_eq!(
             shape(
-                &replace(&old, &scene, &scene, &Rules::strict())
+                &replace(&old, &Rig::default(), &scene, &scene, &Rules::strict())
                     .unwrap()
                     .palette
             ),
@@ -689,12 +784,12 @@ mod tests {
             p[2] += 40.0;
         }
         let none = HashMap::new();
-        let glb = to_glb(&m, &none, &[], None, &[], &HashMap::new());
+        let glb = to_glb(&m, &none, &[], &Moves::default(), &[], &HashMap::new());
         let export = Scene::read(&export(&old).1).unwrap();
         let mut scene = Scene::read(&glb).unwrap();
         scene.meshes[0].node = "floor.001".into();
         scene.meshes[0].world[0][0] = -1.0; // mirrored
-        let new = replace(&old, &export, &scene, &Rules::strict())
+        let new = replace(&old, &Rig::default(), &export, &scene, &Rules::strict())
             .unwrap()
             .palette;
         let o = &new.objects[0];
@@ -719,7 +814,7 @@ mod tests {
             change(&mut scene);
             format!(
                 "{:#}",
-                replace(&old, &export, &scene, &Rules::strict()).unwrap_err()
+                replace(&old, &Rig::default(), &export, &scene, &Rules::strict()).unwrap_err()
             )
         };
         let e = fails(&|s| s.meshes[0].parts[0].material = Some("Material".into()));
@@ -764,7 +859,7 @@ mod tests {
             p.material = Some("grass".into());
             p.material_index = Some(0);
         }
-        let new = replace(&old, &export, &scene, &rules).unwrap();
+        let new = replace(&old, &Rig::default(), &export, &scene, &rules).unwrap();
         let all = surfaces(&new.palette.objects[0]).unwrap();
         assert_eq!(all.iter().map(|s| s.triangles.len()).sum::<usize>(), 3);
         assert_eq!(all[0].look.textures, [(0, 0x1111_0007)]);
@@ -778,7 +873,7 @@ mod tests {
             new_materials: Err("its textures are in another file".into()),
             ..rules
         };
-        let e = replace(&old, &export, &scene, &strict).unwrap_err();
+        let e = replace(&old, &Rig::default(), &export, &scene, &strict).unwrap_err();
         assert!(format!("{e:#}").contains("in another file"), "{e:#}");
     }
 
@@ -788,7 +883,166 @@ mod tests {
         let export = Scene::read(&export(&old).1).unwrap();
         let mut scene = export.clone();
         scene.meshes[0].parts[0].colors.clear();
-        let new = replace(&old, &export, &scene, &Rules::strict()).unwrap();
+        let new = replace(&old, &Rig::default(), &export, &scene, &Rules::strict()).unwrap();
         assert!(new.notes[0].contains("Vertex Color"), "{:?}", new.notes);
+    }
+
+    /// `model` on a skeleton of two bones, with a shape that lifts its first point.
+    fn rigged() -> (Palette, Rig, Scene) {
+        let mut old = model();
+        // a body has its normals beside its points
+        let mut like = old.objects[0].clone();
+        (like.interleaved, like.positions.width) = (true, 6);
+        like.normals = None;
+        old.objects[0] = build(&like, &surfaces(&old.objects[0]).unwrap()).unwrap();
+        let mut scene = Scene::read(&export(&old).1).unwrap();
+        let joint = |name: &str, above: &[&str], up: f64| {
+            let mut world = IDENTITY;
+            world[1][3] = up;
+            Joint {
+                name: name.into(),
+                above: above.iter().map(|a| a.to_string()).collect(),
+                to_bone: invert(&world),
+                world,
+            }
+        };
+        scene.skeletons = vec![vec![joint("hips", &[], 0.0), joint("arm", &["hips"], 2.0)]];
+        let m = &mut scene.meshes[0];
+        m.skeleton = Some(0);
+        for p in &mut m.parts {
+            let bone = |p: &[f32; 3]| vec![(usize::from(p[1] > 1.0), 1.0)];
+            p.weights = p.positions.iter().map(bone).collect();
+            let up = |p: &[f32; 3]| [0.0, 0.0, if p[0] + p[1] == 0.0 { 1.0 } else { 0.0 }];
+            p.shapes = vec![Shape {
+                name: "shape 1".into(),
+                positions: p.positions.iter().map(up).collect(),
+                normals: Vec::new(),
+            }];
+        }
+        let moved = Moved {
+            target: Target::Points(0),
+            width: 3,
+            sudden: false,
+            values: BTreeMap::new(),
+        };
+        let morph = Some(Morph {
+            shapes: 2,
+            moved: vec![moved],
+        });
+        (old, Rig { skin: None, morph }, scene)
+    }
+
+    /// A point with its bones and their weights.
+    type Boned = ([f32; 3], Vec<(u16, u16)>);
+
+    /// Each different point with its bones.
+    fn bones(r: &Remodel) -> Vec<Boned> {
+        let weights = r.skin.as_ref().unwrap().weights();
+        let all = surfaces(&r.palette.objects[0]).unwrap();
+        let corners = all.iter().flat_map(|s| s.triangles.iter().flatten());
+        let mut out: Vec<_> = corners
+            .map(|c| (c.position, weights[&c.tags[0]].clone()))
+            .collect();
+        out.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        out.dedup();
+        out
+    }
+
+    #[test]
+    fn a_body_keeps_its_bones_and_shapes() {
+        let (old, rig, scene) = rigged();
+        let new = replace(&old, &rig, &scene, &scene, &Rules::strict()).unwrap();
+        assert!(new.notes.is_empty(), "{:?}", new.notes);
+        assert!(new.palette.objects[0].interleaved);
+        let all = bones(&new);
+        assert_eq!(all.len(), 7);
+        for (p, w) in &all {
+            assert_eq!(w[..], [(u16::from(p[1] > 1.0), 256)], "{p:?}");
+        }
+        let morph = new.morph.unwrap();
+        let points: Vec<_> = morph.moved.iter().filter(|m| m.width == 6).collect();
+        assert_eq!((morph.shapes, points[0].values.len()), (2, 2));
+        let scale = 1 << (new.palette.objects[0].positions.format & 0xF);
+        for v in points[0].values.values() {
+            assert_eq!(v[6 + 2] - v[2], scale);
+        }
+    }
+
+    #[test]
+    fn a_turned_skeleton_is_the_same_skeleton() {
+        let (old, rig, scene) = rigged();
+        let mut turned = scene.clone();
+        // as Blender does it: the turn of the node above goes into the mesh and the bones
+        let flip = |m: &Mat4| {
+            let mut m = *m;
+            (1..3).for_each(|r| m[r].iter_mut().for_each(|v| *v = -*v));
+            m
+        };
+        for j in &mut turned.skeletons[0] {
+            j.to_bone = invert(&flip(&invert(&j.to_bone)));
+        }
+        for p in &mut turned.meshes[0].parts {
+            let shapes = p.shapes.iter_mut().flat_map(|s| s.positions.iter_mut());
+            for v in p.positions.iter_mut().chain(&mut p.normals).chain(shapes) {
+                (v[1], v[2]) = (-v[1], -v[2]);
+            }
+        }
+        let new = replace(&old, &rig, &scene, &turned, &Rules::strict()).unwrap();
+        assert!(new.notes.is_empty(), "{:?}", new.notes);
+        let was = replace(&old, &rig, &scene, &scene, &Rules::strict()).unwrap();
+        assert_eq!(bones(&new), bones(&was));
+        assert_eq!(new.morph, was.morph);
+    }
+
+    #[test]
+    fn other_skeletons_are_fitted_to_the_games() {
+        let (old, rig, scene) = rigged();
+        let change = |f: &dyn Fn(&mut Scene)| {
+            let mut s = scene.clone();
+            f(&mut s);
+            replace(&old, &rig, &scene, &s, &Rules::strict())
+        };
+        let hips = |r: &Remodel| bones(r).iter().all(|(_, w)| w[..] == [(0, 256)]);
+
+        // a bone the game doesn't have
+        let new = change(&|s| s.skeletons[0][1].name = "tail".into()).unwrap();
+        assert!(
+            hips(&new) && new.notes[0].contains("tail to hips"),
+            "{:?}",
+            new.notes
+        );
+
+        // a bone in another place takes its points along
+        let new = change(&|s| {
+            let arm = &mut s.skeletons[0][1];
+            arm.world[1][3] = 3.0;
+            arm.to_bone = invert(&arm.world);
+        })
+        .unwrap();
+        assert!(
+            new.notes[0].contains("not where the game has them"),
+            "{:?}",
+            new.notes
+        );
+        assert!(bones(&new).iter().any(|(p, _)| p[1] == 1.5));
+
+        let new = change(&|s| s.meshes[0].parts[0].weights.clear()).unwrap();
+        assert!(new.notes[0].contains("have no bone"), "{:?}", new.notes);
+
+        let new = change(&|s| s.meshes[0].parts.iter_mut().for_each(|p| p.shapes.clear()));
+        let new = new.unwrap();
+        assert!(new.notes[0].contains("no shape keys"), "{:?}", new.notes);
+        assert_eq!(new.morph.unwrap().shapes, 2);
+
+        let why = |r: Result<Remodel>| format!("{:#}", r.unwrap_err());
+        let e = why(change(&|s| {
+            for j in &mut s.skeletons[0] {
+                j.name.insert(0, 'x');
+                j.above.clear();
+            }
+        }));
+        assert!(e.contains("other names than the game's"), "{e}");
+        let e = why(change(&|s| s.meshes[0].skeleton = None));
+        assert!(e.contains("moves with no bone"), "{e}");
     }
 }

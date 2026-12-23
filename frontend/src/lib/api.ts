@@ -171,7 +171,7 @@ export const api = {
   replace: (id: number, fd: FormData) => j<ReplaceResult>(`/api/entry/${id}/replace`, { method: 'POST', body: fd }),
   replaceTexture: (id: number, n: number, fd: FormData, resize = false) =>
     j<ReplaceResult & { texture: ReplacedTexture }>(`/api/entry/${id}/tex/${n}/replace${resize ? '?resize=1' : ''}`, { method: 'POST', body: fd }),
-  modelReplace: (id: number, sec: number) => j<{ why: string | null; stadium: boolean }>(`/api/entry/${id}/model/${sec}/replace`),
+  modelReplace: (id: number, sec: number) => j<{ why: string | null; stadium: boolean; skeleton: boolean; shapes: boolean }>(`/api/entry/${id}/model/${sec}/replace`),
   replaceModel: (id: number, sec: number, fd: FormData) =>
     j<ReplaceResult & { model: { triangles: number; textures: number; notes: string[] } }>(`/api/entry/${id}/model/${sec}/replace`, { method: 'POST', body: fd }),
   replaceCollision: (id: number, fd: FormData) =>

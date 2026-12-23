@@ -65,6 +65,9 @@ pub struct Corner {
     /// red, green, blue and alpha, 0 to 1
     pub color: Option<[f32; 4]>,
     pub coords: [Option<[f32; 2]>; 8],
+    /// What tells this corner's point, and its first texture coordinates, from others with the
+    /// same values: how they move. In an original, their numbers in its arrays.
+    pub tags: [usize; 2],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -200,7 +203,10 @@ fn corner(o: &Object, sizes: &[usize; ATTRIBUTES], vertex: &[u8]) -> Result<Corn
         at += size;
         let i = bytes.iter().fold(0, |v, &b| v << 8 | usize::from(b));
         match attribute {
-            POSITION => out.position = values(&o.positions, i)?,
+            POSITION => {
+                out.position = values(&o.positions, i)?;
+                out.tags[0] = i;
+            }
             NORMAL if o.interleaved => {
                 let both: [f32; 6] = values(&o.positions, i)?;
                 out.normal = Some([both[3], both[4], both[5]]);
@@ -220,6 +226,9 @@ fn corner(o: &Object, sizes: &[usize; ATTRIBUTES], vertex: &[u8]) -> Result<Corn
                     .get(set)
                     .context("a set of coordinates is missing")?;
                 out.coords[set] = Some(values(&coords.array, i)?);
+                if set == 0 {
+                    out.tags[1] = i;
+                }
             }
         }
     }
@@ -249,7 +258,9 @@ fn split<T: Copy>(shape: u8, c: &[T], out: &mut Vec<[T; 3]>) {
 struct Pool<const N: usize> {
     format: u8,
     data: Vec<u8>,
-    known: HashMap<[u8; 24], usize>,
+    known: HashMap<([u8; 24], usize), usize>,
+    /// each value's tag
+    tags: Vec<usize>,
 }
 
 impl<const N: usize> Pool<N> {
@@ -258,21 +269,23 @@ impl<const N: usize> Pool<N> {
             format,
             data: Vec::new(),
             known: HashMap::new(),
+            tags: Vec::new(),
         }
     }
 
-    fn put(&mut self, bytes: &[u8]) -> usize {
+    fn put(&mut self, bytes: &[u8], tag: usize) -> usize {
         let mut key = [0; 24];
         key[..bytes.len()].copy_from_slice(bytes);
         let next = self.known.len();
-        *self.known.entry(key).or_insert_with(|| {
+        *self.known.entry((key, tag)).or_insert_with(|| {
             self.data.extend(bytes);
+            self.tags.push(tag);
             next
         })
     }
 
     /// The number of `v` in the pool's format.
-    fn add(&mut self, v: [f32; N]) -> usize {
+    fn add(&mut self, v: [f32; N], tag: usize) -> usize {
         let scale = f32::from(1u16 << (self.format & 0xF));
         let mut bytes = Vec::with_capacity(4 * N);
         for c in v {
@@ -282,7 +295,7 @@ impl<const N: usize> Pool<N> {
                 _ => bytes.extend(((c * scale).round() as i16).to_be_bytes()),
             }
         }
-        self.put(&bytes)
+        self.put(&bytes, tag)
     }
 
     fn array(self, width: u8) -> Array {
@@ -337,19 +350,55 @@ pub fn emptied(like: &Object) -> Object {
     o
 }
 
+/// What to do with the numbers of an object's points, which its skin decides.
+type Arrange<'a> = &'a mut dyn FnMut(&Object, &[usize]) -> Result<Vec<Option<usize>>>;
+
+/// What the arrays of a new object belong to: the tag of each point and of each of the first
+/// texture coordinates. A gap in the points has none.
+#[derive(Debug, Default, PartialEq)]
+pub struct Tags {
+    pub points: Vec<Option<usize>>,
+    pub coords: Vec<usize>,
+}
+
 /// The object `like` with other surfaces, drawn in the order given. It keeps its name, its
 /// lighting and, where the new values fit, its number formats.
 pub fn build(like: &Object, surfaces: &[Surface]) -> Result<Object> {
+    Ok(build_tagged(like, surfaces, 0.0, None)?.0)
+}
+
+/// `build` for a model that moves. The points get a format for numbers up to `reach` at least.
+/// `arrange` is given the object with only its points, and their tags, and returns the number of
+/// the point that goes to each place, or None for a gap.
+pub fn build_tagged(
+    like: &Object,
+    surfaces: &[Surface],
+    reach: f32,
+    arrange: Option<Arrange>,
+) -> Result<(Object, Tags)> {
     let corners = || surfaces.iter().flat_map(|s| s.triangles.iter().flatten());
     ensure!(corners().next().is_some(), "there is nothing to draw");
     let lit = like.ambient.is_some();
     let colored = corners().any(|c| c.color.is_some());
     let clear = corners().any(|c| c.color.is_some_and(|c| c[3] < 1.0));
 
-    let mut far = most(corners().flat_map(|c| c.position));
+    let mut far = most(corners().flat_map(|c| c.position)).max(reach);
     if like.interleaved {
         // its normals have the same format
         far = far.max(most(corners().flat_map(|c| c.normal.unwrap_or_default())));
+        // and its points go farther out in motion, so a larger body needs as much room for that
+        let scale = f32::from(1u16 << (like.positions.format & 0xF));
+        let was = like
+            .positions
+            .data
+            .chunks(12)
+            .flat_map(|p| p.as_chunks::<2>().0.iter().take(3));
+        let was = was.fold(0.0, |most: f32, v| {
+            most.max(f32::from(i16::from_be_bytes([v[0], v[1]]).unsigned_abs()))
+        });
+        if was > 0.0 && far > 1.05 * was / scale {
+            far *= (f32::from(i16::MAX) / was).min(4.0);
+        }
     }
     let mut points = Pool::<3>::new(fitting(like.positions.format, far)?);
     let mut skinned = Pool::<6>::new(points.format);
@@ -380,12 +429,12 @@ pub fn build(like: &Object, surfaces: &[Surface]) -> Result<Object> {
             let normal = || c.normal.context("a surface has no normals");
             if like.interleaved {
                 let (p, n) = (c.position, normal()?);
-                out[POSITION] = skinned.add([p[0], p[1], p[2], n[0], n[1], n[2]]);
+                out[POSITION] = skinned.add([p[0], p[1], p[2], n[0], n[1], n[2]], c.tags[0]);
                 out[NORMAL] = out[POSITION];
             } else {
-                out[POSITION] = points.add(c.position);
+                out[POSITION] = points.add(c.position, c.tags[0]);
                 if lit {
-                    out[NORMAL] = normals.add(normal()?);
+                    out[NORMAL] = normals.add(normal()?, 0);
                 }
             }
             if colored {
@@ -396,7 +445,7 @@ pub fn build(like: &Object, surfaces: &[Surface]) -> Result<Object> {
                 } else {
                     part(c[0], 31.0) << 11 | part(c[1], 63.0) << 5 | part(c[2], 31.0)
                 };
-                out[COLOR] = colors.put(&v.to_be_bytes());
+                out[COLOR] = colors.put(&v.to_be_bytes(), 0);
             }
             for (channel, pool) in coords.iter_mut().enumerate().take(s.look.textures.len()) {
                 let at = match c.coords[channel] {
@@ -404,7 +453,8 @@ pub fn build(like: &Object, surfaces: &[Surface]) -> Result<Object> {
                     None if channel < sets => bail!("a surface has no texture coordinates"),
                     _ => [0.0; 2],
                 };
-                out[COORDS + channel] = pool.add(at);
+                let tag = if channel == 0 { c.tags[1] } else { 0 };
+                out[COORDS + channel] = pool.add(at, tag);
             }
             Ok(out)
         };
@@ -420,11 +470,43 @@ pub fn build(like: &Object, surfaces: &[Surface]) -> Result<Object> {
         indexed.push(triangles);
     }
 
-    let positions = if like.interleaved {
-        skinned.array(6)
-    } else {
-        points.array(3)
+    let mut tags = Tags {
+        coords: coords.first().map_or(Vec::new(), |c| c.tags.clone()),
+        ..Tags::default()
     };
+    let (mut positions, point_tags) = if like.interleaved {
+        let tags = std::mem::take(&mut skinned.tags);
+        (skinned.array(6), tags)
+    } else {
+        let tags = std::mem::take(&mut points.tags);
+        (points.array(3), tags)
+    };
+    match arrange {
+        Some(arrange) => {
+            let mut only = emptied(like);
+            only.positions = positions.clone();
+            let order = arrange(&only, &point_tags)?;
+            let mut to = vec![0; point_tags.len()];
+            positions.data = vec![0; order.len() * positions.stride];
+            let places = positions.data.chunks_exact_mut(positions.stride);
+            for ((new, old), place) in order.iter().enumerate().zip(places) {
+                if let Some(old) = *old {
+                    to[old] = new;
+                    place.copy_from_slice(
+                        &only.positions.data[old * only.positions.stride..][..place.len()],
+                    );
+                }
+            }
+            for c in indexed.iter_mut().flatten().flatten() {
+                c[POSITION] = to[c[POSITION]];
+                if like.interleaved {
+                    c[NORMAL] = c[POSITION];
+                }
+            }
+            tags.points = order.iter().map(|i| Some(point_tags[(*i)?])).collect();
+        }
+        None => tags.points = point_tags.into_iter().map(Some).collect(),
+    }
     let normals = (lit && !like.interleaved).then(|| normals.array(3));
     let colors = match colored {
         true => Some(colors.array(color_format.1)),
@@ -518,7 +600,7 @@ pub fn build(like: &Object, surfaces: &[Surface]) -> Result<Object> {
         }
     }
     ensure!(!states.is_empty(), "every triangle is flat");
-    Ok(Object {
+    let object = Object {
         name: like.name.clone(),
         bounds,
         corners: Vec::new(),
@@ -529,7 +611,8 @@ pub fn build(like: &Object, surfaces: &[Surface]) -> Result<Object> {
         normals,
         ambient: like.ambient,
         states,
-    })
+    };
+    Ok((object, tags))
 }
 
 /// The drawing commands for `triangles`: strips, then what is left over as single triangles.

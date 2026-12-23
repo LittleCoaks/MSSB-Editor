@@ -5,7 +5,7 @@
   // Replaces the model that the viewer shows with a glTF file.
   let { id, section, copies = [], onchanged }: { id: number; section: number; copies?: number[]; onchanged: () => Promise<void> } = $props()
 
-  let info = $state<{ why: string | null; stadium: boolean } | null>(null)
+  let info = $state<{ why: string | null; stadium: boolean; skeleton: boolean; shapes: boolean } | null>(null)
   let busy = $state(false)
   let note = $state<{ text: string; bad: boolean } | null>(null)
   let more = $state<string[]>([])
@@ -45,6 +45,14 @@
     <summary class="dim">How to make a replacement</summary>
     <p>Download the model, change it in Blender, and export it as glTF Binary (.glb). In the export settings, under Data &gt; Mesh, set Vertex Color to Active, or the model loses its shading.</p>
     <p>Keep the names of the materials that the model already has, since a name says how the game draws the surface. A material with a new name brings its own picture or colour. Pictures of existing materials are changed on the Textures tab.</p>
+    {#if info.skeleton}
+      <p>The game's animations move the bones by number, so keep the skeleton with its bones and their names. Bones can't be added. Give new meshes an Armature modifier and vertex groups named after the bones, or make a bone their parent. A point can have up to four bones.</p>
+      <p>This file is one of several that show the character. A match uses model.dat up close and model_lod.dat farther away. The hands and the selection screens have files of their own. Replace each one that should change.</p>
+      <p>The characters of a match share one block of memory, and the largest one decides how much of it each gets. A model that is too large is refused.</p>
+    {/if}
+    {#if info.shapes}
+      <p>The shape keys are the expressions or the grips of this model. Keep their names (shape 1, shape 2, …), since the animations pick them by number. A mesh without them keeps one shape.</p>
+    {/if}
     {#if info.stadium}
       <p>A stadium can also be made from nothing. Keep the original open in Blender as a guide to size and place. Players' shadows fall on surfaces that lie flat.</p>
       <p>This changes only what is drawn. What the ball and the players meet is under Walls and ground, below. The original's props stay, such as signs and trees. Hiding those needs a change to the game's code.</p>
