@@ -3,16 +3,18 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use mssb_core::music::audioin;
 use mssb_core::music::dtkadpcm::resample;
 use mssb_core::soundedit::{self, Loop, RawSample};
 use mssb_core::store::sounds::FileChange;
 use mssb_core::store::Store;
+use mssb_core::together::Change;
 use mssb_core::{anim, chars, roster, soundnames, stadiums};
 use serde_json::{json, Value};
 
-use super::edit::{change_all, no_game, Change};
+use super::edit::{change_all, no_game};
 use super::music::temp_name;
 use super::{digits_param, entry, open};
 use crate::ctx::Ctx;
@@ -163,7 +165,7 @@ fn write_changes(ctx: &Ctx, st: &mut Store, made: &[(u64, FileChange)]) -> anyho
         .iter()
         .map(|(id, c)| {
             let c = match c {
-                FileChange::Write(d) => Change::Write(d),
+                FileChange::Write(d) => Change::Write(Arc::new(d.clone())),
                 FileChange::Restore => Change::Restore,
             };
             (*id, c)

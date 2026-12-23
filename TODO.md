@@ -39,11 +39,11 @@ In this order:
 - [x] **3. Bigger character files.** `aram.rs` makes the ARAM chunk longer, on a
       disc copy and in a decomp folder's build, and `buffers.rs` refuses files
       the game has too little memory for.
-  - [ ] Play a match, a minigame and practice with a larger character model.
-  - [ ] Colour variants: enlarge every colour's file together, so a larger skin
-        doesn't need them made larger one by one first.
-  - [ ] Practice loads `model_lod.dat` files into fixed memory (81,536 bytes, or
-        76,864 for the second kind). Refuse larger ones.
+  - [x] Play a match, a minigame and practice with a larger character model
+        (Dolphin only, 195 KB; the largest original is 153 KB).
+  - [x] Colour variants: every colour's file is enlarged together (`together.rs`).
+  - [x] Practice loads `model_lod.dat` files into fixed memory. Larger ones are
+        refused.
 - [x] **Open a built ISO with files that moved.** `places.rs` reads where each
       file is from the ISO's own records, also when added code moved them.
 - [ ] **4. Stadiums and objects.** glTF into the game's model format, with its

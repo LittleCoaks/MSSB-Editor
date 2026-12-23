@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use mssb_core::buffers;
 use mssb_core::copies::{copies_of, in_aram};
 use mssb_core::index::Entry;
 use mssb_core::project::{editor_for, Replaced};
@@ -12,7 +11,8 @@ use mssb_core::resident;
 use mssb_core::store::Store;
 use mssb_core::texedit::replace_texture;
 use mssb_core::text;
-use serde::Deserialize;
+use mssb_core::together::{plan, Change};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{digits_param, entry, open};
@@ -83,52 +83,49 @@ fn new_thumbs(st: &Store, ids: &[u64]) {
     }
 }
 
+/// What a replacement did, and the other files that changed with it, besides copies.
+#[derive(Serialize)]
+pub(super) struct ReplacedAll {
+    #[serde(flatten)]
+    file: Replaced,
+    also: Vec<String>,
+}
+
 /// Replaces an entry together with its identical copies: all of them change, or none.
 pub(super) fn replace_all(
     ctx: &Ctx,
     st: &mut Store,
     id: u64,
     data: &[u8],
-) -> anyhow::Result<Replaced> {
+) -> anyhow::Result<ReplacedAll> {
     let mut ids = vec![id];
     ids.extend(copies_of(st, st.get(&id.to_string())?)?);
-    // the copy in ARAM can only grow so far, so it goes first and refuses before anything
-    // is written
-    ids.sort_by_key(|&i| !in_aram(st, i));
-    let changes = ids.into_iter().map(|i| (i, Change::Write(data))).collect();
-    let mut result = None;
-    for (i, r) in change_all(ctx, st, changes)? {
+    let data = Arc::new(data.to_vec());
+    let changes = ids.iter().map(|&i| (i, Change::Write(data.clone())));
+    let mut file = None;
+    let mut also = Vec::new();
+    for (i, r) in change_all(ctx, st, changes.collect())? {
         if i == id {
-            result = r;
+            file = r;
+        } else if !ids.contains(&i) {
+            also.extend(st.paths.get(&i).cloned());
         }
     }
-    result.ok_or_else(|| anyhow::anyhow!("entry {id} was not replaced"))
+    let file = file.ok_or_else(|| anyhow::anyhow!("entry {id} was not replaced"))?;
+    Ok(ReplacedAll { file, also })
 }
 
-/// One file of a change to several.
-pub(super) enum Change<'a> {
-    Write(&'a [u8]),
-    Restore,
-}
-
-/// Changes every file, or none when one of them can't be.
+/// Changes every file and the ones that go with them (`together.rs`), or none when one of
+/// them can't be.
 pub(super) fn change_all(
     ctx: &Ctx,
     st: &mut Store,
-    changes: Vec<(u64, Change)>,
+    changes: BTreeMap<u64, Change>,
 ) -> anyhow::Result<Vec<(u64, Option<Replaced>)>> {
-    let mut new: BTreeMap<u64, Arc<Vec<u8>>> = BTreeMap::new();
-    for (i, change) in &changes {
-        let data = match change {
-            Change::Write(d) => d.to_vec(),
-            Change::Restore => match st.original(st.get(&i.to_string())?)? {
-                Some(d) => d,
-                None => continue,
-            },
-        };
-        new.insert(*i, Arc::new(data));
-    }
-    buffers::check(st, &new)?;
+    let mut changes: Vec<(u64, Change)> = plan(st, &changes)?.into_iter().collect();
+    // a file in ARAM can only grow so far, so those go first and refuse before the others
+    // are written
+    changes.sort_by_key(|(i, _)| !in_aram(st, *i));
     let modified = st.modified_ids()?;
     let mut done: Vec<(u64, Arc<Vec<u8>>)> = Vec::new();
     let mut results = Vec::new();
@@ -136,7 +133,7 @@ pub(super) fn change_all(
         let i = *i;
         let before = st.bytes(i)?;
         let made = match change {
-            Change::Write(data) => replace_one(st, i, data).map(Some),
+            Change::Write(data) => replace_one(st, i, data.as_slice()).map(Some),
             Change::Restore => restore_one(st, i).map(|()| None),
         };
         match made {

@@ -427,8 +427,20 @@ would be loaded into too little:
   model, so it can only be as large as those.
 - A character's hand and glove or pose files together can only be as large as
   its largest `char/<character>/hand_*.dat`.
+- Practice loads low-detail models (`model_lod.dat`) into fixed memory: 76,864
+  bytes for the characters it puts in the field, and 81,536 for all others.
 
-The message names the file to make larger first. The chunk can't be made longer
+For all but the last, the editor makes the other files larger along with the one
+you change (`crates/mssb-core/src/together.rs`). They are filled up with zeros and
+keep what is in them. They are listed on the Changes page, and go back to their
+originals once no file needs the room. `mssbtool` changes one file at a time, and
+its message names the file to make larger first.
+
+A colour's own `char/<colour>/model.dat` has the same textures as its
+`aram/char/<colour>/textures.dat`, and the game draws the second ones. Changing
+either changes both. The shape comes from the first colour's model.
+
+The chunk can't be made longer
 while a character slot is cloned, and slots can't be cloned while it is longer.
 
 ### Character tables
@@ -1198,6 +1210,7 @@ crates/mssb-core/src/
   places.rs       where a built game keeps its files, from the records in its code
   aram.rs         makes the ARAM chunk longer for files that outgrow their places
   buffers.rs      refuses files the game would load into too little memory
+  together.rs     the other files that change with a character's: its colours, and room
   copies.rs       the second copy some files have in the ARAM chunk
   values.rs       tables of numbers in the game's code: read, save, restore
   ctable.rs       finds and rewrites the numbers and strings of a table in C source

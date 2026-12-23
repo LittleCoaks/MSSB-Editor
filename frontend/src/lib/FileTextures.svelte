@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { api, urls, type EntryDetail } from './api'
+  import { alsoChanged, api, urls, type EntryDetail } from './api'
   import { app } from './state.svelte'
 
   let { d, onchanged }: { d: EntryDetail; onchanged: () => Promise<void> } = $props()
@@ -54,9 +54,9 @@
       if (!r.path && !r.in_place) facts.push('file rebuilt and appended to ZZZZ.dat')
       if (t.truncated) facts.push(`the last ${t.truncated} bytes of the encoding did not fit the room the file reserves and were dropped`)
       note = {
-        text: `Replaced.${size}${r.path ? ` Saved to ${r.path}.` : ''} The original file is backed up.`,
+        text: `Replaced.${size}${r.path ? ` Saved to ${r.path}.` : ''} The original file is backed up.${alsoChanged(r)}`,
         bad: false,
-        detail: `Texture #${n}: ${facts.join(', ')}.`,
+        detail: `Texture #${n}: ${facts.join(', ')}.${r.also.length ? `\nAlso changed: ${r.also.join(', ')}` : ''}`,
       }
       await onchanged()
     } catch (e: any) { note = { text: e.message, bad: true } } finally { busy = false }
