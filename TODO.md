@@ -187,7 +187,9 @@ they mod the game or only want a model, texture or song.
       section: quantised positions, normals, UVs and vertex colours, display
       lists, the texture table, and hand-pose vertex sets for hands. The
       section re-basing writer (`crates/mssb-core/src/rebase.rs`) already slides the rest
-      of the container to fit.
+      of the container to fit. Done in the core (`geo.rs`, `surface.rs`, `glb.rs`,
+      `remodel.rs`): reading a glTF file and writing the section. Still to do: the page,
+      the size checks, collision, and the skin weights of characters.
 - [x] **ARAM chunk rebuilder.** Character files can grow (`crates/mssb-core/src/aram.rs`).
 - [ ] **Song import** for the sequenced menu music (export to MIDI exists).
 - [ ] **Faster REL replacements.** Anything referenced from menus.rel takes

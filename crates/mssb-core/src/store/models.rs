@@ -236,8 +236,7 @@ fn part_label_name(label: &str) -> &str {
         .trim_end_matches('_')
 }
 
-/// A mesh built afresh with its textures shifted by `shift`. As in Python, the
-/// per-vertex colours are not carried over.
+/// A mesh built afresh with its textures shifted by `shift`.
 fn rebuilt_mesh(mm: &Mesh, shift: usize, name: String, attach: Option<u16>) -> Mesh {
     Mesh {
         name,
@@ -254,6 +253,7 @@ fn rebuilt_mesh(mm: &Mesh, shift: usize, name: String, attach: Option<u16>) -> M
                 tris: d.tris.clone(),
                 tev: d.tev,
                 wrap: d.wrap,
+                look: d.look,
                 picture: d.picture.clone().map(|p| c3::Picture {
                     texture: p.texture + shift,
                     ..p
@@ -268,7 +268,7 @@ fn rebuilt_mesh(mm: &Mesh, shift: usize, name: String, attach: Option<u16>) -> M
             .collect(),
         tpl_names: mm.tpl_names.clone(),
         attach,
-        colors: Vec::new(),
+        colors: mm.colors.clone(),
     }
 }
 

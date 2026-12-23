@@ -76,6 +76,8 @@ pub struct Draw {
     pub picture: Option<Picture>,
     /// what the game lays over the texture (or over the masked picture)
     pub overlay: Option<Overlay>,
+    /// Draws with the same number have the same textures and settings on the console.
+    pub look: usize,
 }
 
 /// The second texture of a draw whose first is a mask.
@@ -161,6 +163,7 @@ impl Draw {
             wrap: 0x11,
             picture: None,
             overlay: None,
+            look: 0,
         }
     }
 }
@@ -459,6 +462,18 @@ fn read_idx(v: &[u8], spec: (usize, usize)) -> Option<usize> {
     }
 }
 
+/// The drawing registers that a display list sets before it draws.
+fn registers(data: &[u8], off: usize, length: usize) -> Result<Vec<u32>> {
+    let mut out = Vec::new();
+    for p in (off..off + length).step_by(5) {
+        if n_u8(data, p)? != 0x61 {
+            break;
+        }
+        out.push(n_u32(data, p + 1)?);
+    }
+    Ok(out)
+}
+
 /// The triangles of a display list of `length` bytes at `off`. Lines and
 /// points are read past and dropped; an unknown command ends the list.
 fn primitives(data: &[u8], off: usize, length: usize, layout: &Layout) -> Result<Vec<[Key; 3]>> {
@@ -542,6 +557,7 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
         return Ok(None);
     }
     let mut meshes = Vec::new();
+    let mut looks: Vec<Vec<u32>> = Vec::new();
     for i in 0..ndesc as usize {
         let rec = base + pdesc as usize + i * 8;
         let pobj = n_u32(data, rec)? as usize;
@@ -615,13 +631,18 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
             // the texture, wrap modes and way of blending bound to the first three channels
             let mut bound: [Option<(usize, u32, TexBlend)>; 3] = [None; 3];
             let mut tev = 0;
+            // what `look` tells apart: every texture and the stages, as the states have them
+            let mut settings = [0; 18];
             for s in 0..nstates {
                 let rec = dol + pstates + s * 16;
                 let sid = n_u8(data, rec)?;
                 let setting = n_u32(data, rec + 4)?;
                 let plist = n_u32(data, rec + 8)? as usize;
                 let blen = n_u32(data, rec + 12)? as usize;
+                let flags = n_u32(data, rec)?;
                 if sid == 1 {
+                    let channel = (setting >> 13) as usize & 7;
+                    settings[2 * channel..][..2].copy_from_slice(&[flags, setting]);
                     // the Chain Chomp's eyes and teeth clamp; most others repeat
                     if let Some(b) = bound.get_mut((setting >> 13) as usize & 7) {
                         let blend = match n_u16(data, rec + 2)? {
@@ -635,6 +656,7 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
                 } else if sid == 2 {
                     layout = Some(vertex_layout(setting));
                 } else if sid == 3 {
+                    settings[16..].copy_from_slice(&[flags, setting]);
                     tev = setting;
                 }
                 if let (true, Some(lay)) = (plist != 0, &layout) {
@@ -689,6 +711,13 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
                             }
                         }
                     }
+                    let mut look = settings.to_vec();
+                    look.extend(registers(data, dol + plist, blen)?);
+                    let known = looks.iter().position(|l| *l == look);
+                    let look = known.unwrap_or_else(|| {
+                        looks.push(look);
+                        looks.len() - 1
+                    });
                     draws.push(Draw {
                         texture: bound[0].map(|b| b.0),
                         tris,
@@ -696,6 +725,7 @@ pub fn parse_geopalette(data: &[u8], base: usize) -> Result<Option<Model>> {
                         wrap: bound[0].map_or(0x11, |b| b.1),
                         picture,
                         overlay,
+                        look,
                     });
                 }
             }
