@@ -177,10 +177,18 @@
     try { await api.restoreCharacter(slot); msg = `Slot ${slot} restored.`; ok = true; await reread() } catch (e: any) { msg = e.message } finally { busy = false }
   }
   const cloned = $derived(slots.filter(s => s.clone_of !== null))
+  // the page is long: links to its parts, which stay at the top while it scrolls
+  let page: HTMLDivElement | undefined = $state()
+  const parts = $derived(!d ? [] : ['3D view', ...(model ? ['Textures'] : []), ...(d.sounds?.samples.length ? ['Voice'] : []),
+    ...(statsEntry !== undefined ? ['Stats'] : []), 'Files'])
+  function jump(name: string) {
+    const h = [...(page?.querySelectorAll('section > h2') ?? [])].find(x => x.textContent === name)
+    h?.parentElement?.scrollIntoView({ behavior: 'smooth' })
+  }
   const secs = (s: number) => s >= 1 ? s.toFixed(2) + ' s' : Math.round(s * 1000) + ' ms'
 </script>
 
-<div class="page">
+<div class="page" bind:this={page}>
   {#if openId === null}
     <div class="pagehead">
       <h1>Characters</h1>
@@ -223,6 +231,10 @@
         {#if prev && next} · {/if}
         {#if next}<a href={to('characters', next.id)}>{next.name} →</a>{/if}
       </div>
+
+      <nav class="jump" aria-label="Parts of this page">
+        {#each parts as p}<button onclick={() => jump(p)}>{p}</button>{/each}
+      </nav>
 
       <section class="block">
         <h2>3D view</h2>
@@ -360,6 +372,10 @@
 </div>
 
 <style>
+  .jump { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; margin: 10px 0 0; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .jump button { background: none; border: none; color: var(--acc); padding: 4px 10px; }
+  .jump button:hover { background: var(--panel2); }
+  .page :global(section.block) { scroll-margin-top: 56px; }
   .pagehead input[type="search"] { min-width: 240px; }
   .pick { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-bottom: 10px; }
   .group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

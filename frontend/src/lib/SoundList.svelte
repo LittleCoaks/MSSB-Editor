@@ -15,8 +15,8 @@
   const pairs = (n: number) => { const s = audio[n], t = audio[n + 1]; return !!(s && t && s.kind === 'musyx' && s.seconds >= 3 && t.seconds === s.seconds && t.rate === s.rate) }
   const sfxRows = $derived<Row[]>(sfx.map(f => {
     const n = f.streams.length ? f.streams[0] : null
-    return { key: 'f' + f.id, name: 'sfx ' + hex(f.id, 4), sample: n, stereo: n !== null && pairs(n) && f.streams.includes(n + 1), seconds: n !== null ? audio[n]?.seconds ?? 0 : 0, rate: n !== null ? audio[n]?.rate ?? 0 : 0,
-             note: `macro ${hex(f.macro, 4)}` + (n === null ? ' · plays through a layer, no direct sample' : ` · sample ${f.streams.map(x => x + 1).join(', ')}`) }
+    return { key: 'f' + f.id, name: f.name ?? 'sfx ' + hex(f.id, 4), sample: n, stereo: n !== null && pairs(n) && f.streams.includes(n + 1), seconds: n !== null ? audio[n]?.seconds ?? 0 : 0, rate: n !== null ? audio[n]?.rate ?? 0 : 0,
+             note: (f.name ? `sfx ${hex(f.id, 4)} · ` : '') + `macro ${hex(f.macro, 4)}` + (n === null ? ' · plays through a layer, no direct sample' : ` · sample ${f.streams.map(x => x + 1).join(', ')}`) }
   }))
   const sampleRows = $derived<Row[]>(audio.flatMap((s, n) => n > 0 && pairs(n - 1) ? [] : [{
     key: 's' + n, name: s.kind === 'musyx' ? (pairs(n) ? `samples ${n + 1} + ${n + 2}` : `sample ${n + 1}`) : `stream ${n + 1}`, sample: n, stereo: pairs(n), seconds: s.seconds, rate: s.rate,
@@ -117,7 +117,7 @@
     {#each rows as r (r.key)}
       <tr class:on={now?.key === r.key} class:off={r.sample === null} tabindex={r.sample === null ? -1 : 0} onclick={() => play(r)} onkeydown={e => e.key === 'Enter' && e.target === e.currentTarget && play(r)}>
         <td><span class="pl">{now?.key === r.key && !paused ? '⏸' : '▶'}</span></td>
-        <td class="mono">{r.name}</td>
+        <td class:mono={/^(sfx|sample|stream)/.test(r.name)}>{r.name}</td>
         <td class="dim small">{#if isChanged(r)}<span class="changed">changed</span> · {/if}{r.note}</td>
         <td class="num">{r.sample !== null ? secs(r.seconds) : ''}</td>
         <td class="num dim">{r.sample !== null ? (r.rate / 1000).toFixed(1) + ' kHz' : ''}</td>
