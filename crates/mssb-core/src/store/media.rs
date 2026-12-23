@@ -4,7 +4,7 @@
 //! Decoded bytes come back as `Arc<Vec<u8>>` where the caches keep them, so a
 //! cached WAV is shared, not copied. Changes to the index take `&mut self`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -46,6 +46,8 @@ pub(crate) struct Cache {
     /// The instrument bank (Python `_bank`). None until first looked up;
     /// Some(None) when the game has no instrument bank.
     bank: Mutex<Option<Option<Arc<Mutex<Bank>>>>>,
+    /// The instruments of songs, by the entry that has them.
+    song_banks: Mutex<HashMap<u64, Arc<Mutex<Bank>>>>,
 }
 
 /// How wide the game draws a string, and in how many lines.
@@ -61,6 +63,7 @@ impl Default for Cache {
             wav: Mutex::new(Lru::new(WAV_CACHE)),
             font: Mutex::new(None),
             bank: Mutex::new(None),
+            song_banks: Mutex::default(),
         }
     }
 }
@@ -68,7 +71,13 @@ impl Default for Cache {
 impl Cache {
     /// Drops cached items for the entries `drop` picks.
     pub(crate) fn forget_where(&self, drop: impl Fn(u64) -> bool) {
-        lock(&self.wav).retain(|k| !drop(k.0));
+        let mut banks = lock(&self.song_banks);
+        let had = banks.len();
+        banks.retain(|id, _| !drop(*id));
+        // songs sound like the samples they play
+        let songs = banks.len() < had;
+        let song = |k: &str| k == "song" || k.starts_with("mix:");
+        lock(&self.wav).retain(|k| !drop(k.0) && !(songs && song(&k.2)));
     }
 }
 
@@ -534,7 +543,10 @@ impl Store {
         let s = songs
             .get(n)
             .ok_or_else(|| anyhow!("entry {} has no song {n}", e.id))?;
-        let name = format!("{} song {}", stem(&self.file_name(e, None)), n + 1);
+        let name = match self.song_names(e).get(n) {
+            Some(name) => name.to_string(),
+            None => format!("{} song {}", stem(&self.file_name(e, None)), n + 1),
+        };
         song::to_midi(s, &name)
     }
 
@@ -556,21 +568,49 @@ impl Store {
         Ok(found)
     }
 
-    /// A song rendered with the instrument bank's samples (cached).
+    /// The instruments that the game plays an entry's songs with.
+    pub fn song_bank(&self, e: &Entry) -> Result<Arc<Mutex<Bank>>> {
+        let sounds = self.song_use(e).and_then(|u| self.at_path(u.sounds));
+        let Some(sounds) = sounds else {
+            return self.instrument_bank()?.ok_or_else(|| {
+                anyhow!("the instrument bank (MusyX song group) was not found in this game")
+            });
+        };
+        if let Some(b) = lock(&self.media.song_banks).get(&sounds.id) {
+            return Ok(b.clone());
+        }
+        let bank = Arc::new(Mutex::new(Bank::for_songs(&self.data(sounds)?)?));
+        lock(&self.media.song_banks).insert(sounds.id, bank.clone());
+        Ok(bank)
+    }
+
+    fn song_use(&self, e: &Entry) -> Option<&'static song::Use> {
+        song::use_of(self.paths.get(&e.id)?)
+    }
+
+    fn at_path(&self, path: &str) -> Option<&Entry> {
+        let id = self.paths.iter().find(|p| p.1 == path)?.0;
+        self.entries.iter().find(|e| e.id == *id)
+    }
+
+    /// When the game plays each of an entry's songs. Empty when that isn't known.
+    pub fn song_names(&self, e: &Entry) -> &'static [&'static str] {
+        self.song_use(e).map_or(&[], |u| u.names)
+    }
+
+    /// A song rendered with the samples the game plays it with (cached).
     pub fn song_wav(&self, e: &Entry, n: usize) -> Result<Arc<Vec<u8>>> {
         let key = (e.id, n as i64, "song".to_string());
         if let Some(w) = lock(&self.media.wav).get(&key) {
             return Ok(w);
         }
-        let bank = self.instrument_bank()?.ok_or_else(|| {
-            anyhow!("the instrument bank (MusyX song group) was not found in this game")
-        })?;
+        let bank = self.song_bank(e)?;
         let songs = song::parse_songs(&self.data(e)?)?;
         let s = songs
             .get(n)
             .ok_or_else(|| anyhow!("entry {} has no song {n}", e.id))?;
-        let setup = setup_for(songs.len(), n);
         let mut guard = lock(&bank);
+        let setup = guard.setup();
         let w = Arc::new(render::render(s, &mut guard, render::OUT_RATE, setup)?);
         drop(guard);
         lock(&self.media.wav).put(key, w.clone());
@@ -583,16 +623,15 @@ impl Store {
         if let Some(w) = lock(&self.media.wav).get(&key) {
             return Ok(w);
         }
-        let bank = self.instrument_bank()?.ok_or_else(|| {
-            anyhow!("the instrument bank (MusyX song group) was not found in this game")
-        })?;
+        let bank = self.song_bank(e)?;
         let songs = song::parse_songs(&self.data(e)?)?;
+        let mut guard = lock(&bank);
+        let setup = guard.setup();
         let parts: Vec<(Song, Option<u16>)> = ns
             .iter()
             .filter(|&&n| n < songs.len())
-            .map(|&n| (songs[n].clone(), setup_for(songs.len(), n)))
+            .map(|&n| (songs[n].clone(), setup))
             .collect();
-        let mut guard = lock(&bank);
         let w = Arc::new(render::render_layered(
             &parts,
             &mut guard,
@@ -614,7 +653,7 @@ impl Store {
         let mut out = Vec::new();
         for (n, s) in songs.iter().enumerate() {
             let p = dest.join(format!("{:02}_{}bpm_{:.0}s.mid", n + 1, s.bpm, s.seconds()));
-            fs::write(&p, song::to_midi(s, &format!("song {}", n + 1))?)?;
+            fs::write(&p, self.midi(e, n)?)?;
             out.push(p);
         }
         Ok(out)
@@ -931,18 +970,6 @@ fn wav_key(id: u64, n: usize, max_seconds: Option<f64>) -> (u64, i64, String) {
     (id, n as i64, extra)
 }
 
-/// The MusyX setup a song plays with: the 19-song file's first two songs.
-fn setup_for(songs: usize, n: usize) -> Option<u16> {
-    if songs != 19 {
-        return None;
-    }
-    match n {
-        0 => Some(19),
-        1 => Some(20),
-        _ => None,
-    }
-}
-
 /// Left and right 16-bit mono WAVs (44-byte headers) as one stereo WAV at `rate`.
 /// The output takes the shorter stream's whole samples.
 pub fn interleave_stereo(left: &[u8], right: &[u8], rate: u32) -> Result<Vec<u8>> {
@@ -1118,14 +1145,6 @@ mod tests {
         assert_eq!(s.len(), 19);
         assert_eq!(&s[4..5], "-");
         assert_eq!(&s[10..11], " ");
-    }
-
-    #[test]
-    fn setup_ids_only_for_the_nineteen_song_file() {
-        assert_eq!(setup_for(19, 0), Some(19));
-        assert_eq!(setup_for(19, 1), Some(20));
-        assert_eq!(setup_for(19, 2), None);
-        assert_eq!(setup_for(3, 0), None);
     }
 
     #[test]

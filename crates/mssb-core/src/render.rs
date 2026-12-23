@@ -136,6 +136,39 @@ impl Bank {
     /// Read a bank from a MusyX group file. Errors where the Python raises:
     /// the data is not a group, or a table runs past the end of the data.
     pub fn new(data: &[u8]) -> Result<Bank> {
+        Bank::read(data, 0)
+    }
+
+    /// The bank that songs play with. A match's file has its sound effects first and then a
+    /// group for songs, which share the samples and macros.
+    pub fn for_songs(data: &[u8]) -> Result<Bank> {
+        let Some([(po, ps), ..]) = musyx::sections(data) else {
+            bail!("not a MusyX group: the section table does not hold");
+        };
+        let mut at = 0;
+        while at + 8 <= ps {
+            let next = u32_at(data, (po + at) as usize)?;
+            if next == u32::MAX {
+                break;
+            }
+            if u16_at(data, (po + at) as usize + 6)? == 0 {
+                return Bank::read(data, at as usize);
+            }
+            if next <= at {
+                break;
+            }
+            at = next;
+        }
+        bail!("this sound file has no instruments for songs")
+    }
+
+    /// A channel setup for the bank's songs. In the game's own banks they are all the same.
+    pub fn setup(&self) -> Option<u16> {
+        self.midisetup.keys().min().copied()
+    }
+
+    /// `at` is where the group starts in the project section.
+    fn read(data: &[u8], at: usize) -> Result<Bank> {
         let group = musyx::parse_group(data)?;
         let Some(p) = musyx::sections(data) else {
             bail!("not a MusyX group: the section table does not hold");
@@ -143,14 +176,14 @@ impl Bank {
         let [(po, ps), (_so, _ss), (lo, ls), (_mo, _ms)] = p;
         let (po, ps) = (po as usize, ps as usize);
         let (lo, ls) = (lo as usize, ls as usize);
-        let hdr = bytes_at::<28>(data, po)?;
+        let hdr = bytes_at::<28>(data, po + at)?;
         let gid = u16::from_be_bytes([hdr[4], hdr[5]]);
         let typ = u16::from_be_bytes([hdr[6], hdr[7]]);
 
         // only song groups carry the page tables and the channel setups; an sfx
         // group has its FX table at 0x1C instead
         let (normpage, drumpage, ms) = if typ == 0 && ps >= 0x28 {
-            let r = bytes_at::<12>(data, po + 0x1C)?;
+            let r = bytes_at::<12>(data, po + at + 0x1C)?;
             let w = |o: usize| u32::from_be_bytes([r[o], r[o + 1], r[o + 2], r[o + 3]]);
             (w(0), w(4), w(8))
         } else {

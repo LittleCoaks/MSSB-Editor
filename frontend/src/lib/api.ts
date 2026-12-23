@@ -11,7 +11,7 @@ export interface Section { index: number; offset: number; size: number; kind: st
 export interface AudioStream { pos: number; kind: string; rate: number; channels: number; seconds: number; samples: number; loop: boolean; label?: string; note?: number }
 /** `name`: what the decomp says the effect is, when it does. */
 export interface SfxInfo { id: number; name: string | null; symbol: string | null; note: string; probable: boolean; macro: number; priority: number; streams: number[] }
-export interface SongInfo { n: number; offset: number; bpm: number; tracks: number; notes: number; seconds: number; tempo: number; channels: number[] }
+export interface SongInfo { n: number; name?: string; offset: number; bpm: number; tracks: number; notes: number; seconds: number; tempo: number; channels: number[] }
 export interface TextSize { width: number; lines: number }
 /** `japanese`: letters are full-width characters. `edit` is each string as text to edit, `locked` the strings that aren't text, `why_not` why none can be edited. */
 export interface TextDoc { count: number; strings: TextString[]; font: boolean; colours: string[]; edit: string[]; locked: number[]; why_not: string | null; japanese: boolean }

@@ -193,7 +193,7 @@ they mod the game or only want a model, texture or song.
       large for the game is refused (`park_size.rs`). Still to do: collision, and the
       skin weights of characters.
 - [x] **ARAM chunk rebuilder.** Character files can grow (`crates/mssb-core/src/aram.rs`).
-- [ ] **Song import** for the sequenced menu music (export to MIDI exists).
+- [ ] **Song import** for the match's sequenced songs (export to MIDI exists).
 - [ ] **Faster REL replacements.** Anything referenced from menus.rel takes
       about a minute because the module is recompressed each time; cache it.
 - [x] Texture replacement at any size (re-basing writer).

@@ -10,6 +10,8 @@
   let layer = $state<number[]>([])                // songs ticked to layer
   let layerPlaying = $state<number[]>([])
   let loopLayer = $state(false)
+  const named = $derived(d.songs.some(s => s.name))
+  const title = (n: number) => d.songs[n]?.name ?? `Song ${n + 1}`
 
   function playSong(n: number) {
     if (songPlaying === n) { songPlayer?.pause(); songPlaying = null; return }
@@ -24,14 +26,15 @@
   }
 </script>
 
-<p class="dim" style="margin-top:0">Sequenced music played by the game's synthesizer on the instrument bank (sound group 31): jingles, results and menu themes. Play renders the song with the bank's own samples (a preview without the game's envelopes and effects); the MIDI download keeps the notes, with instrument numbers as the bank's program slots.</p>
+<p class="dim" style="margin-top:0">Short songs that the game plays from notes, with its own instruments. Play is a preview with those instruments, without the game's effects. The MIDI download has the notes, and its instrument numbers are the game's own, so another player picks other sounds.</p>
 <table>
-  <thead><tr><th></th><th>#</th><th>tempo</th><th>length</th><th>tracks</th><th>notes</th><th>channels</th><th></th><th></th></tr></thead>
+  <thead><tr><th></th><th>#</th>{#if named}<th>played at</th>{/if}<th>tempo</th><th>length</th><th>tracks</th><th>notes</th><th>channels</th><th></th><th></th></tr></thead>
   <tbody>
     {#each d.songs as s}
       <tr>
         <td><input type="checkbox" checked={layer.includes(s.n)} onchange={e => toggleLayer(s.n, (e.target as HTMLInputElement).checked)} title="layer this song"></td>
         <td>{s.n + 1}</td>
+        {#if named}<td>{s.name ?? ''}</td>{/if}
         <td>{s.bpm} bpm{s.tempo > 1 ? ` (${s.tempo} changes)` : ''}</td>
         <td>{s.seconds} s</td>
         <td>{s.tracks}</td>
@@ -51,7 +54,7 @@
 </div>
 {#if songPlaying !== null}
   <div class="card" style="margin-top:8px">
-    <div class="row"><b>{songPlaying >= 0 ? `Song ${songPlaying + 1}` : `Songs ${layerPlaying.map(n => n + 1).join(' + ')} layered`}</b> <span class="dim">{songMsg}</span></div>
+    <div class="row"><b>{songPlaying >= 0 ? title(songPlaying) : `Songs ${layerPlaying.map(n => n + 1).join(' + ')} layered`}</b> <span class="dim">{songMsg}</span></div>
     <audio controls bind:this={songPlayer} style="width:100%;margin-top:6px" onended={() => (songPlaying = null)} oncanplay={() => (songMsg = '')}></audio>
   </div>
 {/if}

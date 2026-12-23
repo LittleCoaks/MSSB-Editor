@@ -96,7 +96,12 @@ pub fn entry_detail(st: &Store, e: &Entry) -> anyhow::Result<Value> {
     let mut sfx = json!(fi.sfx);
     name_effects(&mut sfx, is_demo(st));
     d.insert("sfx".into(), sfx);
-    d.insert("songs".into(), json!(fi.songs));
+    let mut songs = json!(fi.songs);
+    let names = st.song_names(e).iter();
+    for (song, name) in songs.as_array_mut().into_iter().flatten().zip(names) {
+        song["name"] = json!(name);
+    }
+    d.insert("songs".into(), songs);
     d.insert("group".into(), json!(fi.group));
     d.insert("text".into(), json!(fi.text));
     d.insert("roster".into(), json!(fi.roster));
