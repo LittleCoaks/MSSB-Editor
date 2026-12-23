@@ -15,6 +15,9 @@
 //! game_id = "GYQJ77"
 //! ```
 //!
+//! `build_date` changes the date stamp in main.dol the same way, with or without a `game_id`:
+//! `now`, or a date in the original's form, `Ver.05/07/23-11:48:04`.
+//!
 //! Without the file, or without a `game_id` for the release being built, the ISO keeps the
 //! original header. Keys this version doesn't know are left alone, so the file can hold more
 //! later.
@@ -55,30 +58,67 @@ impl Header {
 /// The header `mod.toml` in `root` asks for, or None when it doesn't ask for one.
 /// `base` is the ID of the release being built.
 pub fn read(root: &Path, base: &str) -> Result<Option<Header>> {
+    with_file(root, |text| parse(text, base))
+}
+
+/// The date stamp `mod.toml` asks for, as mssb-dtk's `configure.py --build-date` takes it.
+pub fn build_date(root: &Path, base: &str) -> Result<Option<String>> {
+    with_file(root, |text| parse_date(text, base))
+}
+
+fn with_file<T>(root: &Path, f: impl Fn(&str) -> Result<Option<T>>) -> Result<Option<T>> {
     let path = root.join(FILE);
     let text = match fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| format!("can't read {}", path.display())),
     };
-    parse(&text, base).with_context(|| format!("{} can't be used", path.display()))
+    f(&text).with_context(|| format!("{} can't be used", path.display()))
 }
 
-fn parse(text: &str, base: &str) -> Result<Option<Header>> {
+/// The lines for one release.
+fn lines_for(text: &str, base: &str) -> Result<toml::Table> {
     // Notepad can put a byte-order mark at the start
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let doc: toml::Table = text.parse()?;
-    let own = match doc.get(base) {
-        Some(toml::Value::Table(t)) => t,
+    match doc.get(base) {
+        Some(toml::Value::Table(t)) => Ok(t.clone()),
         Some(_) => bail!("{base} has to be a table: [{base}]"),
-        None if base == US_KEY => &doc,
-        None => return Ok(None),
-    };
-    let string = |key: &str| match own.get(key) {
+        None if base == US_KEY => Ok(doc),
+        None => Ok(toml::Table::new()),
+    }
+}
+
+fn string_in(own: &toml::Table, key: &str) -> Result<Option<String>> {
+    match own.get(key) {
         None => Ok(None),
         Some(toml::Value::String(s)) => Ok(Some(s.clone())),
         Some(_) => bail!("{key} has to be text in quotes"),
+    }
+}
+
+fn parse_date(text: &str, base: &str) -> Result<Option<String>> {
+    const FORM: &str = "Ver.00/00/00-00:00:00";
+    let Some(date) = string_in(&lines_for(text, base)?, "build_date")? else {
+        return Ok(None);
     };
+    let same = |(a, b): (u8, u8)| {
+        if b == b'0' {
+            a.is_ascii_digit()
+        } else {
+            a == b
+        }
+    };
+    let fits = date.len() == FORM.len() && date.bytes().zip(FORM.bytes()).all(same);
+    if date != "now" && !fits {
+        bail!("build_date {date:?} has to be \"now\" or look like \"Ver.05/07/23-11:48:04\"");
+    }
+    Ok(Some(date))
+}
+
+fn parse(text: &str, base: &str) -> Result<Option<Header>> {
+    let own = lines_for(text, base)?;
+    let string = |key: &str| string_in(&own, key);
     let Some(game_id) = string("game_id")? else {
         return Ok(None);
     };
@@ -132,6 +172,26 @@ mod tests {
         assert_eq!(h.title.as_deref(), Some("My mod"));
         assert_eq!(get("game_id = \"GYQE77\"").unwrap().unwrap().title, None);
         assert!(get("game_id = \"GYQE01\"").unwrap().is_some());
+    }
+
+    #[test]
+    fn reads_the_build_date() {
+        let get = |t: &str| parse_date(t, "GYQE01");
+        assert_eq!(get("game_id = \"GYQE77\"").unwrap(), None);
+        for d in ["now", "Ver.05/07/23-11:48:04"] {
+            let text = format!("build_date = \"{d}\"\n[GYQJ01]\ngame_id = \"GYQJ77\"\n");
+            assert_eq!(get(&text).unwrap().as_deref(), Some(d));
+            assert_eq!(parse_date(&text, "GYQJ01").unwrap(), None);
+        }
+        for d in [
+            "\"\"",
+            "\"today\"",
+            "\"Ver.5/7/23-11:48:04\"",
+            "\"Ver.05/07/23 11:48:04\"",
+            "1",
+        ] {
+            assert!(get(&format!("build_date = {d}")).is_err(), "{d}");
+        }
     }
 
     #[test]

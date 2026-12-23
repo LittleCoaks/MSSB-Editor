@@ -7,7 +7,7 @@
   import { onMount } from 'svelte'
   import * as THREE from 'three'
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-  import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+  import { inFileOrder, modelLoader } from './maskedLayers'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type BankInfo, type ModelInfo } from './api'
 
@@ -117,7 +117,7 @@
       scene.traverse(o => {
         const m = o as THREE.Mesh
         m.geometry?.dispose()
-        for (const mat of Object.values(m.userData?.mats ?? {}) as THREE.MeshBasicMaterial[]) { mat.map?.dispose(); mat.dispose() }
+        for (const mat of Object.values(m.userData?.mats ?? {}) as THREE.MeshBasicMaterial[]) { mat.map?.dispose(); mat.alphaMap?.dispose(); mat.dispose() }
       })
       renderer.dispose()
       renderer.forceContextLoss()   // a webview keeps only so many of these open
@@ -196,6 +196,7 @@
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(flat, 3)); geo.setAttribute('color', new THREE.BufferAttribute(cols, 3))
       g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false })))
       g.add(new THREE.LineSegments(new THREE.WireframeGeometry(geo), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 })))
+      for (const o of g.children) o.renderOrder = 2e5   // over the stadium and its props
       tagLegend = [...seen.entries()].sort((a, b) => a[0] - b[0]).map(([t, n]) => ({ tag: t, n, css: '#' + tagColour(t).getHexString() }))
       g.visible = showLines
       lines = g; scene.add(g)
@@ -214,7 +215,7 @@
   function load(e: number, s: number, b: string, p: string, v?: number, k?: number) {
     const my = ++loads   // a slow answer to an earlier choice is dropped
     msg = 'loading…'
-    new GLTFLoader().load(whole ? urls.scene(e) : urls.glb(e, s, b || undefined, p || undefined, v, k), g => {
+    modelLoader().load(whole ? urls.scene(e) : urls.glb(e, s, b || undefined, p || undefined, v, k), g => {
       if (my !== loads || !alive) return
       if (root) scene.remove(root)
       root = g.scene; scene.add(root)
@@ -250,12 +251,12 @@
       const k = keyOf(p)
       if (propRoots.has(k)) continue
       const holder = new THREE.Group(); holder.userData.mixers = []; propRoots.set(k, holder); scene.add(holder)
-      new GLTFLoader().load(p.url, g => {
+      modelLoader().load(p.url, g => {
         if (propRoots.get(k) !== holder) return
         const c = g.animations.find(a => IDLE.test(a.name)) ?? g.animations[0]
         for (const at of p.instances ?? [null]) {
           const copy = SkeletonUtils.clone(g.scene)
-          dress(copy)
+          dress(copy, 1e5)   // after the stadium it stands in
           const spot = new THREE.Group(); spot.add(copy)
           if (at) { spot.position.fromArray(at.pos); spot.rotation.y = at.rot * Math.PI / 180; spot.scale.fromArray(at.scale) }
           holder.add(spot)
@@ -266,7 +267,7 @@
   })
 
   /** Material fixes the game's scenes need; returns the triangle count. */
-  function dress(root: THREE.Object3D): number {
+  function dress(root: THREE.Object3D, order = 0): number {
       let tris = 0
       root.traverse(o => {
         const m = o as THREE.Mesh
@@ -287,16 +288,6 @@
           mat.userData = std.userData
           mat.side = isSky(m) ? THREE.FrontSide : THREE.DoubleSide
           mat.wireframe = wire
-          // markings, scuffs, shadows and lettering the game painted into the surface
-          // below them (extras.decal is the layer): identical depths cannot be told
-          // apart, so nudge and order them instead of letting them tear
-          const decal = (std.userData?.decal ?? 0) as number
-          if (decal) {
-            mat.polygonOffset = true
-            mat.polygonOffsetFactor = -1
-            mat.polygonOffsetUnits = -decal
-            m.renderOrder = decal
-          }
           if (std.userData?.blend === 'add') {
             // paint on a black ground: the console added it to what was underneath
             mat.blending = THREE.AdditiveBlending
@@ -305,6 +296,7 @@
             if (std.userData?.dim) mat.opacity = std.userData.dim as number
           }
         }
+        inFileOrder(m, [mats.lit, mats.unlit], ++order)
       })
       return tris
   }

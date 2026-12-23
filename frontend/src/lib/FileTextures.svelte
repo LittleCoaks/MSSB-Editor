@@ -1,23 +1,37 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { api, urls, type EntryDetail } from './api'
   import { app } from './state.svelte'
 
   let { d, onchanged }: { d: EntryDetail; onchanged: () => Promise<void> } = $props()
 
-  type Note = { text: string; bad: boolean }
+  type Note = { text: string; bad: boolean; detail?: string }
   let big = $state<number | null>(null)     // the texture number open in full size
   let note = $state<Note | null>(null)
   let busy = $state(false)
   let keepSize = $state(false)              // keep the PNG's own size and rebuild the file around it
-  let scrollBack = 0
+  let bigEl: HTMLElement | undefined = $state()
+  let scrollBack = 0                        // where the list was, in the page that scrolls (main)
+  const scroller = () => document.querySelector('main') as HTMLElement | null
 
   const cur = $derived(big === null ? null : d.textures.find(t => t.n === big) ?? null)
   const canReplace = $derived(app.canEditFile(d.id) && (d.archive === 'ZZZZ.dat' || d.archive === 'added'))
   // Thumbnails and the big view reload after a change, because the version goes up.
   const img = (n: number) => urls.tex(d.id, n) + '&v=' + app.version
 
-  function open(n: number) { scrollBack = window.scrollY; big = n; window.scrollTo({ top: 0 }) }
-  function close() { big = null; window.scrollTo({ top: scrollBack }) }
+  // main is the part of the page that scrolls
+  async function open(n: number) {
+    scrollBack = scroller()?.scrollTop ?? 0
+    big = n
+    await tick()
+    bigEl?.scrollIntoView({ block: 'start' })
+  }
+  async function close() {
+    big = null
+    await tick()
+    const m = scroller()
+    if (m) m.scrollTop = scrollBack
+  }
 
   async function replace(n: number, f: File | null) {
     if (!f) return
@@ -26,9 +40,23 @@
       const fd = new FormData(); fd.append('file', f)
       const r = await api.replaceTexture(d.id, n, fd, keepSize)
       const t = r.texture
+      // a size change is said in plain words; the format facts wait in the tooltip
+      let size = ''
+      if (t.resized) {
+        const smaller = t.width * t.height < t.source_width * t.source_height
+        size = smaller
+          ? ` Your picture was made smaller to fit: ${t.source_width}×${t.source_height} to ${t.width}×${t.height}.${keepSize ? '' : ' Tick "keep the PNG\'s size" to use it as it is.'}`
+          : ` Your picture was made larger to fit: ${t.source_width}×${t.source_height} to ${t.width}×${t.height}.`
+      }
+      const facts = [t.fmt]
+      if (t.levels > 1) facts.push(`${t.levels} mip levels`)
+      if (t.palette) facts.push(`${t.palette}-colour palette`)
+      if (!r.path && !r.in_place) facts.push('file rebuilt and appended to ZZZZ.dat')
+      if (t.truncated) facts.push(`the last ${t.truncated} bytes of the encoding did not fit the room the file reserves and were dropped`)
       note = {
-        text: `Replaced texture #${n} (${t.width}×${t.height} ${t.fmt}${t.levels > 1 ? `, ${t.levels} mip levels` : ''}${t.resized ? `, resized from ${t.source_width}×${t.source_height}` : ''}${r.path ? `, saved to ${r.path}` : !r.in_place ? ', file rebuilt and appended to ZZZZ.dat' : ''}${t.palette ? `, ${t.palette}-colour palette` : ''}${t.truncated ? `; the last ${t.truncated} bytes of the encoding did not fit the room the file reserves and were dropped` : ''}).${d.archive === 'added' ? '' : ' The original file is backed up.'}`,
+        text: `Replaced.${size}${r.path ? ` Saved to ${r.path}.` : ''}${d.archive === 'added' ? '' : ' The original file is backed up.'}`,
         bad: false,
+        detail: `Texture #${n}: ${facts.join(', ')}.`,
       }
       await onchanged()
     } catch (e: any) { note = { text: e.message, bad: true } } finally { busy = false }
@@ -36,7 +64,7 @@
 </script>
 
 {#if cur}
-  <div class="big">
+  <div class="big" bind:this={bigEl}>
     <div class="row">
       <button onclick={close}>← All textures</button>
       <span class="dim">#{cur.n} · {cur.width}×{cur.height} {cur.fmt}</span>
@@ -46,7 +74,7 @@
         <label class="btn">Replace with PNG… <input type="file" accept="image/png,.png" hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; replace(cur.n, el.files?.[0] ?? null); el.value = '' }}></label>
       {/if}
     </div>
-    {#if note}<div class="small {note.bad ? 'warn' : note.text === 'encoding…' ? 'dim' : 'ok'}" style="margin-top:6px">{note.text}</div>{/if}
+    {#if note}<div class="small {note.bad ? 'warn' : note.text === 'encoding…' ? 'dim' : 'ok'}" style="margin-top:6px" title={note.detail ?? ''}>{note.text}</div>{/if}
     {#if canReplace}
       <div class="dim small" style="margin-top:4px">The PNG is converted to this texture's format ({cur.fmt}){#if keepSize} at the PNG's own size; the file is rebuilt around it{:else} and resampled to {cur.width}×{cur.height} to fit in place{/if}.
         <label style="margin-left:8px"><input type="checkbox" bind:checked={keepSize}> keep the PNG's size</label></div>

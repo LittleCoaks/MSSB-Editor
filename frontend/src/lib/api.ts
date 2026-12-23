@@ -9,7 +9,8 @@ export interface EntrySummary {
 export interface Texture { n: number; section: number | null; index: number; width: number; height: number; fmt: string; mips: number; offset: number; size: number; tlut: number; flags: string }
 export interface Section { index: number; offset: number; size: number; kind: string; magic: number; ntex: number }
 export interface AudioStream { pos: number; kind: string; rate: number; channels: number; seconds: number; samples: number; loop: boolean; label?: string; note?: number }
-export interface SfxInfo { id: number; macro: number; priority: number; streams: number[] }
+/** `name`: what the decomp says the effect is, when it does. */
+export interface SfxInfo { id: number; name: string | null; macro: number; priority: number; streams: number[] }
 export interface SongInfo { n: number; offset: number; bpm: number; tracks: number; notes: number; seconds: number; tempo: number; channels: number[] }
 export interface TextSize { width: number; lines: number }
 /** `japanese`: letters are full-width characters. `edit` is each string as text to edit, `locked` the strings that aren't text, `why_not` why none can be edited. */
@@ -47,7 +48,7 @@ export interface Track {
   stock_size: number | null; loop_end: number | null; in_table: boolean; modified: boolean; has_backup: boolean;
   mismatch: boolean; entry: number | null;
 }
-export interface MusicInfo { root: string | null; tracks: Track[]; numpy: boolean; backends: string[]; can_install_decoder: boolean }
+export interface MusicInfo { root: string | null; tracks: Track[]; backends: string[] }
 export interface Job { id: string; state: 'running' | 'done' | 'error'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string; log?: string[] }
 export interface EmulatorState { path: string | null; configured: boolean; exists: boolean }
 export interface ReplaceResult { path?: string; offset: number; disc_size: number; size: number; in_place: boolean; descriptors: number }
@@ -114,6 +115,9 @@ async function j<T>(url: string, init?: RequestInit): Promise<T> {
   return d as T
 }
 
+/** How far the edits move the game's code in memory. */
+export interface Moved { total: number; files: { id: number; path: string; bytes: number }[]; letters: number | null }
+
 export const api = {
   index: () => j<IndexDoc>('/api/index'),
   game: () => j<GameInfo>('/api/game'),
@@ -127,12 +131,13 @@ export const api = {
   build: () => j<{ job: string }>('/api/build', { method: 'POST' }),
   setRelease: (key: string) => j<GameInfo>('/api/decomp/release?key=' + encodeURIComponent(key), { method: 'POST' }),
   extractDisc: (path: string) => j<{ job: string }>('/api/decomp/extract', { method: 'POST', body: path }),
-  play: () => j<{ pid: number; emulator: string; target: string }>('/api/play', { method: 'POST' }),
+  play: () => j<{ pid: number; emulator: string; target: string; stale: boolean }>('/api/play', { method: 'POST' }),
   catalog: () => j<Catalog>('/api/catalog'),
   entry: (id: number) => j<EntryDetail>('/api/entry/' + id),
   text: (id: number) => j<TextDoc>(`/api/entry/${id}/text`),
   textPreview: (id: number, n: number, text: string, style: number) =>
     j<{ size: TextSize | null; was: TextSize | null }>(`/api/entry/${id}/text/${n}/preview?style=${style}&text=${encodeURIComponent(text)}`),
+  moved: () => j<Moved | null>('/api/moved'),
   saveText: (id: number, changes: Record<number, string>) => j<{ ok: boolean }>(`/api/entry/${id}/text`, send({ changes })),
   textSearch: (q: string) => j<{ q: string; matches: { entry: number; n: number; text: string }[] }>(`/api/text/search?q=${encodeURIComponent(q)}`),
   rosterData: (id: number) => j<RosterData>(`/api/entry/${id}/roster`),
@@ -215,9 +220,9 @@ export const urls = {
 }
 
 // Native file dialogs: the desktop app answers these routes with the picked path (null when cancelled).
-type Native = { pick_iso(): Promise<string | null>; pick_folder(): Promise<string | null>; pick_audio(): Promise<string | null> }
+type Native = { pick_iso(): Promise<string | null>; pick_folder(): Promise<string | null>; pick_audio(): Promise<string | null>; pick_emulator(): Promise<string | null> }
 const pick = (what: string) => async () => (await j<{ path: string | null }>('/api/native/' + what, { method: 'POST' })).path
-const nativeApi: Native = { pick_iso: pick('pick_iso'), pick_folder: pick('pick_folder'), pick_audio: pick('pick_audio') }
+const nativeApi: Native = { pick_iso: pick('pick_iso'), pick_folder: pick('pick_folder'), pick_audio: pick('pick_audio'), pick_emulator: pick('pick_emulator') }
 export const native = (): Native | null => nativeApi
 
 // Files dropped on the window: the app sends their paths as an `mssb-drop` event

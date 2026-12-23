@@ -95,8 +95,12 @@ declares the struct in another way than the index, the whole table can't be.
 On an extracted game a saved table is written into `main.dol` or its REL, and
 the original bytes are kept for Restore. In a decomp folder the numbers are
 rewritten in the C source, leaving the rest of the file alone; a table whose
-source holds macros or `#if` lines is shown but not editable. Japanese text is
-written there as byte escapes. A disc
+source holds `#if` lines or no plain numbers is shown but not editable. Japanese
+text is written there as byte escapes. A macro that stands for a whole row, such as
+`UI_DESC(1, UI_DESC_HIDDEN, 20, UI_NO_PARENT, 22, 0)`, is read as that row
+(`crates/mssb-core/src/cmacro.rs`). A changed argument is changed in the call; for a
+value the macro sets itself, such as the position, the call is replaced with the
+row written out. A disc
 image is view only. The tables are known for the American and Japanese
 releases, and only while the executables keep the original layout.
 
@@ -293,7 +297,12 @@ By default the ISO keeps the original's game ID. To give a mod its own, put a
 ```toml
 game_id = "GYQE77"   # six characters, A to Z and 0 to 9
 title = "My mod"     # optional: the name in the disc header, up to 63 plain characters
+build_date = "now"   # optional, also without a game_id: the date stamp in the code
 ```
+
+`build_date` is `now`, the time of the build, or a date (year, month, day) written exactly like the
+original's, `Ver.05/07/23-11:48:04`. Without it the stamp stays the original one.
+It needs a copy of mssb-dtk whose `configure.py` has `--build-date`.
 
 These keys are for the American release. Another release needs an ID of its own,
 in a table named after it, and keeps the original's without one:
@@ -309,11 +318,16 @@ message. Without the file, or without `game_id`, nothing in the header's ID or
 title changes. Keys the editor doesn't know are ignored. The editor opens such an
 ISO as the release it was made from (`crates/mssb-core/src/modtoml.rs`).
 
-Before you choose a new ID:
+Before you choose a new ID, or play a mod on Project Rio:
 
 - **Project Rio looks for `GYQE01`** in its netplay game list, its Gecko codes and
   more. Expect Rio's own features not to work with another ID, so leave a mod
   meant for playing on Rio without one.
+- **Rio's codes are written for the original game's memory addresses.** New C code
+  can move the addresses, and so can a change in the size of five files the game
+  keeps in memory from the start, such as the menu text. The editor warns about
+  the files, not about the code (`crates/mssb-core/src/resident.rs`). Such a mod
+  works in plain Dolphin and can crash in Rio with its codes on.
 - A memory card save belongs to the ID that made it. The mod starts without the
   player's saves from the original, and can't share them.
 - Dolphin keeps settings, codes and texture packs per game ID.
@@ -607,8 +621,18 @@ and lettering as extra draws lying exactly in the surface below them and just
 obeys its own draw order; a depth buffer cannot separate identical depths, so
 `c3.decal_levels` records which layer each one is. All of that reaches the
 viewer as glTF material `extras` (`decal`, `blend`), which it turns into a
-polygon offset, a render order and additive blending. Without it a stadium's
+polygon offset, additive blending and drawing in the order of the file. Without it a stadium's
 infield comes out under black blobs with the layers tearing into each other.
+
+**Masked layers.** Some draws use two textures, each on coordinates of its own:
+the first is only a mask, and the second is the picture seen through it. The
+emblem in Yoshi Park's outfield and the grass around its bases are one grass
+picture seen through different masks. A texture stays bound until the file
+binds another, so such a draw may name only one of the two. A glTF export has
+the two combined as the material's texture, for programs that know nothing of
+this, and also both originals: `extras.maskedLayer` holds the numbers of the
+`mask` and `picture` textures, and `TEXCOORD_1` places the picture. The viewer
+uses the originals. COLLADA and OBJ have the combined texture only.
 
 glTF and COLLADA also carry the skeleton, the skin and the animation banks (see
 below); OBJ is geometry only, so it comes out in the bind pose split into its
@@ -1161,6 +1185,7 @@ crates/mssb-core/src/
   presets.rs      the character stat table and preset line-ups
   structview.rs   stride and column guesses for undecoded files (the Data tab)
   render.rs       plays songs with the instrument bank's samples
+  resident.rs     warns when edits move the code modules in memory, where Rio's codes look
   c3.rs           C3 GeoPalette model parsing, actors, OBJ and glTF export (rigged)
   dae.rs          COLLADA export: geometry, skeleton, skin, animation clips
   anim.rs         ANIM banks and skin files
@@ -1181,6 +1206,7 @@ crates/mssb-core/src/
   ctext.rs        text in `char` arrays: Shift-JIS and C string literals
   cver.rs         the source as one release sees it: #if VERSION and US_JP() macros
   srcindex.rs     reads the tables and their callers out of mssb-dtk's source
+  soundnames.rs   names for sound groups and effects, from the decomp
   music/          the custom music installer
   config.rs       shipped vs per-user locations
 

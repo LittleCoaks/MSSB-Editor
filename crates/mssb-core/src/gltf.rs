@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 use crate::anim::{bone_order, is_static, py_sum, Bank, OrderedMap, FRAME_RATE};
 use crate::c3::{
     decal_levels, invert, mtx_column_major, skinned_mesh_index, unit, Bone, Draw, Key, Mat4, Mesh,
-    Model,
+    Model, Picture,
 };
 
 const IDENTITY: Mat4 = [
@@ -156,6 +156,16 @@ pub fn to_obj(model: &Model, mtl_name: Option<&str>) -> String {
     lines.join("\n") + "\n"
 }
 
+/// The arguments of `Writer::material`.
+type MaterialKey = (
+    Option<usize>,
+    usize,
+    bool,
+    bool,
+    u32,
+    Option<(usize, usize)>,
+);
+
 /// The glTF buffer, views, accessors, images, textures, materials and samplers
 /// being built, with the lookup tables that share them (c3.py's closures).
 struct Writer<'a> {
@@ -166,7 +176,7 @@ struct Writer<'a> {
     gtextures: Vec<Value>,
     samplers: Vec<Value>,
     materials: Vec<Value>,
-    mat_for: HashMap<(Option<usize>, usize, bool, bool, u32), usize>,
+    mat_for: HashMap<MaterialKey, usize>,
     tex_index: HashMap<(usize, u32), usize>,
     image_index: HashMap<usize, usize>,
     sampler_index: HashMap<u32, usize>,
@@ -253,8 +263,8 @@ impl<'a> Writer<'a> {
             self.samplers.push(json!({
                 "magFilter": 9729,
                 "minFilter": 9987,
-                "wrapS": mode(wrap >> 4),
-                "wrapT": mode(wrap & 0xF),
+                "wrapS": mode(wrap & 0xF),
+                "wrapT": mode(wrap >> 4),
             }));
             self.sampler_index.insert(wrap, self.samplers.len() - 1);
         }
@@ -271,7 +281,9 @@ impl<'a> Writer<'a> {
     /// The material for a draw. `see_through` when the draw's own vertex colours
     /// carry alpha below 1: the game fades those polygons (the mown stripes on a
     /// field are painted at a third of full strength), which an OPAQUE material
-    /// would throw away.
+    /// would throw away. `masked` is the mask and the picture of a draw whose `tex` is the two
+    /// in one, each as a glTF texture: a viewer that knows them can draw the picture at its
+    /// own size.
     fn material(
         &mut self,
         tex: Option<usize>,
@@ -279,8 +291,9 @@ impl<'a> Writer<'a> {
         see_through: bool,
         glow: bool,
         wrap: u32,
+        masked: Option<(usize, usize)>,
     ) -> usize {
-        let key = (tex, decal, see_through, glow, wrap);
+        let key = (tex, decal, see_through, glow, wrap, masked);
         if let Some(&i) = self.mat_for.get(&key) {
             return i;
         }
@@ -335,6 +348,12 @@ impl<'a> Writer<'a> {
             // sun rays). How strong the game draws it is set in code; a third is a guess.
             extras.insert("blend".into(), json!("add"));
             extras.insert("dim".into(), json!(0.35));
+        }
+        if let Some((mask, picture)) = masked {
+            extras.insert(
+                "maskedLayer".into(),
+                json!({"mask": mask, "picture": picture}),
+            );
         }
         if !extras.is_empty() {
             mat["extras"] = Value::Object(extras);
@@ -542,6 +561,21 @@ fn rig(
     (vec![flip], skins, animations)
 }
 
+/// The picture of a masked draw, with its mask and itself as glTF textures. None for any other
+/// draw, and when a corner has no place in the picture.
+fn masked<'a>(w: &mut Writer, m: &Mesh, d: &'a Draw) -> Option<(&'a Picture, (usize, usize))> {
+    let p = d.picture.as_ref()?;
+    let mask = p.mask?;
+    let has = |t| w.textures.contains_key(&t);
+    let placed = |v: &Option<usize>| v.is_some_and(|i| i < m.uvs1.len());
+    let all = p.uvs.len() == d.tris.len() && p.uvs.iter().flatten().all(placed);
+    if !all || !has(mask) || !has(p.texture) {
+        return None;
+    }
+    let mask = w.gltf_texture(mask, d.wrap);
+    Some((p, (mask, w.gltf_texture(p.texture, p.wrap))))
+}
+
 /// The primitives of one mesh, in c3.py's order: per draw, its vertex
 /// accessors, then the index accessor, then the material.
 fn mesh_primitives(
@@ -602,10 +636,12 @@ fn mesh_primitives(
         .collect();
 
     for (di, d) in m.draws.iter().enumerate() {
-        let mut vmap: HashMap<Key, usize> = HashMap::new();
+        let layer = masked(w, m, d);
+        let mut vmap: HashMap<(Key, usize), usize> = HashMap::new();
         let mut pos: Vec<[f64; 3]> = Vec::new();
         let mut nrm: Vec<[f64; 3]> = Vec::new();
         let mut uv: Vec<[f64; 2]> = Vec::new();
+        let mut uv1: Vec<[f64; 2]> = Vec::new();
         let mut col: Vec<[f64; 4]> = Vec::new();
         let mut idx: Vec<usize> = Vec::new();
         let mut joints: Vec<[u16; 4]> = Vec::new();
@@ -615,16 +651,19 @@ fn mesh_primitives(
         let has_n = !m.normals.is_empty() && any_key(|v| v.1.is_some());
         let has_t = !m.uvs.is_empty() && any_key(|v| v.2.is_some());
         let has_c = m.colors.len() > 1 && any_key(|v| v.3.is_some());
-        for key in &d.outward().flatten().collect::<Vec<_>>() {
+        for (n, key) in d.outward().flatten().enumerate() {
+            let key = &key;
+            // the same corner can have another place in the picture; `outward` swaps two
+            let second = layer.map_or(0, |(p, _)| p.uvs[n / 3][[0, 2, 1][n % 3]].unwrap_or(0));
             let Some(p) = key.0.filter(|&p| p < m.positions.len()) else {
                 idx.push(0);
                 continue;
             };
-            let slot = match vmap.get(key) {
+            let slot = match vmap.get(&(*key, second)) {
                 Some(&s) => s,
                 None => {
                     let s = pos.len();
-                    vmap.insert(*key, s);
+                    vmap.insert((*key, second), s);
                     pos.push(m.positions[p]);
                     if Some(mi) == skinned {
                         let mut ws4 = [(0u16, 0.0f64); 4];
@@ -652,6 +691,9 @@ fn mesh_primitives(
                                 .filter(|&i| i < m.uvs.len())
                                 .map_or([0.0, 0.0], |i| m.uvs[i]),
                         );
+                    }
+                    if layer.is_some() {
+                        uv1.push(m.uvs1[second]);
                     }
                     if has_c {
                         col.push(
@@ -709,6 +751,15 @@ fn mesh_primitives(
                 json!(w.add_accessor(view, uv.len(), FLOAT, "VEC2", None)),
             );
         }
+        if layer.is_some() {
+            let coords = uv1.iter().flatten();
+            let blob: Vec<u8> = coords.flat_map(|c| (*c as f32).to_le_bytes()).collect();
+            let view = w.add_view(&blob, Some(TARGET_ARRAY_BUFFER));
+            attrs.insert(
+                "TEXCOORD_1".into(),
+                json!(w.add_accessor(view, uv1.len(), FLOAT, "VEC2", None)),
+            );
+        }
         if has_c {
             let blob: Vec<u8> = col
                 .iter()
@@ -747,7 +798,14 @@ fn mesh_primitives(
         let view = w.add_view(&iblob, Some(TARGET_ELEMENT_ARRAY_BUFFER));
         let indices = w.add_accessor(view, idx.len(), UNSIGNED_INT, "SCALAR", None);
         let faded = has_c && col.iter().any(|c| c[3] < 0.99);
-        let material = w.material(d.texture, level(di), faded, glows[di], d.wrap);
+        let material = w.material(
+            d.texture,
+            level(di),
+            faded,
+            glows[di],
+            d.wrap,
+            layer.map(|l| l.1),
+        );
         prims.push(json!({
             "attributes": Value::Object(attrs),
             "indices": indices,
@@ -1015,6 +1073,54 @@ mod tests {
         assert_eq!(mats[1]["extras"], json!({"decal": 1, "blend": "add"}));
         assert_eq!(mats[1]["alphaMode"], json!("BLEND"));
         assert_eq!(doc["images"].as_array().map(Vec::len), Some(2)); // one per texture, not one per material
+    }
+
+    #[test]
+    fn a_masked_draw_exports_both_textures_and_coordinates() {
+        // the two triangles share their first corner, except for its place in the picture
+        let k = |i: usize| (Some(i), None, Some(i), None);
+        let mut draw = Draw::new(Some(2), vec![[k(0), k(1), k(2)], [k(0), k(2), k(1)]]);
+        draw.picture = Some(Picture {
+            texture: 1,
+            wrap: 0x11,
+            mask: Some(0),
+            uvs: vec![[Some(0), Some(1), Some(2)], [Some(3), Some(2), Some(1)]],
+        });
+        let mut mesh = Mesh::new(
+            "m",
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            vec![],
+            vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+            vec![draw],
+        );
+        mesh.uvs1 = vec![[0.0, 0.0], [2.0, 0.0], [0.0, 2.0], [4.0, -1.0]];
+        let png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let textures = HashMap::from([(0, png.clone()), (1, png.clone()), (2, png)]);
+        let modes = HashMap::from([(2, "alpha".to_string())]);
+        let model = Model { meshes: vec![mesh] };
+        let glb = to_glb(&model, &textures, &[], None, &[], &modes);
+        let doc = glb_json(&glb);
+        let prim = &doc["meshes"][0]["primitives"][0];
+        let accessor =
+            &doc["accessors"][prim["attributes"]["TEXCOORD_1"].as_u64().unwrap() as usize];
+        assert_eq!(accessor["count"], json!(4));
+        let view = &doc["bufferViews"][accessor["bufferView"].as_u64().unwrap() as usize];
+        let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let start = 20 + json_len + 8 + view["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let got: Vec<f32> = glb[start..start + 32]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
+        // corners 0, 2, 1 as an export turns the triangle around, then the first one again
+        assert_eq!(got, [0.0, 0.0, 0.0, 2.0, 2.0, 0.0, 4.0, -1.0]);
+        let mat = &doc["materials"][prim["material"].as_u64().unwrap() as usize];
+        let layer = &mat["extras"]["maskedLayer"];
+        let image = |t: &Value| doc["textures"][t.as_u64().unwrap() as usize]["source"].clone();
+        let base = &mat["pbrMetallicRoughness"]["baseColorTexture"]["index"];
+        let images = [image(&layer["mask"]), image(&layer["picture"]), image(base)];
+        assert!(images[0] != images[1] && images[1] != images[2] && images[0] != images[2]);
     }
 
     #[test]

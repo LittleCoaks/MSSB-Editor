@@ -101,14 +101,13 @@ fn model_hash(m: &c3::Model) -> String {
             p.list(5);
             p.opt_int(d.texture.map(|t| t as i64));
             p.int(i64::from(d.wrap));
-            p.opt_int(d.overlay.map(i64::from));
-            match d.matrix {
-                Some((a, b)) => {
-                    p.list(2);
-                    p.int(i64::from(a));
-                    p.int(i64::from(b));
-                }
-                None => p.none(),
+            p.opt_int(d.picture.as_ref().map(|x| x.texture as i64));
+            if d.tev == 0 {
+                p.none();
+            } else {
+                p.list(2);
+                p.int(i64::from(d.tev >> 16));
+                p.int(i64::from(d.tev & 0xFFFF));
             }
             p.list(d.tris.len());
             for tri in &d.tris {
@@ -120,6 +119,23 @@ fn model_hash(m: &c3::Model) -> String {
                     p.opt_int(v.2.map(|x| x as i64));
                     p.opt_int(v.3.map(|x| x as i64));
                 }
+            }
+        }
+    }
+    // not in the Python hashes: how a masked draw places its picture
+    for mm in m
+        .meshes
+        .iter()
+        .filter(|mm| mm.draws.iter().any(|d| d.picture.is_some()))
+    {
+        p.list(mm.uvs1.len());
+        for q in &mm.uvs1 {
+            p.floats(q);
+        }
+        for x in mm.draws.iter().filter_map(|d| d.picture.as_ref()) {
+            p.int(i64::from(x.wrap));
+            for v in x.uvs.iter().flatten() {
+                p.opt_int(v.map(|x| x as i64));
             }
         }
     }

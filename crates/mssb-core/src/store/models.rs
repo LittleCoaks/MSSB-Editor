@@ -244,15 +244,19 @@ fn rebuilt_mesh(mm: &Mesh, shift: usize, name: String, attach: Option<u16>) -> M
         positions: mm.positions.clone(),
         normals: mm.normals.clone(),
         uvs: mm.uvs.clone(),
+        uvs1: mm.uvs1.clone(),
         draws: mm
             .draws
             .iter()
             .map(|d| Draw {
                 texture: d.texture.map(|t| t + shift),
                 tris: d.tris.clone(),
-                matrix: d.matrix,
+                tev: d.tev,
                 wrap: d.wrap,
-                overlay: d.overlay,
+                picture: d.picture.clone().map(|p| c3::Picture {
+                    texture: p.texture + shift,
+                    ..p
+                }),
             })
             .collect(),
         tpl_names: mm.tpl_names.clone(),
@@ -279,9 +283,10 @@ fn decode(
     Ok((pngs, modes))
 }
 
-/// Draws whose first stage is a greyscale mask on black and whose second stage
-/// is the picture (Python `_masked_layers`): the two stages become one texture,
-/// the picture's colours with the mask's brightness as alpha.
+/// Draws whose first texture is a mask for their second one, a picture on coordinates of its
+/// own. A plain model file has one texture for a surface, so the two become one: the picture's
+/// colours with the mask as alpha, on the mask's coordinates. A picture that repeats comes out
+/// too large that way, so the draw keeps both for a viewer that can use them.
 fn masked_layers(
     m: &mut Model,
     texs: &[Tex<'_>],
@@ -289,68 +294,50 @@ fn masked_layers(
     pngs: &mut Pngs,
     modes: &mut HashMap<usize, String>,
 ) -> Result<()> {
-    // (texture, overlay) -> new texture index, or -1 when the draw keeps its layers
-    let mut made: HashMap<(usize, usize), i64> = HashMap::new();
+    // (mask, picture) -> the texture made of both
+    let mut made: HashMap<(usize, usize), usize> = HashMap::new();
     for mm in m.meshes.iter_mut() {
         for d in mm.draws.iter_mut() {
-            let (Some(ov), Some(tx)) = (d.overlay, d.texture) else {
+            let (Some(mask), Some(picture)) = (d.texture, d.picture.as_mut()) else {
                 continue;
             };
-            let ov = ov as usize;
-            if tx >= texs.len() || ov >= texs.len() {
+            let key = (mask, picture.texture);
+            let (Some((_, mt)), Some((_, pt))) = (texs.get(key.0), texs.get(key.1)) else {
                 continue;
-            }
-            let key = (tx, ov);
-            if !made.contains_key(&key) {
-                let mt = texs[tx].1;
-                let pt = texs[ov].1;
-                let mask = mt.decode_rgba(data)?;
-                let n = mask.len() / 4;
-                let grey = (0..mask.len()).step_by(4).all(|i| {
-                    (i32::from(mask[i]) - i32::from(mask[i + 1])).abs() < 12
-                        && (i32::from(mask[i]) - i32::from(mask[i + 2])).abs() < 12
-                });
-                let black = (0..mask.len()).step_by(4).filter(|&i| mask[i] < 16).count();
-                let max_red = (0..mask.len())
-                    .step_by(4)
-                    .map(|i| mask[i])
-                    .max()
-                    .ok_or_else(|| anyhow!("texture {tx} is empty"))?;
-                // an all-black first stage is a black object with a reflection over it (the Chain Chomp), not a mask
-                let mode = modes.get(&tx).map(String::as_str);
-                if !grey
-                    || (black as f64) < n as f64 * 0.25
-                    || max_red < 128
-                    || !matches!(mode, Some("opaque" | "add" | "beam"))
-                {
-                    made.insert(key, -1);
-                } else {
+            };
+            // the console reads an intensity texture's brightness as its alpha too
+            let grey = matches!(mt.fmt, gx::GX_TF_I4 | gx::GX_TF_I8);
+            let new = match made.get(&key) {
+                Some(&n) => n,
+                None => {
+                    let alpha = mt.decode_rgba(data)?;
                     let pic = pt.decode_rgba(data)?;
-                    let mut out = vec![0u8; n * 4];
+                    let mut out = vec![0u8; alpha.len()];
                     for y in 0..mt.height {
                         let py = y * pt.height / mt.height;
                         for x in 0..mt.width {
                             let o = (y * mt.width + x) * 4;
                             let q = (py * pt.width + x * pt.width / mt.width) * 4;
-                            let src = pic
-                                .get(q..q + 3)
-                                .ok_or_else(|| anyhow!("texture {ov} is shorter than its size"))?;
+                            let src = pic.get(q..q + 3).ok_or_else(|| {
+                                anyhow!("texture {} is shorter than its size", key.1)
+                            })?;
                             out[o..o + 3].copy_from_slice(src);
-                            out[o + 3] = mask[o];
+                            out[o + 3] = alpha[if grey { o } else { o + 3 }];
                         }
                     }
-                    let counted = made.values().filter(|&&v| v >= 0).count();
-                    let new = (pngs.max_key().unwrap_or(0) + 1).max(texs.len() + counted);
+                    if !pngs.contains(key.1) {
+                        pngs.insert(key.1, gx::to_png(pt.width, pt.height, &pic)?);
+                    }
+                    let new = (pngs.max_key().unwrap_or(0) + 1).max(texs.len() + made.len());
                     pngs.insert(new, gx::to_png(mt.width, mt.height, &out)?);
                     modes.insert(new, "alpha".to_string());
-                    made.insert(key, new as i64);
+                    made.insert(key, new);
+                    new
                 }
-            }
-            let v = made[&key];
-            if v >= 0 {
-                d.texture = Some(v as usize);
-                d.overlay = None;
-            }
+            };
+            d.texture = Some(new);
+            // every mask in the game is one; a viewer reads the mask from its brightness
+            picture.mask = grey.then_some(mask);
         }
     }
     Ok(())

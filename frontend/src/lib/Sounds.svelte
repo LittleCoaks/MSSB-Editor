@@ -55,7 +55,7 @@
             {#each list as SoundGroup[] as g (g.entry)}
               <li class:on={g.entry === current}>
                 <a href={to('sounds', g.entry)}>
-                  <span class="nm">{g.name}</span><span class="dim sub">{g.sfx ? `${g.sfx} sounds` : `${g.samples} samples`}</span>
+                  <span class="nm" title={g.name}>{g.name}</span><span class="dim sub">{g.sfx ? `${g.sfx} sounds` : `${g.samples} samples`}</span>
                 </a>
               </li>
             {/each}

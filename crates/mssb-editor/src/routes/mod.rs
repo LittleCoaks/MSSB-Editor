@@ -75,6 +75,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
         entries::get_text_preview_png,
     ),
     ("POST", "/api/entry/{id}/text", edit::post_text),
+    ("GET", "/api/moved", edit::get_moved),
     ("GET", "/api/entry/{id}/text.txt", entries::get_text_txt),
     ("GET", "/api/entry/{id}/roster.json", entries::get_roster),
     ("GET", "/api/entry/{id}/roster", entries::get_roster),

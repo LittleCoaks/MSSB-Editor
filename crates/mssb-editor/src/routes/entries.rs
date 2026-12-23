@@ -8,6 +8,7 @@ use mssb_core::copies::copies_of;
 use mssb_core::edit::Editor;
 use mssb_core::index::Entry;
 use mssb_core::presets;
+use mssb_core::soundnames;
 use mssb_core::store::media::ExtractOpts;
 use mssb_core::store::Store;
 use mssb_core::values::Values;
@@ -92,7 +93,12 @@ pub fn entry_detail(st: &Store, e: &Entry) -> anyhow::Result<Value> {
     let has_textures = !textures.is_empty();
     d.insert("textures".into(), json!(textures));
     d.insert("audio".into(), json!(fi.audio));
-    d.insert("sfx".into(), json!(fi.sfx));
+    let mut sfx = json!(fi.sfx);
+    for f in sfx.as_array_mut().into_iter().flatten() {
+        let id = f["id"].as_u64().and_then(|id| u16::try_from(id).ok());
+        f["name"] = json!(id.and_then(soundnames::effect));
+    }
+    d.insert("sfx".into(), sfx);
     d.insert("songs".into(), json!(fi.songs));
     d.insert("group".into(), json!(fi.group));
     d.insert("text".into(), json!(fi.text));

@@ -150,6 +150,8 @@ fn exports_match_the_reference() {
         fs::write(dir.join("mario_stadium.zip"), zip).unwrap();
     }
     s.add("mario_stadium.dae", dae.as_bytes());
+    // its emblem, base rings and trim are pictures seen through masks
+    s.model("yoshi_field", "stadium/yoshi_park.dat", 3, &still);
     let mesh = s.st.collision_mesh(&stadium).unwrap();
     let mesh = serde_json::to_vec(&mesh).unwrap();
     s.add("mario_stadium_collision.json", &mesh);
@@ -196,6 +198,31 @@ fn exports_match_the_reference() {
         .filter(|k| want.get(*k) != s.got.get(*k))
         .collect();
     assert!(differ.is_empty(), "changed: {differ:?}");
+}
+
+/// Yoshi Park's emblem and base rings share one grass picture and have masks of their own, and
+/// second base uses the picture that the draw before it left bound.
+#[test]
+fn yoshi_park_masks_keep_their_pictures() {
+    let Ok(game) = std::env::var("MSSB_GAME") else {
+        eprintln!("MSSB_GAME not set, skipping");
+        return;
+    };
+    let game = Game::detect(Some(Path::new(&game)), None);
+    let st = Store::open(None, None, Some(game)).expect("store");
+    let path = "stadium/yoshi_park.dat";
+    let id = *st.paths.iter().find(|(_, p)| *p == path).expect(path).0;
+    let e = st.by_id(id).unwrap().clone();
+    let (m, pngs, ..) = st.export_model(&e, 3, &ModelOpts::default()).unwrap();
+    let pair = |mesh: usize, draw: usize| {
+        let p = m.meshes[mesh].draws[draw].picture.as_ref().expect("masked");
+        (p.mask.expect("mask"), p.texture)
+    };
+    assert_eq!((pair(0, 90), pair(0, 94)), ((15, 6), (17, 12)));
+    assert!((156..163).all(|d| pair(2, d) == (17, 6)));
+    assert!([6, 12, 15, 17]
+        .iter()
+        .all(|&t| pngs.iter().any(|(i, _)| i == t)));
 }
 
 /// The console draws triangles whose corners run clockwise, and model files hold them the other
