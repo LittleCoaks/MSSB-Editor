@@ -54,6 +54,24 @@ In this order:
       weights.
 - [ ] **6. Animations and sequenced songs.** Tracks from glTF, songs from MIDI.
 - [ ] **Game values the source writes as names**, and the European version's values.
+- [ ] **New assets in a decomp folder.** A mod adds a file to the game under a
+      name, its C code loads it by that name, and Build packs it. Nothing the
+      game already has moves.
+  - [ ] Stage 1: files already in the game's format, and copies of the game's files.
+  - [ ] Stage 2: pictures, sounds, songs and animations from PNG, WAV, MIDI and
+        glTF, and new streamed music.
+
+Small things:
+
+- [ ] Undoing a cloned character leaves its copied files, about 3 MB, at the end
+      of `ZZZZ.dat`. The game doesn't use them.
+
+### After v1.0
+
+- [ ] **New stadiums and characters** (stage 3 of new assets), beside the ones the
+      game has. They need rows in many of the code's tables, places on the select
+      screens, and for a character more room in the save. Replacing existing
+      stadiums and characters is in v1.0, above.
 
 ## Rust and decomp folders
 
@@ -68,6 +86,8 @@ data extracted into an `assets/` folder.
   - [x] Reference check: `tests/reference/GYQE01.json` holds the hashes for
         every entry of the retail US disc. Run it with
         `MSSB_GAME=<iso> cargo test --release -p mssb-core --test reference`.
+        `--test samples` does the same for exported models, songs and movies, and
+        `-p mssb-editor --test edit_and_undo` makes every kind of edit and undoes it.
   - [x] Cargo workspace (`crates/`): `mssb-core` (mssbtool's library), the
         `mssbtool` command line and the `mssb-editor` app. Rust runs in CI on
         Windows, Linux and macOS.

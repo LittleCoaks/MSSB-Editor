@@ -8,7 +8,7 @@ import { api, urls, type RosterEntry, type StadiumEntry } from './api'
 export interface Shot { entry: number; parts?: string; park?: boolean; portrait?: boolean }
 
 const SIZE = 192
-const LOOK = 2   // raise when the pictures should be drawn again
+const LOOK = 3   // raise when the pictures should be drawn again
 let renderer: THREE.WebGLRenderer | null = null
 let queue: Promise<unknown> = Promise.resolve()
 const kept = new Map<string, Promise<string>>()   // drawn or asked for since the app opened
