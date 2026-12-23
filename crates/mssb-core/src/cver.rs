@@ -194,10 +194,10 @@ fn pick(out: &mut [u8], code: &mut [u8], version: i64) {
     }
 }
 
-type Args = Vec<(usize, usize)>;
+pub(crate) type Args = Vec<(usize, usize)>;
 
 /// The arguments between the bracket at `open` and the one that closes it.
-fn arguments(code: &[u8], open: usize) -> Option<(Args, usize)> {
+pub(crate) fn arguments(code: &[u8], open: usize) -> Option<(Args, usize)> {
     let (mut depth, mut from, mut args) = (0, open + 1, Vec::new());
     for (k, c) in code.iter().enumerate().skip(open) {
         match c {
