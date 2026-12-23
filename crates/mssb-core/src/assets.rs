@@ -45,7 +45,7 @@ use anyhow::{bail, Context, Result};
 
 use crate::added::{self, Added, Source};
 use crate::disc::{open_image, sha1_hex, OrigDisc, OrigSource};
-use crate::{aram, fst, lzss};
+use crate::{aram, cancel, fst, lzss};
 
 pub const ARCHIVE: &str = "ZZZZ.dat";
 const SECTOR: u64 = 0x800;
@@ -190,6 +190,7 @@ impl ArchiveReader {
     }
 
     pub fn read(&mut self, offset: u32, len: u32) -> Result<Vec<u8>> {
+        cancel::check()?;
         if offset as u64 + len as u64 > self.len {
             bail!("{len:#x} bytes at {offset:#x} run past the end of the file");
         }
@@ -262,6 +263,7 @@ pub fn extract(
     let mut paths = std::collections::HashSet::new();
     let (mut written, mut kept, mut total) = (0, Vec::new(), 0);
     let mut put = |path: &str, data: Vec<u8>| -> Result<()> {
+        cancel::check()?;
         total += 1;
         paths.insert(path.to_string());
         lines.push_str(&format!("{} {path}\n", sha1_hex(&data)));
@@ -373,6 +375,7 @@ impl HashCache {
     }
 
     fn sha1(&mut self, rel: &str, file: &Path) -> Result<String> {
+        cancel::check()?;
         let md = fs::metadata(file).with_context(|| {
             format!(
                 "{} is missing (extract your disc image into the decomp folder again)",
@@ -583,6 +586,7 @@ fn write_pack(
     // files after the chunk go last, when it is known how many have to make room
     changed.sort_by_key(|a| !a.rel);
     for a in &changed {
+        cancel::check()?;
         let data = fs::read(assets.join(&a.path))?;
         if data.len() > SIZE_MASK as usize {
             bail!(

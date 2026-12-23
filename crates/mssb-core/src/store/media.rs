@@ -15,6 +15,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Map};
 
 use super::{ext_by_kind, lock, read_dol, safe_name, BlobCache, Lru, Store};
+use crate::cancel;
 use crate::config;
 use crate::dolphin;
 use crate::dsp;
@@ -744,6 +745,8 @@ impl Store {
         ));
         if verify {
             ents = index::verify_entries(ents, &archive, VERIFY_PROBE);
+            // reads that a stopped job refused would look like files that aren't there
+            cancel::check()?;
             log(&format!(
                 "verified: {} entries ({}s)",
                 ents.len(),
@@ -787,6 +790,7 @@ impl Store {
         }
         if classify {
             for i in 0..ents.len() {
+                cancel::check()?;
                 if ents[i].archive != ARCHIVE_NAME {
                     ents[i].kind = "rel".to_string();
                     continue;
@@ -814,6 +818,12 @@ impl Store {
                 let this: &Store = self;
                 let data = |e: &Entry| this.data(e).map(|d| d.as_ref().clone());
                 twins::annotate(&data, &mut ents, log);
+            }
+            if let Err(e) = cancel::check() {
+                // what was read here is kept under the new numbers, and the old index stays
+                lock(&self.data).retain(|_| false);
+                lock(&self.info).clear();
+                return Err(e);
             }
             log(&format!("annotated unreferenced files ({}s)", elapsed()));
         }
