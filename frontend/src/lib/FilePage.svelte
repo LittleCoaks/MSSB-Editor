@@ -13,6 +13,7 @@
   import FileSongs from './FileSongs.svelte'
   import FileDetails from './FileDetails.svelte'
   import UsedBy from './UsedBy.svelte'
+  import MovedNotice from './MovedNotice.svelte'
 
   let { id }: { id: number } = $props()
 
@@ -188,6 +189,8 @@
         {#if exportNote}<div class="small {exportNote.bad ? 'warn' : 'dim'}" style="margin-top:6px">{exportNote.text}</div>{/if}
       </details>
     {/if}
+
+    <MovedNotice file={d.id} />
 
     <section class="block viewer">
       {#if viewers.length > 1}

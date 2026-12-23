@@ -3,6 +3,7 @@
   import { api, pollJob, type Job } from './api'
   import { app } from './state.svelte'
   import { mayGo, BUILD, PLAY } from './unsaved.svelte'
+  import MovedNotice from './MovedNotice.svelte'
 
   let job = $state<Job | null>(null)
   let open = $state(false)
@@ -80,6 +81,7 @@
     </div>
     {#if job.state === 'error'}<div class="err">{job.error}</div>{/if}
     <pre bind:this={logEl}>{(job.log ?? []).join('\n')}</pre>
+    {#if job.state === 'done'}<div class="after"><MovedNotice /></div>{/if}
   </div>
 {/if}
 
@@ -90,6 +92,7 @@
     background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 30px #0008; z-index: 50; white-space: normal; }
   .head { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); }
   .head span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .after { padding: 0 10px; }
   .close { margin-left: auto; background: none; border: none; color: var(--dim); cursor: pointer; }
   pre { margin: 0; padding: 8px 10px; overflow: auto; font-size: 12px; line-height: 1.35; flex: 1; min-height: 120px; white-space: pre-wrap; }
 </style>

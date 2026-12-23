@@ -317,11 +317,16 @@ message. Without the file, or without `game_id`, nothing in the header's ID or
 title changes. Keys the editor doesn't know are ignored. The editor opens such an
 ISO as the release it was made from (`crates/mssb-core/src/modtoml.rs`).
 
-Before you choose a new ID:
+Before you choose a new ID, or play a mod on Project Rio:
 
 - **Project Rio looks for `GYQE01`** in its netplay game list, its Gecko codes and
   more. Expect Rio's own features not to work with another ID, so leave a mod
   meant for playing on Rio without one.
+- **Rio's codes are written for the original game's memory addresses.** New C code
+  can move the addresses, and so can a change in the size of five files the game
+  keeps in memory from the start, such as the menu text. The editor warns about
+  the files, not about the code (`crates/mssb-core/src/resident.rs`). Such a mod
+  works in plain Dolphin and can crash in Rio with its codes on.
 - A memory card save belongs to the ID that made it. The mod starts without the
   player's saves from the original, and can't share them.
 - Dolphin keeps settings, codes and texture packs per game ID.
@@ -1179,6 +1184,7 @@ crates/mssb-core/src/
   presets.rs      the character stat table and preset line-ups
   structview.rs   stride and column guesses for undecoded files (the Data tab)
   render.rs       plays songs with the instrument bank's samples
+  resident.rs     warns when edits move the code modules in memory, where Rio's codes look
   c3.rs           C3 GeoPalette model parsing, actors, OBJ and glTF export (rigged)
   dae.rs          COLLADA export: geometry, skeleton, skin, animation clips
   anim.rs         ANIM banks and skin files
