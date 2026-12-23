@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use mssb_core::builddisc::{build_disc, Options};
 use mssb_core::fst::{self, Entry, Kind};
+use mssb_core::modtoml::Header;
 
 fn tempdir(name: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("mssbtool-{name}-{}", std::process::id()));
@@ -141,6 +142,7 @@ fn iso_and_folder_output() {
         replacements: repl.clone(),
         patches: vec![],
         copy: false,
+        header: None,
     })
     .unwrap();
     let got = read_iso_files(&iso, &new_dol);
@@ -174,6 +176,25 @@ fn iso_and_folder_output() {
     assert!(fst_off >= dol_off + new_dol.len() as u64);
     // not padded to full disc size
     assert!(fs::metadata(&iso).unwrap().len() < 0x100000);
+    // a mod's own ID and title change nothing else
+    let named = tmp.join("named.iso");
+    build_disc(&Options {
+        orig_dir: orig.clone(),
+        out: named.clone(),
+        replacements: repl.clone(),
+        patches: vec![],
+        copy: false,
+        header: Some(Header {
+            game_id: "GYQE77".into(),
+            title: Some("Mine".into()),
+        }),
+    })
+    .unwrap();
+    let mut plain = fs::read(&iso).unwrap();
+    plain[..6].copy_from_slice(b"GYQE77");
+    plain[0x20..0x60].fill(0);
+    plain[0x20..0x24].copy_from_slice(b"Mine");
+    assert!(fs::read(&named).unwrap() == plain);
     // apploader intact at 0x2440
     f.seek(SeekFrom::Start(0x2440)).unwrap();
     let mut a = vec![0u8; make_apploader().len()];
@@ -190,6 +211,7 @@ fn iso_and_folder_output() {
             replacements: repl.clone(),
             patches: vec![],
             copy: false,
+            header: None,
         })
         .unwrap();
         let _ = round;
@@ -224,6 +246,7 @@ fn iso_and_folder_output() {
         replacements: vec![],
         patches: vec![],
         copy: true,
+        header: None,
     })
     .unwrap();
     assert!(!fs::symlink_metadata(out2.join("files/sub/x.bin"))
@@ -245,6 +268,7 @@ fn iso_and_folder_output() {
         replacements: vec![],
         patches: vec![],
         copy: false,
+        header: None,
     })
     .unwrap();
     let again = tmp.join("again.iso");
@@ -254,6 +278,7 @@ fn iso_and_folder_output() {
         replacements: vec![],
         patches: vec![],
         copy: false,
+        header: None,
     })
     .unwrap();
     assert!(
@@ -267,6 +292,7 @@ fn iso_and_folder_output() {
         replacements: repl.clone(),
         patches: vec![],
         copy: false,
+        header: None,
     })
     .unwrap();
     assert!(
@@ -281,6 +307,7 @@ fn iso_and_folder_output() {
         replacements: repl.clone(),
         patches: vec![],
         copy: false,
+        header: None,
     })
     .unwrap();
     assert_eq!(
@@ -302,6 +329,7 @@ fn iso_and_folder_output() {
             replacements: vec![(disc.into(), tmp.join("new.dol"))],
             patches: vec![],
             copy: false,
+            header: None,
         })
     };
     assert!(bad("files/nope.bin").is_err());
@@ -313,6 +341,7 @@ fn iso_and_folder_output() {
         out: orig.clone(),
         replacements: vec![],
         patches: vec![],
+        header: None,
         copy: false
     })
     .is_err());
@@ -354,6 +383,7 @@ fn patched_file() {
         replacements: vec![],
         patches,
         copy: false,
+        header: None,
     })
     .unwrap();
 
@@ -376,6 +406,7 @@ fn patched_file() {
         replacements: vec![],
         patches,
         copy: false,
+        header: None,
     })
     .unwrap();
     let got = read_iso_files(&iso, &make_tiny_dol());

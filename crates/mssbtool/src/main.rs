@@ -174,6 +174,7 @@ fn main() -> Result<()> {
                 replacements,
                 patches,
                 copy,
+                header: None,
             })
         }
         Cmd::Assets(AssetsCmd::Extract {
