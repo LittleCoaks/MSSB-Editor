@@ -52,7 +52,7 @@ pub fn exe_dir() -> PathBuf {
 }
 
 /// The home folder: USERPROFILE on Windows, HOME elsewhere.
-fn home_dir() -> PathBuf {
+pub(crate) fn home_dir() -> PathBuf {
     let vars: &[&str] = if cfg!(windows) {
         &["USERPROFILE", "HOME"]
     } else {

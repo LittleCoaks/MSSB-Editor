@@ -20,7 +20,8 @@ class AppState {
   editedFiles = $state<number[]>([])       // the ones edited, each restored on its own
   clones = $state<SlotInfo[]>([])          // character slots that play as another character
   modifiedTables = $state<string[]>([])    // changed tables of game values
-  version = $state(0)                      // goes up after an edit, so images reload
+  // goes up after an edit, so images reload; starts at the time, as the browser keeps images from the last run for an hour
+  version = $state(Date.now())
   update = $state<UpdateInfo | null>(null) // version and the last release check
   updateDismissed = $state(false)
   private owners = new Map<number, Owner>()
@@ -119,7 +120,7 @@ class AppState {
 
   /** The character or stadium a file belongs to, if it has one. */
   ownerOf(e: EntrySummary): Owner | null { return this.owners.get(e.id) ?? null }
-  nameOf(e: EntrySummary): string { return friendlyName(e) }
+  nameOf(e: EntrySummary): string { void this.catalog; return friendlyName(e) }   // the catalog holds most names
   get changes() { return this.editedFiles.length + this.modifiedTables.length + this.clones.length }
   /** Whether files can be replaced in the open game as it is now. */
   get canEdit() { return !!this.game?.edit_ready }

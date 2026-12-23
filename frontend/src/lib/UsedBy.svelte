@@ -6,13 +6,13 @@
   const LIMIT = 6
   type Row = { table: string; file: string | null; line: number | null; by: CodeUse[]; more: number }
 
-  // One row per table: the functions that load it, with the file each is in.
+  // One row per table: the functions that load it, each once, with the file each is in.
   function group(list: FileUse[]): Row[] {
     const m = new Map<string, Row>()
     for (const u of list) {
       let r = m.get(u.table)
       if (!r) { r = { table: u.table, file: u.file, line: u.line, by: [], more: 0 }; m.set(u.table, r) }
-      for (const b of u.by) if (!r.by.some(x => x.file === b.file && x.line === b.line && x.fn === b.fn)) r.by.push(b)
+      for (const b of u.by) if (!r.by.some(x => x.file === b.file && x.fn === b.fn && (b.fn || x.line === b.line))) r.by.push(b)
       r.more += Math.max(0, u.by_total - u.by.length)
     }
     return [...m.values()]

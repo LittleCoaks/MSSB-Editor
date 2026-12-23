@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { app } from './lib/state.svelte'
   import { router, to, type PageId } from './lib/router.svelte'
-  import { PLACES } from './lib/places'
+  import { PLACES, kindOf } from './lib/places'
   import Search from './lib/Search.svelte'
   import PlayBar from './lib/PlayBar.svelte'
   import Home from './lib/Home.svelte'
@@ -50,12 +50,12 @@
   }
 
   const ok = $derived(!!app.game?.ok)
-  // a file belongs under its character or stadium in the sidebar, else under All files
+  // a file belongs under its character, its stadium or Text in the sidebar, else under All files
   const section = $derived.by((): PageId => {
     if (router.page !== 'file') return router.page
     const e = app.entries.get(+router.id)
     const owner = e && app.ownerOf(e)
-    return owner ? (owner.href.split('/')[1] as PageId) : 'files'
+    return owner ? (owner.href.split('/')[1] as PageId) : e && kindOf(e) === 'text' ? 'text' : 'files'
   })
   // a new game, or another release of the decomp folder: no page keeps the old one's data
   const gameKey = $derived((app.game?.setting ?? '') + '|' + (app.game?.release ?? ''))

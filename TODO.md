@@ -155,8 +155,8 @@ What it takes:
 - [x] The Japanese version, beside the American one in the same folder.
 - [ ] The European version. The code takes any release in `decomp::RELEASES`;
       its text, sounds and file list still need checking.
-- [ ] *Start a code mod* in the editor: fork or download the decomp, extract the
-      disc into it, open it.
+- [x] *Start a code mod* in the editor: copy the decomp or a fork of it, open it,
+      extract the disc into it.
 - [ ] Decide what `assets/` holds: the game's own formats, as now, or PNG, glTF
       and WAV converted by the build. The second needs an encoder for every
       format, so it follows the v1.0 list.

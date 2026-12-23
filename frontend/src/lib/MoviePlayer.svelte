@@ -3,6 +3,7 @@
   // fetched by number and drawn on a canvas, a few seconds ahead.
   import { onMount } from 'svelte'
   import { api, urls, pollJob, type MovieInfo } from './api'
+  import { app } from './state.svelte'
 
   let { entry }: { entry: number } = $props()
   let info = $state<MovieInfo | null>(null)
@@ -62,7 +63,7 @@
   function ensure(n: number) {
     if (!info?.frames || n < 0 || n >= info.frames || cache.has(n) || fetching.has(n)) return
     fetching.add(n)
-    fetch(urls.movieFrame(entry, n)).then(r => r.blob()).then(createImageBitmap).then(b => { cache.set(n, b); fetching.delete(n) }).catch(() => fetching.delete(n))
+    fetch(urls.movieFrame(entry, n) + '?v=' + app.version).then(r => r.blob()).then(createImageBitmap).then(b => { cache.set(n, b); fetching.delete(n) }).catch(() => fetching.delete(n))
   }
   function tick() {
     if (!alive) return
@@ -105,5 +106,5 @@
     {#if msg}<span class="dim">{msg}</span>{/if}
   </div>
   <canvas bind:this={canvas} style="width:100%;max-width:{info.width}px;display:block;background:#000;border-radius:6px"></canvas>
-  <audio bind:this={audio} controls src={urls.movieAudio(entry)} style="width:100%;max-width:{info.width}px;margin-top:6px"></audio>
+  <audio bind:this={audio} controls src={urls.movieAudio(entry) + '?v=' + app.version} style="width:100%;max-width:{info.width}px;margin-top:6px"></audio>
 {/if}

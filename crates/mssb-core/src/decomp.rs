@@ -259,6 +259,19 @@ pub fn extract(root: &Path, r: &Release, image: &Path, log: &mut dyn FnMut(&str)
     Ok(())
 }
 
+/// Whether a build would find ninja.
+pub(crate) fn has_ninja() -> bool {
+    let Ok(py) = python_command() else {
+        return find_on_path("ninja").is_some();
+    };
+    let python = || {
+        let mut c = Command::new(&py.program);
+        c.args(&py.args);
+        c
+    };
+    ninja_command(&python).is_ok()
+}
+
 /// ninja, or the `ninja` package of the Python that runs configure.py.
 fn ninja_command(python: &dyn Fn() -> Command) -> Result<Command> {
     if let Some(exe) = find_on_path("ninja") {

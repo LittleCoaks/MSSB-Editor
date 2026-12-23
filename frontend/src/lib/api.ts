@@ -31,6 +31,8 @@ export interface EntryDetail extends EntrySummary {
 }
 export interface IndexDoc { meta: Record<string, any>; archive: string | null; archive_size: number; entries: EntrySummary[]; error?: string }
 export interface Release { key: string; word: string; extracted: boolean }
+/** What starting and building a code mod finds on this computer. */
+export interface ModTools { git: boolean; python: boolean; ninja: boolean; folder: string }
 export interface GameInfo {
   setting: string | null; layout: string; iso: string | null; files_dir: string | null; sys_dir: string | null; dol: string | null;
   archive: string | null; archive_source: string | null; writable: boolean; project?: boolean; takes_disc?: boolean;
@@ -138,6 +140,8 @@ export const api = {
   build: () => j<{ job: string }>('/api/build', { method: 'POST' }),
   setRelease: (key: string) => j<GameInfo>('/api/decomp/release?key=' + encodeURIComponent(key), { method: 'POST' }),
   extractDisc: (path: string) => j<{ job: string }>('/api/decomp/extract', { method: 'POST', body: path }),
+  modTools: () => j<ModTools>('/api/mod/tools'),
+  startMod: (folder: string, fork: string, disc: string) => j<{ job: string }>('/api/mod/start', send({ folder, fork, disc })),
   play: () => j<{ pid: number; emulator: string; target: string; stale: boolean }>('/api/play', { method: 'POST' }),
   catalog: () => j<Catalog>('/api/catalog'),
   entry: (id: number) => j<EntryDetail>('/api/entry/' + id),

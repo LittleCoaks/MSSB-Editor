@@ -260,12 +260,19 @@ produced from the user's own copy after a game is selected:
 A decomp folder is a copy of [mssb-dtk](https://github.com/ProjectRio/mssb-dtk),
 the game's C source. Mods that change the game's code start here:
 
-1. Fork mssb-dtk and clone your fork. Building needs
-   [Python](https://www.python.org/) and ninja (`pip install ninja`).
-2. Open the folder in the editor, and choose your disc image when it asks. It has
-   to be an unmodified copy of the American or Japanese release (any image format).
+1. Under **Game and settings**, open **Start a code mod**. Choose a new folder and your
+   disc image, which has to be an unmodified copy of the American or Japanese
+   release (any image format). To put the mod on GitHub, fork mssb-dtk first and
+   give your fork's address.
+2. Building needs [Python](https://www.python.org/) and ninja (`pip install ninja`).
+   The editor says when one is missing.
 3. Change what you like: assets and game values in the editor, code in `src/`.
 4. Press **Build**, then **Play**.
+
+With git installed the new folder is a clone, and a fork's clone gets mssb-dtk as
+the remote `upstream`. Without git it is a plain download
+(`crates/mssb-core/src/newmod.rs`). A copy you already have opens with **Browse for
+folder**, and the editor then asks for the disc image.
 
 The editor puts what the build reads in `orig/`, and the game's data in
 `assets/`: the files of ZZZZ.dat decompressed, under mssb-dtk's names, and the
@@ -1213,6 +1220,7 @@ crates/mssb-core/src/
   added.rs        the files a decomp folder adds to the game, and their C names
   store/added.rs  the same files as entries beside the game's own
   modtoml.rs      a decomp folder's mod.toml: the built ISO's own game ID and title
+  newmod.rs       start a code mod: a new copy of mssb-dtk
   places.rs       where a built game keeps its files, from the records in its code
   aram.rs         makes the ARAM chunk longer for files that outgrow their places
   buffers.rs      refuses files the game would load into too little memory

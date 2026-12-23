@@ -115,5 +115,6 @@
   .texgrid { display: flex; flex-wrap: wrap; gap: 8px; }
   .tex { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px; background: var(--panel); }
   .tex .checker { display: inline-block; }
+  .big { scroll-margin-top: 56px; }   /* clear of the tabs that stay at the top of a character's page */
   .big .row { margin-bottom: 2px; }
 </style>

@@ -727,6 +727,12 @@ fn ascii_lossy(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// The game ID of a disc image. None when the image can't be read.
+pub(crate) fn image_id(iso: &Path) -> Option<String> {
+    let header = read_header(iso);
+    Some(String::from_utf8_lossy(header.get(..6)?).into_owned())
+}
+
 /// The first [`HEADER_LEN`] bytes of an image's data partition (boot.bin, then
 /// the start of bi2.bin). Empty when the image cannot be read.
 fn read_header(iso: &Path) -> Vec<u8> {
@@ -1294,10 +1300,11 @@ pub fn current_game() -> Game {
 
 /// Chooses the game: checks it, then saves it (and the paired folder) to config.json.
 ///
-/// Errors with the detection problem when the game cannot be used.
+/// Errors with the detection problem when the game cannot be used. A decomp folder that only
+/// lacks the disc's files can be: they are extracted into it once it is open.
 pub fn set_game(path: &Path, files: Option<&Path>) -> Result<Game> {
     let g = Game::detect(Some(path), files);
-    if !g.problem.is_empty() {
+    if !g.problem.is_empty() && !g.needs_disc() {
         bail!("{}", g.problem);
     }
     let mut cfg = load_config();
