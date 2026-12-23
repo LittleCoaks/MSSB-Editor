@@ -169,7 +169,6 @@
 {:else if only !== undefined}
   {#if one}
     <div class="one">
-      <h2>{one.name}</h2>
       {#each GROUPS as [title, fields]}
         <section class="group">
           <h3>{title}</h3>

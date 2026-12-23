@@ -5,6 +5,7 @@
 
   // A sample can be replaced with a sound file; every group that has the sample changes with it.
   import { app } from './state.svelte'
+  import ReplaceSound from './ReplaceSound.svelte'
 
   let { entry, audio, sfx, group, onchanged }: { entry: number; audio: AudioStream[]; sfx: SfxInfo[]; group: GroupInfo | null; onchanged: () => Promise<void> } = $props()
 
@@ -61,13 +62,17 @@
   const isChanged = (r: Row) => r.sample !== null && (changed.includes(r.sample) || (r.stereo && changed.includes(r.sample + 1)))
 
   let open = $state<string | null>(null)   // the row whose sound is being replaced
-  let file = $state<File | null>(null)
-  let loop = $state<'auto' | 'on' | 'off'>('auto')
-  let rate = $state('')
   let busy = $state(false)
   let note = $state<{ text: string; bad: boolean } | null>(null)
-  function edit(r: Row) { open = open === r.key ? null : r.key; file = null; loop = 'auto'; rate = ''; note = null }
+  function edit(r: Row) { open = open === r.key ? null : r.key; note = null }
   const groups = (n: number) => n > 1 ? ` in ${n} sound groups` : ''
+  // a replace is done: the form closes and the page reads the group again
+  async function done(text: string) {
+    player?.pause()
+    now = null; open = null
+    note = { text, bad: false }
+    await onchanged()
+  }
   async function change(what: () => Promise<{ files: number }>, done: string) {
     busy = true; note = null
     try {
@@ -77,12 +82,6 @@
       note = { text: r.files ? done + groups(r.files) : 'Nothing changed', bad: false }
       await onchanged()
     } catch (e: any) { note = { text: e.message, bad: true } } finally { busy = false }
-  }
-  function replace(r: Row) {
-    if (!file) return
-    const fd = new FormData()
-    fd.append('file', file); fd.append('loop', loop); fd.append('rate', rate); fd.append('stereo', r.stereo ? '1' : '0')
-    change(() => api.replaceSound(entry, r.sample!, fd), `Replaced ${r.name}`)
   }
   const restore = (r: Row) => change(() => api.restoreSound(entry, r.sample!, r.stereo), `Restored ${r.name}`)
 
@@ -128,14 +127,7 @@
       </tr>
       {#if open === r.key && r.sample !== null}
         <tr class="edit"><td></td><td colspan="5">
-          <div class="row">
-            <label class="btn">{file ? file.name : 'Choose a sound file…'} <input type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac,.aiff,.aif,.opus,.wma" hidden onchange={e => (file = (e.target as HTMLInputElement).files?.[0] ?? null)}></label>
-            <label>Loop <select bind:value={loop}><option value="auto">as the original</option><option value="on">loop</option><option value="off">play once</option></select></label>
-            <label>Rate <select bind:value={rate}><option value="">as the original ({r.rate} Hz)</option>{#each [48000, 44100, 32000, 22050, 16000] as x}<option value={String(x)}>{x} Hz</option>{/each}</select></label>
-            <button class="primary" disabled={busy || !file} onclick={() => replace(r)}>{busy ? 'Replacing…' : `Replace ${r.stereo ? `samples ${r.sample + 1} + ${r.sample + 2}` : `sample ${r.sample + 1}`}`}</button>
-            <button disabled={busy} onclick={() => (open = null)}>Cancel</button>
-          </div>
-          <div class="dim small">{r.stereo ? 'The left and right channels go into the two samples.' : 'A stereo file is mixed to mono.'} Loop points saved in a WAV are used; otherwise a looping sound repeats from its start. A lower rate takes less of the game's audio memory.</div>
+          <ReplaceSound {entry} sample={r.sample} stereo={r.stereo} rate={r.rate} name={r.stereo ? `samples ${r.sample + 1} + ${r.sample + 2}` : `sample ${r.sample + 1}`} oncancel={() => (open = null)} ondone={done} />
         </td></tr>
       {/if}
     {/each}
@@ -161,7 +153,6 @@
   tbody tr:hover { background: var(--panel2); }
   tbody tr.on { background: var(--sel); }
   tbody tr.edit { cursor: default; background: var(--panel2); }
-  tr.edit .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0; }
   .changed { color: var(--acc); }
   button.small { padding: 1px 7px; font-size: 11px; }
   tbody tr.off { cursor: default; opacity: .55; }
