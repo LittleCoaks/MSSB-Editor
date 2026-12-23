@@ -53,6 +53,7 @@ In this order:
 - [ ] **5. Character models.** The same importer plus the skeleton and skin
       weights.
 - [ ] **6. Animations and sequenced songs.** Tracks from glTF, songs from MIDI.
+- [x] **Undo and Redo** for every kind of edit, for as long as the editor is open.
 - [x] **Game values the source writes as names** are picked from a list.
 - [ ] **The European version's game values.**
 - [ ] **New assets in a decomp folder.** A mod adds a file to the game under a

@@ -12,6 +12,7 @@ use super::edit::no_game;
 use super::{arg, entry, open};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Params, Req, Resp};
+use crate::undo::{self, Part, What};
 
 fn key(req: &Req) -> String {
     arg(req, "key").unwrap_or_default().to_string()
@@ -36,6 +37,27 @@ pub fn get_table(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     show(st, &key(req))
 }
 
+/// Runs a change of one table and remembers it for Undo.
+fn change(
+    ctx: &Ctx,
+    st: &Store,
+    key: &str,
+    what: &str,
+    f: impl FnOnce(&Values) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let v = Values::open(&st.game, &st.layout)?;
+    // in a decomp folder the table is in a source file
+    let part = match v.source_of(key)? {
+        Some(file) => Part::File(file),
+        None => Part::Table(key.to_string()),
+    };
+    let what = What::new(what, v.title(key)?);
+    let before = undo::look(st, vec![part]);
+    f(&v)?;
+    undo::done(ctx, st, what, before);
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct Save {
     changes: BTreeMap<usize, Change>,
@@ -47,14 +69,18 @@ pub fn post_table(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     // the write side: a change patches files other routes read
     let w = ctx.write();
     let st = w.as_ref().ok_or_else(|| no_game(ctx))?;
-    Values::open(&st.game, &st.layout)?.save(&key(req), &body.changes)?;
+    let k = key(req);
+    change(ctx, st, &k, "Change values in", |v| {
+        v.save(&k, &body.changes)
+    })?;
     show(st, &key(req))
 }
 
 pub fn post_restore(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let w = ctx.write();
     let st = w.as_ref().ok_or_else(|| no_game(ctx))?;
-    Values::open(&st.game, &st.layout)?.restore(&key(req))?;
+    let k = key(req);
+    change(ctx, st, &k, "Restore", |v| v.restore(&k))?;
     show(st, &key(req))
 }
 

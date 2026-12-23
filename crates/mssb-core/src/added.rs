@@ -971,6 +971,16 @@ fn named_files(toml: &Path) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// The files an added file is made of that are there: its description first.
+pub fn parts(root: &Path, name: &str) -> Result<Vec<PathBuf>> {
+    let toml = toml_of(root, name);
+    let files = named_files(&toml)?;
+    let files = files.iter().map(|f| toml.with_file_name(f));
+    Ok(std::iter::once(toml.clone())
+        .chain(files.filter(|p| p.is_file()))
+        .collect())
+}
+
 /// The files only this description uses, which go where it goes.
 fn own_files(root: &Path, name: &str) -> Result<Vec<String>> {
     let toml = toml_of(root, name);
@@ -1082,7 +1092,7 @@ pub fn remove(root: &Path, name: &str) -> Result<()> {
 
 /// Removes the folders in added/ that a file left empty. added/ itself stays, so that C code
 /// that includes the header still finds one.
-fn forget_empty(root: &Path, file: &Path) {
+pub fn forget_empty(root: &Path, file: &Path) {
     let top = root.join(FOLDER);
     let mut dir = file.parent();
     while let Some(d) = dir.filter(|d| *d != top && d.starts_with(&top)) {

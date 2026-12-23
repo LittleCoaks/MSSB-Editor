@@ -18,6 +18,7 @@ use super::music::temp_name;
 use super::{digits_param, entry, open};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
+use crate::undo::{self, What};
 
 /// The seven parks' sound groups, in stadium order (identified by ear by the user, 2026-09-17).
 const STADIUM_GROUPS: [u16; 7] = [42, 43, 44, 52, 2, 1, 6];
@@ -144,7 +145,12 @@ pub(super) fn sound_of(form: &HashMap<String, Field>) -> Result<Sound, ApiError>
     }
 }
 
-fn write_changes(ctx: &Ctx, st: &mut Store, made: &[(u64, FileChange)]) -> anyhow::Result<()> {
+fn write_changes(
+    ctx: &Ctx,
+    st: &mut Store,
+    made: &[(u64, FileChange)],
+    what: What,
+) -> anyhow::Result<()> {
     let changes = made
         .iter()
         .map(|(id, c)| {
@@ -155,7 +161,7 @@ fn write_changes(ctx: &Ctx, st: &mut Store, made: &[(u64, FileChange)]) -> anyho
             (*id, c)
         })
         .collect();
-    change_all(ctx, st, changes)?;
+    change_all(ctx, st, changes, what)?;
     Ok(())
 }
 
@@ -226,13 +232,18 @@ pub fn post_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
         // a sound of the mod's own, which is a WAV file in added/
         let id = entry(st, p.str("id"))?.id;
         let wav = mono.wav()?;
-        let r = st.edit_added_sounds(id, SoundEdit::Replace(n, &wav));
+        let name = st.added.get(&id).map(|a| a.name.clone());
+        let r = undo::added(ctx, st, name.as_deref(), "Replace a sound in", |st| {
+            st.edit_added_sounds(id, SoundEdit::Replace(n, &wav))?;
+            Ok(((), name.clone()))
+        });
         ctx.invalidate();
         r.map_err(|e| ApiError::bad(format!("{e:#}")))?;
         return Resp::json(&json!({ "ok": true, "files": 1 }));
     }
     let made = st.sound_changes(&new)?;
-    write_changes(ctx, st, &made)?;
+    let what = What::file("Replace a sound in", st, entry(st, p.str("id"))?.id);
+    write_changes(ctx, st, &made, what)?;
     Resp::json(&json!({ "ok": true, "files": made.len() }))
 }
 
@@ -248,6 +259,7 @@ pub fn post_restore(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
         }
         st.sound_restores(e, &ids)?
     };
-    write_changes(ctx, st, &made)?;
+    let what = What::file("Restore a sound in", st, entry(st, p.str("id"))?.id);
+    write_changes(ctx, st, &made, what)?;
     Resp::json(&json!({ "ok": true, "files": made.len() }))
 }

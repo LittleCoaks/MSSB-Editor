@@ -67,7 +67,7 @@ pub fn post_stats(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let current = st.data(st.get(&id.to_string())?)?;
     // a file that is not the stat table fails here, before anything is written
     let data = presets::apply(&current, &body.changes)?;
-    replace_all(ctx, st, id, &data)?;
+    replace_all(ctx, st, id, &data, "Change stats in")?;
     Resp::json(&json!({ "ok": true }))
 }
 
