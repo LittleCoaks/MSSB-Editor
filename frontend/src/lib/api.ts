@@ -127,7 +127,15 @@ async function j<T>(url: string, init?: RequestInit): Promise<T> {
 /** How far the edits move the game's code in memory. */
 export interface Moved { total: number; files: { id: number; path: string; bytes: number }[]; letters: number | null }
 
+/** An edit that Undo or Redo would change: `Replace texture 3 in`, and the file or thing it was. */
+export interface Done { what: string; entry: number | null; name: string }
+
 export const api = {
+  undoState: () => j<{ undo: Done | null; redo: Done | null }>('/api/undo'),
+  undo: () => j<{ done: Done }>('/api/undo', { method: 'POST' }),
+  redo: () => j<{ done: Done }>('/api/redo', { method: 'POST' }),
+  undoJoin: (what: string) => j<{ ok: boolean }>('/api/undo/join?what=' + encodeURIComponent(what), { method: 'POST' }),
+  undoEnd: () => j<{ ok: boolean }>('/api/undo/end', { method: 'POST' }),
   index: () => j<IndexDoc>('/api/index'),
   game: () => j<GameInfo>('/api/game'),
   setGame: (path: string) => j<GameInfo>('/api/game?path=' + encodeURIComponent(path), { method: 'POST' }),

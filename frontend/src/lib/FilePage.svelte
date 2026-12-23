@@ -44,6 +44,16 @@
     api.uses(cur).then(r => { if (cur === id) { uses = r.uses ?? []; commit = r.commit } }).catch(() => {})
   })
 
+  // Undo changed something: the same file again, with the page left as it is.
+  let undos = app.undos
+  $effect(() => {
+    if (app.undos === undos) return
+    undos = app.undos
+    const cur = id
+    rawNote = null; restoreNote = null
+    api.entry(cur).then(x => { if (cur === id) { d = x; missing = false } }).catch(() => { if (cur === id) missing = true })
+  })
+
   // The tabs are the things that decode from the file. Nothing decodes: the bytes are shown alone.
   const viewers = $derived.by(() => {
     const v: { id: string; label: string }[] = []
@@ -227,7 +237,7 @@
         </div>
       {/if}
       {#if current === 'model'}
-        <ModelViewer entry={d.id} models={d.models} banks={d.banks} parts={d.parts} variants={d.variants} />
+        {#key app.undos}<ModelViewer entry={d.id} models={d.models} banks={d.banks} parts={d.parts} variants={d.variants} />{/key}
       {:else if current === 'textures'}
         <FileTextures {d} onchanged={reload} />
       {:else if current === 'audio'}

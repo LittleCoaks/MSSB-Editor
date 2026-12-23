@@ -73,6 +73,7 @@
   let open = $state<string | null>(null)   // the row whose sound is being replaced
   let busy = $state(false)
   let note = $state<{ text: string; bad: boolean } | null>(null)
+  $effect(() => { if (app.undos) note = null })   // what it says was undone
   function edit(r: Row) { open = open === r.key ? null : r.key; note = null }
   const groups = (n: number) => n > 1 ? ` in ${n} sound groups` : ''
   // a replace is done: the form closes and the page reads the group again
@@ -97,7 +98,9 @@
     if (!files?.length) return
     const list = [...files]
     await change(async () => {
-      for (const f of list) { const fd = new FormData(); fd.append('file', f); await api.addSound(entry, fd) }
+      await app.together(`Add ${list.length === 1 ? 'a sound' : `${list.length} sounds`} to this group`, async () => {
+        for (const f of list) { const fd = new FormData(); fd.append('file', f); await api.addSound(entry, fd) }
+      })
       return { files: 1 }
     }, `Added ${list.map(f => f.name).join(', ')}`)
   }

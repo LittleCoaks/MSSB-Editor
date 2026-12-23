@@ -184,11 +184,17 @@ impl<'a> Files<'a> {
 
     /// The colours of a character: each one's textures and its own model.
     pub fn colours(&self) -> Vec<(u64, u64)> {
-        MODEL_PARTS
-            .into_iter()
-            .enumerate()
+        self.parts()
             .filter_map(|(slot, (_, v))| Some((self.aram(v?)?, self.disc(slot, 0)?)))
             .collect()
+    }
+
+    /// Each slot with its model and textures. A clone can use those of its source.
+    fn parts(&self) -> impl Iterator<Item = (usize, (usize, Option<usize>))> + '_ {
+        (0..SLOTS).map(|slot| {
+            let from = self.st.model_of.get(&slot).copied().unwrap_or(slot);
+            (slot, MODEL_PARTS[from])
+        })
     }
 
     pub fn data(&self, id: u64) -> Result<Arc<Vec<u8>>> {
@@ -226,7 +232,7 @@ impl<'a> Files<'a> {
     pub fn rules(&self, about: &[u64]) -> Result<BTreeMap<Key, Rule>> {
         let mut out = BTreeMap::new();
         let asked = |ids: &[u64]| ids.iter().any(|i| about.contains(i));
-        for (slot, (base, variant)) in MODEL_PARTS.into_iter().enumerate() {
+        for (slot, (base, variant)) in self.parts() {
             let (Some(a), Some(d)) = (self.aram(base), self.disc(slot, 0)) else {
                 continue;
             };

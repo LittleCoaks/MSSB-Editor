@@ -59,6 +59,18 @@
     load(id, fresh)
   })
 
+  // Undo changed something: the same character again
+  let undos = app.undos
+  $effect(() => {
+    if (app.undos === undos) return
+    undos = app.undos
+    voiceNote = null
+    if (openId !== null && !Number.isNaN(openId)) load(openId, false)
+    if (showClone) loadSlots()
+    const t = texId
+    if (t !== null) api.entry(t).then(x => { if (t === texId) texDetail = x }).catch(() => {})
+  })
+
   const statsEntry = $derived([...app.entries.values()].find(e => e.kind === 'roster')?.id)
   const model = $derived(d?.models.find(m => m.role === modelRole) ?? d?.parts.find(m => m.role === modelRole) ?? d?.models[0] ?? null)
   const isBody = $derived(!!d && d.models.some(m => m.role === modelRole))
@@ -258,7 +270,7 @@
           {/if}
         </div>
         {#if model}
-          {#key model.entry + ':' + model.section}
+          {#key model.entry + ':' + model.section + ':' + app.undos}
             <ModelViewer entry={model.entry} models={model.models} banks={viewerBanks} parts={viewerParts} variants={viewerVariants} ownName={d.variants[0]?.name} bind:bank bind:variant height="56vh" {pose} />
           {/key}
           <p class="dim small" style="margin:8px 0 0" title={isBody ? 'Pick an animation bank to play its animations. The colour list draws the model with a variant\'s textures. Hands, gloves and the bat attach to the wrists; the bat is built into the batting hands and pulled out by a hand pose.' : ''}>

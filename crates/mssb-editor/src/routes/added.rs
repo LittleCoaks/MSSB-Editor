@@ -15,6 +15,7 @@ use super::edit::{id_of, no_game, payload};
 use super::{entry, open};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Field, Params, Req, Resp};
+use crate::undo;
 
 fn bad(e: anyhow::Error) -> ApiError {
     ApiError::bad(format!("{e:#}"))
@@ -99,11 +100,22 @@ pub fn get_one(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     }))
 }
 
-/// Runs a change to added/ and answers with the id of the file it leaves.
-fn change(ctx: &Ctx, f: impl FnOnce(&mut Store) -> anyhow::Result<Option<u64>>) -> ApiResult {
+/// Runs a change to added/ and answers with the id of the file it leaves. `of` is the added file
+/// it changes, and `what` names the change for Undo.
+fn change(
+    ctx: &Ctx,
+    of: Option<u64>,
+    what: &str,
+    f: impl FnOnce(&mut Store) -> anyhow::Result<Option<u64>>,
+) -> ApiResult {
     let mut w = ctx.write();
     let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
-    let id = f(st);
+    let name_of = |st: &Store, id: u64| st.added.get(&id).map(|a| a.name.clone());
+    let name = of.and_then(|id| name_of(st, id));
+    let id = undo::added(ctx, st, name.as_deref(), what, |st| {
+        let id = f(st)?;
+        Ok((id, id.and_then(|id| name_of(st, id))))
+    });
     ctx.invalidate();
     Resp::json(&json!({ "ok": true, "id": id.map_err(bad)? }))
 }
@@ -115,20 +127,22 @@ pub fn post_added(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let name = text("name");
     if text("as") == "stream" {
         let adp = stream_data(&form, data)?;
-        return change(ctx, |st| st.add_stream(name, &adp).map(Some));
+        return change(ctx, None, "Add", |st| st.add_stream(name, &adp).map(Some));
     }
     if text("as") == "sound" {
         let wav = wav_of(&form)?;
-        return change(ctx, |st| st.add_sounds(name, &wav).map(Some));
+        return change(ctx, None, "Add", |st| st.add_sounds(name, &wav).map(Some));
     }
     if !data.starts_with(b"\x89PNG") {
-        return change(ctx, |st| st.add_file(name, &data).map(Some));
+        return change(ctx, None, "Add", |st| st.add_file(name, &data).map(Some));
     }
     let format = match text("format") {
         "" => added::FORMATS[0],
         f => added::format_by_name(f).map_err(bad)?,
     };
-    change(ctx, |st| st.add_picture(name, &data, format).map(Some))
+    change(ctx, None, "Add", |st| {
+        st.add_picture(name, &data, format).map(Some)
+    })
 }
 
 /// An uploaded sound as the WAV file an added sound group keeps.
@@ -148,7 +162,7 @@ pub fn post_sound(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     };
     let stem = PathBuf::from(name).with_extension("");
     let stem = stem.file_name().unwrap_or_default().to_string_lossy();
-    change(ctx, |st| {
+    change(ctx, Some(id), "Add a sound to", |st| {
         st.edit_added_sounds(id, SoundEdit::Add(&stem, &wav))
             .map(Some)
     })
@@ -157,7 +171,7 @@ pub fn post_sound(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
 /// Takes a sound out of an added sound group.
 pub fn post_remove_sound(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let (id, n) = (number(p)?, super::digits_param(p, "n")?);
-    change(ctx, |st| {
+    change(ctx, Some(id), "Remove a sound from", |st| {
         st.edit_added_sounds(id, SoundEdit::Remove(n)).map(Some)
     })
 }
@@ -198,7 +212,7 @@ pub(super) fn stream_data(
 /// Gives a copy the game's own picture again.
 pub fn post_restore_picture(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let (id, n) = (number(p)?, super::digits_param(p, "n")?);
-    change(ctx, |st| {
+    change(ctx, Some(id), &format!("Restore texture {n} in"), |st| {
         st.set_added_picture(id, n, None).map(|_| Some(id))
     })
 }
@@ -219,7 +233,7 @@ fn named(req: &Req) -> Result<Named, ApiError> {
 
 pub fn post_copy(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let n = named(req)?;
-    change(ctx, |st| st.add_copy(&n.name, n.of).map(Some))
+    change(ctx, None, "Add", |st| st.add_copy(&n.name, n.of).map(Some))
 }
 
 /// The number in the address. An added file's id is always one.
@@ -231,10 +245,14 @@ fn number(p: &Params) -> Result<u64, ApiError> {
 
 pub fn post_rename(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let (n, id) = (named(req)?, number(p)?);
-    change(ctx, |st| st.rename_added(id, &n.name).map(Some))
+    change(ctx, Some(id), "Rename to", |st| {
+        st.rename_added(id, &n.name).map(Some)
+    })
 }
 
 pub fn post_remove(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let id = number(p)?;
-    change(ctx, |st| st.remove_added(id).map(|()| None))
+    change(ctx, Some(id), "Remove", |st| {
+        st.remove_added(id).map(|()| None)
+    })
 }

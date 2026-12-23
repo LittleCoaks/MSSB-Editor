@@ -25,6 +25,7 @@
     if (app.entries.get(id)?.tag !== 'added:copy') { own = []; return }
     api.added(id).then(a => { if (id === d.id) own = a.pictures.map(p => p[0]) }).catch(() => {})
   })
+  $effect(() => { if (app.undos) note = null })   // what it says was undone
   // Thumbnails and the big view reload after a change, because the version goes up.
   const img = (n: number) => urls.tex(d.id, n) + '&v=' + app.version
 
