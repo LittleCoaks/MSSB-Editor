@@ -2,6 +2,7 @@
   // Build (a decomp folder: compiles it and writes the ISO) and Play (Dolphin/Rio on the game).
   import { api, pollJob, type Job } from './api'
   import { app } from './state.svelte'
+  import { mayGo, BUILD, PLAY } from './unsaved.svelte'
 
   let job = $state<Job | null>(null)
   let open = $state(false)
@@ -11,6 +12,7 @@
   const building = $derived(job?.state === 'running')
 
   async function build() {
+    if (!(await mayGo(BUILD))) return
     open = true
     playMsg = ''
     try {
@@ -22,6 +24,7 @@
   }
 
   async function play() {
+    if (!(await mayGo(PLAY))) return
     playMsg = ''
     try {
       const r = await api.play()

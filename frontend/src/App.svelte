@@ -19,8 +19,35 @@
   import FilePage from './lib/FilePage.svelte'
   import Changes from './lib/Changes.svelte'
   import GameSetup from './lib/GameSetup.svelte'
+  import UnsavedDialog from './lib/UnsavedDialog.svelte'
+  import { CLOSE, mayGo, saveAll, unsavedCount, ask } from './lib/unsaved.svelte'
 
-  onMount(() => { app.refresh(); app.checkUpdates() })
+  // tells the window whether closing needs a question (the native side reads this flag)
+  const tell = (on: boolean) => fetch('/api/native/unsaved?on=' + (on ? '1' : '0'), { method: 'POST' }).catch(() => { /* the window just closes */ })
+  const edits = $derived(unsavedCount() > 0)
+  $effect(() => { tell(edits) })
+
+  onMount(() => {
+    app.refresh(); app.checkUpdates()
+    // the browser's own question, for a closed tab or a reload
+    const leaving = (e: BeforeUnloadEvent) => { if (unsavedCount() > 0) { e.preventDefault(); e.returnValue = '' } }
+    // the desktop window asks before it closes, and the page answers here
+    const closing = async () => {
+      tell(edits)   // so the window knows the page heard it
+      if (await mayGo(CLOSE)) await fetch('/api/native/close', { method: 'POST' }).catch(() => { /* the window stays open */ })
+    }
+    window.addEventListener('beforeunload', leaving)
+    window.addEventListener('mssb-close', closing)
+    return () => { window.removeEventListener('beforeunload', leaving); window.removeEventListener('mssb-close', closing) }
+  })
+
+  // Ctrl+S saves every page's edits
+  function saveKey(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && !ask.open) {
+      e.preventDefault()
+      saveAll()
+    }
+  }
 
   const ok = $derived(!!app.game?.ok)
   // a file belongs under its character or stadium in the sidebar, else under All files
@@ -32,6 +59,9 @@
   })
   const source = $derived(!app.game ? '' : app.game.project ? 'Decomp folder' : app.game.layout === 'iso' ? 'Disc image' : 'Extracted disc')
 </script>
+
+<svelte:window onkeydown={saveKey} />
+<UnsavedDialog />
 
 <header>
   <button class="nav" onclick={() => history.back()} title="Back (Alt+Left)" aria-label="Back">←</button>

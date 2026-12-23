@@ -41,6 +41,8 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/build", play::post_build),
     ("POST", "/api/decomp/extract", play::post_extract),
     ("POST", "/api/decomp/release", game::post_release),
+    ("POST", "/api/native/close", native::post_close),
+    ("POST", "/api/native/unsaved", native::post_unsaved),
     ("POST", "/api/native/{what}", native::post_pick),
     // the index, the catalog and each entry
     ("GET", "/api/index", entries::get_index),

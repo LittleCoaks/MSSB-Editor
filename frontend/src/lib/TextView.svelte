@@ -5,6 +5,8 @@
   import { api, urls, type TextSize, type TextString } from './api'
   import { app } from './state.svelte'
   import { to } from './router.svelte'
+  import { register } from './unsaved.svelte'
+  import { onMount } from 'svelte'
 
   // find: what to look for when the page opens, such as a string's number
   let { entry, find = '' }: { entry: number; find?: string } = $props()
@@ -96,8 +98,11 @@
 
   const changed = $derived(Object.keys(drafts).map(Number).filter(n => drafts[n].text !== edit[n]))
   const bad = $derived(changed.filter(n => drafts[n].bad).length)
-  async function save() {
-    if (busy || bad || !changed.length) return
+  // true when the edits are saved (or there are none); false keeps them and shows why
+  async function save(): Promise<boolean> {
+    if (busy) return false
+    if (bad) { saveErr = `${bad} ${bad === 1 ? 'edit' : 'edits'} can't be saved.`; return false }
+    if (!changed.length) return true
     busy = true; saveErr = ''
     try {
       const out: Record<number, string> = {}
@@ -105,8 +110,10 @@
       for (const n of changed) out[n] = drafts[n].text   // a string's own edit wins over a copy's
       await api.saveText(entry, out)
       await app.edited()
-    } catch (e: any) { saveErr = e.message } finally { busy = false }
+      return true
+    } catch (e: any) { saveErr = e.message; return false } finally { busy = false }
   }
+  onMount(() => register({ count: () => changed.length, save, discard: () => { drafts = {} } }))
   $effect(() => {
     const q = filter.trim()
     if (!everywhere || q.length < 2) { hits = null; return }

@@ -1,12 +1,30 @@
 //! Native file dialogs (Python app.py's pywebview Api), asked for by the UI as
 //! `POST /api/native/pick_iso`, `pick_folder` and `pick_audio`. They answer
 //! `{"path": "..."}` or `{"path": null}` when the dialog was cancelled.
+//!
+//! Closing the window: the page says whether it has unsaved edits with
+//! `POST /api/native/unsaved?on=1|0`. While it does, the window asks the page
+//! first, and the page closes the window with `POST /api/native/close`.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Params, Req, Resp};
+
+/// Whether the page has edits it has not saved.
+static UNSAVED: AtomicBool = AtomicBool::new(false);
+/// Set when the page is asked to close, and cleared when it answers.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Whether closing the window has to wait for the page. A page that didn't answer the last
+/// time is stuck, and must not keep the window open.
+pub fn hold_close() -> bool {
+    UNSAVED.load(Ordering::SeqCst) && !ASKED.swap(true, Ordering::SeqCst)
+}
 
 pub fn post_pick(_ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let app = crate::app_handle().ok_or_else(|| ApiError::new(500, "the window is not ready"))?;
@@ -33,4 +51,22 @@ pub fn post_pick(_ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         .and_then(|f| f.into_path().ok())
         .map(|p| p.display().to_string());
     Resp::json(&json!({ "path": path }))
+}
+
+/// `POST /api/native/unsaved?on=1|0`: the page has (or has no) unsaved edits.
+pub fn post_unsaved(_ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
+    UNSAVED.store(req.q("on") == Some("1"), Ordering::SeqCst);
+    ASKED.store(false, Ordering::SeqCst);
+    Resp::json(&json!({ "ok": true }))
+}
+
+/// `POST /api/native/close`: the page is done with its edits, so the window closes.
+pub fn post_close(_ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
+    UNSAVED.store(false, Ordering::SeqCst);
+    let app = crate::app_handle().ok_or_else(|| ApiError::new(500, "the window is not ready"))?;
+    if let Some(win) = app.get_webview_window("main") {
+        win.close()
+            .map_err(|e| ApiError::new(500, format!("could not close the window: {e}")))?;
+    }
+    Resp::json(&json!({ "ok": true }))
 }
