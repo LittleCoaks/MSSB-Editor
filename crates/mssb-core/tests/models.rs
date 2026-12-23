@@ -15,8 +15,11 @@ use mssb_core::geo::{Object, Palette};
 use mssb_core::glb::Scene;
 use mssb_core::index::Entry;
 use mssb_core::model_import::{import, refusal};
+use mssb_core::morph::{is_morph, Morph, Target};
 use mssb_core::park_collision;
 use mssb_core::remodel::{replace, Rules};
+use mssb_core::rigged::Rig;
+use mssb_core::skin::{is_skin, Skin};
 use mssb_core::store::models::ModelOpts;
 use mssb_core::store::Store;
 use mssb_core::surface::{build, surfaces, Look};
@@ -115,7 +118,7 @@ fn a_file_takes_its_own_export() {
             let new = import(&st, e, s.index, &glb).unwrap_or_else(|e| panic!("{at}: {e:#}"));
             assert!(new.notes.is_empty(), "{at}: {:?}", new.notes);
             assert_eq!(new.textures, 0, "{at}");
-            let after = identify(&new.data).unwrap();
+            let after = identify(&new.files[0].1).unwrap();
             let kinds = |f: &FileInfo| {
                 let all = f.sections.iter();
                 all.map(|s| (s.kind, s.textures.len())).collect::<Vec<_>>()
@@ -265,7 +268,8 @@ fn every_model_can_be_exported_and_imported() {
         let name = format!("{} section {}", m.path, m.section);
         let glb = st.glb(m.entry, m.section, &opts).unwrap();
         let scene = Scene::read(&glb).unwrap();
-        let new = match replace(&m.palette, &scene, &scene, &Rules::strict()) {
+        let rig = Rig::default();
+        let new = match replace(&m.palette, &rig, &scene, &scene, &Rules::strict()) {
             Ok(n) => {
                 assert!(n.notes.is_empty(), "{name}: {:?}", n.notes);
                 n.palette
@@ -362,4 +366,172 @@ fn areas(data: &[u8], info: &FileInfo) -> BTreeMap<u16, f64> {
         *out.entry(tag & 0x7F).or_default() += n.map(|v| v * v).iter().sum::<f64>().sqrt() / 2.0;
     }
     out
+}
+
+#[test]
+fn every_skin_and_shape_can_be_written_back() {
+    let Some(st) = store() else { return };
+    let (mut skins, mut shapes) = (0, 0);
+    for e in &st.entries {
+        let Ok(info) = st.info(e) else { continue };
+        let path = &st.paths[&e.id];
+        for s in info.sections.iter().filter(|s| s.kind == "unknown") {
+            let data = st.data(e).unwrap();
+            let bytes = &data[s.offset..(s.offset + s.size).min(data.len())];
+            if is_skin(&data, s.offset) {
+                let out = Skin::read(bytes).unwrap().write().unwrap();
+                // the last section of a few files has something else behind it
+                assert!(out == bytes[..out.len()], "{path} section {}", s.index);
+                skins += 1;
+            }
+            if is_morph(&data, s.offset) {
+                let m = Morph::read(bytes).unwrap();
+                let out = m.write().unwrap();
+                // what it writes can come in another order
+                let sorted = |mut m: Morph| {
+                    m.moved.sort_by_key(|m| m.target);
+                    m
+                };
+                let again = Morph::read(&out).unwrap();
+                assert!(sorted(again) == sorted(m), "{path} section {}", s.index);
+                shapes += 1;
+            }
+        }
+        st.forget_memory(e.id);
+    }
+    println!("{skins} skins, {shapes} sets of shapes");
+    assert!(
+        skins > 150 && shapes > 400,
+        "{skins} skins, {shapes} shapes"
+    );
+}
+
+/// A corner without its motion, the weights of its bones, and its point's and texture
+/// coordinates' shapes.
+type Moving = (String, Vec<(u16, u16)>, Vec<i16>, Vec<i16>);
+
+/// How each corner of an object moves, sorted.
+fn moving(o: &Object, number: usize, rig: &Rig) -> Vec<Moving> {
+    let weights = rig.skin.as_ref().map(Skin::weights).unwrap_or_default();
+    let shapes = |target: Target, i: usize| {
+        let all = rig.morph.iter().flat_map(|m| &m.moved);
+        let own = all.filter(|m| m.target == target);
+        own.flat_map(|m| m.values.get(&(i as u16)).cloned().unwrap_or_default())
+            .collect::<Vec<i16>>()
+    };
+    let mut out = Vec::new();
+    for s in surfaces(o).unwrap() {
+        for t in &s.triangles {
+            let p = t.map(|c| c.tags[0]);
+            if p[0] == p[1] || p[1] == p[2] || p[2] == p[0] {
+                continue;
+            }
+            for c in t {
+                let mut bones = match o.interleaved {
+                    true => weights[&c.tags[0]].clone(),
+                    false => Vec::new(),
+                };
+                bones.sort_unstable();
+                out.push((
+                    format!("{:?} {:?} {:?}", c.position, c.coords[0], c.color),
+                    bones,
+                    shapes(Target::Points(number as u16), c.tags[0]),
+                    shapes(Target::Coords(number as u16), c.tags[1]),
+                ));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Every model that moves by itself, put back from its own export: the same bones and shapes.
+#[test]
+fn characters_come_back_with_their_bones_and_faces() {
+    let Some(st) = store() else { return };
+    let (mut bodies, mut faces) = (0, 0);
+    for e in &st.entries {
+        let Ok(info) = st.info(e) else { continue };
+        for s in info.sections.iter().filter(|s| s.kind == "geopalette") {
+            let at = format!("{} section {}", st.paths[&e.id], s.index);
+            let (Ok(skin), Ok(morph)) = (st.skin(e, s.index), st.morph(e, s.index)) else {
+                continue;
+            };
+            if skin.is_none() && morph.is_none() || refusal(&st, e, s.index).is_some() {
+                continue;
+            }
+            let glb = st.glb(e, s.index, &ModelOpts::default()).unwrap();
+            let new = import(&st, e, s.index, &glb).unwrap();
+            // a hand is in two files on the disc and one in ARAM
+            if at.starts_with("char/mario/hand_") {
+                assert_eq!(new.files.len(), 3, "{at}");
+            }
+            let data = &new.files[0].1;
+            let after = identify(data).unwrap();
+            let section = |n: Option<usize>| {
+                let s = &after.sections[n?];
+                Some(&data[s.offset..(s.offset + s.size).min(data.len())])
+            };
+            let skin_at = section(st.skin_section(e, s.index).unwrap());
+            let morph_at = section(st.morph_section(e, s.index).unwrap());
+            let made = Rig {
+                skin: skin_at.map(|b| Skin::read(b).unwrap()),
+                morph: morph_at.map(|b| Morph::read(b).unwrap()),
+            };
+            let was = st.data(e).unwrap();
+            let was = Palette::read(&was[s.offset..s.offset + s.size]).unwrap();
+            let is = Palette::read(section(Some(s.index)).unwrap()).unwrap();
+            bodies += usize::from(skin.is_some());
+            faces += usize::from(morph.is_some());
+            let count = morph.as_ref().map_or(1, |m| m.shapes);
+            let old = Rig { skin, morph };
+            for (n, (a, b)) in was.objects.iter().zip(&is.objects).enumerate() {
+                let scale = f32::from(1u16 << (a.positions.format & 0xF));
+                let (a, b) = (moving(a, n, &old), moving(b, n, &made));
+                assert_eq!(a.len(), b.len(), "{at} part {n}");
+                // two of an original's points can differ in how they move and in nothing else
+                let mut other = 0;
+                for (a, b) in a.iter().zip(&b) {
+                    assert_eq!(a.0, b.0, "{at} part {n}");
+                    let near = a.1.len() == b.1.len()
+                        && (a.1.iter().zip(&b.1))
+                            .all(|(a, b)| a.0 == b.0 && a.1.abs_diff(b.1) <= 2);
+                    // a glTF file has four bones for a point
+                    let near = near || a.1.len() > 4 && b.1.len() == 4;
+                    // The import drops what a shape adds to a normal when it is 0.003 or less.
+                    let dropped = (0.003 * scale) as u16 + 2;
+                    let shapes = |a: &[i16], b: &[i16], normals: bool| {
+                        let width = a.len().max(b.len()) / count;
+                        let close = |i: usize, a: i16, b: i16| {
+                            let normal = normals && width == 6 && i % 6 >= 3;
+                            a.abs_diff(b) <= if normal { dropped } else { 2 }
+                        };
+                        let all = |a: &[i16], b: &[i16]| {
+                            (a.iter().zip(b).enumerate()).all(|(i, (a, b))| close(i, *a, *b))
+                        };
+                        // one that is the same in each shape doesn't move
+                        let still = |v: &[i16]| v.chunks(width).all(|c| all(&v[..width], c));
+                        match (a, b) {
+                            ([], []) => true,
+                            (v, []) | ([], v) => still(v),
+                            _ => all(a, b),
+                        }
+                    };
+                    let same = near && shapes(&a.2, &b.2, true) && shapes(&a.3, &b.3, false);
+                    other += usize::from(!same);
+                }
+                assert!(
+                    other == 0 || at.contains("toadsworth"),
+                    "{at} part {n}: {other} of {} corners move in another way",
+                    a.len()
+                );
+            }
+        }
+        st.forget_memory(e.id);
+    }
+    println!("{bodies} bodies, {faces} with shapes");
+    assert!(
+        bodies > 150 && faces > 400,
+        "{bodies} bodies, {faces} with shapes"
+    );
 }

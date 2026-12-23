@@ -1,16 +1,21 @@
-//! Reads binary glTF files: the meshes of a scene with their place in it, and the names of their
-//! materials. `gltf.rs` writes them.
+//! Reads binary glTF files: the meshes of a scene with their place in it, their skeleton and
+//! shapes, and the names of their materials. `gltf.rs` writes them.
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, ensure, Context, Result};
 use gltf::mesh::Mode;
+use serde_json::{json, Value};
 
-use crate::c3::{mul, Mat4};
+use crate::c3::{mul, Mat4, IDENTITY};
 
 /// The meshes of a file's scene.
 #[derive(Debug, Clone, Default)]
 pub struct Scene {
     pub meshes: Vec<PlacedMesh>,
     pub materials: Vec<Material>,
+    pub skeletons: Vec<Vec<Joint>>,
     /// the file moves its pictures over its surfaces, which is not read
     pub moved_pictures: bool,
 }
@@ -28,6 +33,18 @@ pub struct Material {
     pub both_sides: bool,
 }
 
+/// A bone of a skeleton.
+#[derive(Debug, Clone, Default)]
+pub struct Joint {
+    pub name: String,
+    /// The bones it hangs from, the nearest first.
+    pub above: Vec<String>,
+    /// From the space of the mesh, at rest, to the bone's own.
+    pub to_bone: Mat4,
+    /// From there to its place in the scene.
+    pub world: Mat4,
+}
+
 /// A mesh as a node of the scene shows it.
 #[derive(Debug, Clone)]
 pub struct PlacedMesh {
@@ -39,6 +56,10 @@ pub struct PlacedMesh {
     pub world: Mat4,
     /// from the mesh's own space to that of the node above
     pub own: Mat4,
+    /// The nodes it hangs from, the nearest first, with their place in the scene.
+    pub above: Vec<(String, Mat4)>,
+    /// the skeleton that bends it
+    pub skeleton: Option<usize>,
     pub parts: Vec<Part>,
 }
 
@@ -53,8 +74,23 @@ pub struct Part {
     pub normals: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 4]>,
     pub coords: Vec<Vec<[f32; 2]>>,
+    /// for each point, the numbers of its bones in the skeleton and their weights
+    pub weights: Vec<Vec<(usize, f32)>>,
+    pub shapes: Vec<Shape>,
     /// the front is where the corners run counterclockwise
     pub triangles: Vec<[usize; 3]>,
+}
+
+/// Another shape of a part (a shape key), as what it adds to each point and its normal.
+#[derive(Debug, Clone, Default)]
+pub struct Shape {
+    pub name: String,
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+}
+
+fn matrix(columns: [[f32; 4]; 4]) -> Mat4 {
+    [0, 1, 2, 3].map(|r| [0, 1, 2, 3].map(|c: usize| f64::from(columns[c][r])))
 }
 
 impl Scene {
@@ -63,7 +99,8 @@ impl Scene {
             file.starts_with(b"glTF"),
             "this is not a binary glTF file (.glb)"
         );
-        let gltf = gltf::Gltf::from_slice(file).map_err(|e| match e {
+        let whole = with_zeros(file)?;
+        let gltf = gltf::Gltf::from_slice(&whole).map_err(|e| match e {
             gltf::Error::Validation(all) => {
                 let what = all.first().map(|(at, e)| format!("{e} at {at}"));
                 anyhow::anyhow!("the glTF file is not valid: {}", what.unwrap_or_default())
@@ -92,11 +129,83 @@ impl Scene {
             moved_pictures: gltf.extensions_used().any(|e| e == "KHR_texture_transform"),
             ..Scene::default()
         };
+        let mut parents = HashMap::new();
+        for n in gltf.nodes() {
+            parents.extend(n.children().map(|c| (c.index(), n.clone())));
+        }
+        for s in gltf.skins() {
+            let read = s.reader(|_| Some(bin)).read_inverse_bind_matrices();
+            let to_bone: Option<Vec<Mat4>> = read.map(|all| all.map(matrix).collect());
+            let bones: HashSet<usize> = s.joints().map(|j| j.index()).collect();
+            let joints = s.joints().enumerate().map(|(i, j)| {
+                let up = |n: &gltf::Node| parents.get(&n.index()).cloned();
+                let above: Vec<gltf::Node> = std::iter::successors(up(&j), up)
+                    .take(gltf.nodes().len())
+                    .collect();
+                let own = |n: &gltf::Node| matrix(n.transform().matrix());
+                let bones = above.iter().filter(|n| bones.contains(&n.index()));
+                Joint {
+                    name: j.name().unwrap_or_default().to_string(),
+                    above: bones.map(|n| n.name().unwrap_or_default().into()).collect(),
+                    to_bone: to_bone
+                        .as_ref()
+                        .and_then(|m| m.get(i).copied())
+                        .unwrap_or(IDENTITY),
+                    world: above.iter().fold(own(&j), |m, n| mul(&own(n), &m)),
+                }
+            });
+            out.skeletons.push(joints.collect());
+        }
         for n in scene.context("the glTF file has no scene")?.nodes() {
-            node(&n, None, bin, &mut out, 0)?;
+            node(&n, &mut Vec::new(), bin, &mut out)?;
         }
         Ok(out)
     }
+}
+
+/// The file with a list of zeros for each one that it leaves out. A list without data is all
+/// zeros in glTF, and Blender leaves them out for shape keys that move nothing in one of a mesh's
+/// materials. The reader wants to see data.
+fn with_zeros(file: &[u8]) -> Result<Cow<'_, [u8]>> {
+    let Ok(mut glb) = gltf::Glb::from_slice(file) else {
+        return Ok(file.into());
+    };
+    let mut json: Value = serde_json::from_slice(&glb.json)?;
+    let mut zeros = 0;
+    for a in json["accessors"].as_array().into_iter().flatten() {
+        if a.get("bufferView").is_some() || a.get("sparse").is_some() {
+            continue;
+        }
+        // the largest element is a matrix of 16 numbers of 4 bytes
+        let count = a["count"].as_u64().unwrap_or(0).max(1);
+        zeros = zeros.max(count.saturating_mul(64));
+    }
+    if zeros == 0 {
+        return Ok(file.into());
+    }
+    ensure!(
+        zeros <= 1 << 28,
+        "the glTF file has a list that is too long"
+    );
+    let mut bin = glb.bin.take().unwrap_or_default().into_owned();
+    bin.resize(bin.len().next_multiple_of(4), 0);
+    let start = bin.len();
+    bin.resize(start + zeros as usize, 0);
+    let views = json["bufferViews"].as_array_mut();
+    let views = views.context("the glTF file has no data")?;
+    views.push(json!({"buffer": 0, "byteOffset": start, "byteLength": zeros}));
+    let view = views.len() - 1;
+    for a in json["accessors"].as_array_mut().into_iter().flatten() {
+        if let Some(a) = a.as_object_mut() {
+            if !a.contains_key("sparse") {
+                a.entry("bufferView").or_insert(view.into());
+            }
+        }
+    }
+    json["buffers"][0]["byteLength"] = bin.len().into();
+    glb.json = serde_json::to_vec(&json)?.into();
+    glb.bin = Some(bin.into());
+    Ok(glb.to_vec()?.into())
 }
 
 fn material(m: &gltf::Material, bin: &[u8]) -> Material {
@@ -122,20 +231,16 @@ fn material(m: &gltf::Material, bin: &[u8]) -> Material {
 
 fn node(
     n: &gltf::Node,
-    above: Option<&Mat4>,
+    above: &mut Vec<(String, Mat4)>,
     bin: &[u8],
     out: &mut Scene,
-    depth: usize,
 ) -> Result<()> {
-    ensure!(depth < 256, "the glTF file's nodes are nested too deep");
-    let columns = n.transform().matrix();
-    let mut own = [[0.0; 4]; 4];
-    for (c, column) in columns.iter().enumerate() {
-        for (r, v) in column.iter().enumerate() {
-            own[r][c] = f64::from(*v);
-        }
-    }
-    let world = above.map_or(own, |a| mul(a, &own));
+    ensure!(
+        above.len() < 256,
+        "the glTF file's nodes are nested too deep"
+    );
+    let own = matrix(n.transform().matrix());
+    let world = above.last().map_or(own, |a| mul(&a.1, &own));
     if let Some(mesh) = n.mesh() {
         let name = mesh.name().unwrap_or_default().to_string();
         let parts = mesh
@@ -143,19 +248,42 @@ fn node(
             .map(|p| part(&p, bin))
             .collect::<Result<Vec<_>>>()
             .with_context(|| format!("the mesh {name}"))?;
+        let mut parts = parts;
+        let names = shape_names(&mesh);
+        for p in &mut parts {
+            for (shape, name) in p.shapes.iter_mut().zip(&names) {
+                shape.name.clone_from(name);
+            }
+        }
         out.meshes.push(PlacedMesh {
             index: mesh.index(),
             node: n.name().unwrap_or(&name).to_string(),
             name,
             world,
             own,
+            above: above.iter().rev().cloned().collect(),
+            skeleton: n.skin().map(|s| s.index()),
             parts,
         });
     }
+    above.push((n.name().unwrap_or_default().to_string(), world));
     for child in n.children() {
-        node(&child, Some(&world), bin, out, depth + 1)?;
+        node(&child, above, bin, out)?;
     }
+    above.pop();
     Ok(())
+}
+
+/// The names of a mesh's shapes, which programs keep beside the mesh.
+fn shape_names(m: &gltf::Mesh) -> Vec<String> {
+    #[derive(serde::Deserialize)]
+    struct Extras {
+        #[serde(rename = "targetNames")]
+        names: Vec<String>,
+    }
+    let extras = m.extras().as_ref();
+    let read = extras.and_then(|e| serde_json::from_str::<Extras>(e.get()).ok());
+    read.map_or(Vec::new(), |e| e.names)
 }
 
 fn part(p: &gltf::Primitive, bin: &[u8]) -> Result<Part> {
@@ -189,6 +317,23 @@ fn part(p: &gltf::Primitive, bin: &[u8]) -> Result<Part> {
         // loose points and edges have nothing to show
         _ => Vec::new(),
     };
+    let mut weights: Vec<Vec<(usize, f32)>> = Vec::new();
+    for set in 0.. {
+        let (Some(joints), Some(shares)) = (r.read_joints(set), r.read_weights(set)) else {
+            break;
+        };
+        weights.resize(positions.len(), Vec::new());
+        let all = joints.into_u16().zip(shares.into_f32());
+        for (to, (joints, shares)) in weights.iter_mut().zip(all) {
+            let all = joints.into_iter().map(usize::from).zip(shares);
+            to.extend(all.filter(|w| w.1 > 0.0));
+        }
+    }
+    let shapes = r.read_morph_targets().map(|(points, normals, _)| Shape {
+        name: String::new(),
+        positions: points.map_or(Vec::new(), Iterator::collect),
+        normals: normals.map_or(Vec::new(), Iterator::collect),
+    });
     let out = Part {
         material: p.material().name().map(str::to_string),
         material_index: p.material().index(),
@@ -200,6 +345,8 @@ fn part(p: &gltf::Primitive, bin: &[u8]) -> Result<Part> {
             .map_while(|set| r.read_tex_coords(set))
             .map(|c| c.into_f32().collect())
             .collect(),
+        weights,
+        shapes: shapes.collect(),
         positions,
         triangles,
     };
@@ -207,8 +354,49 @@ fn part(p: &gltf::Primitive, bin: &[u8]) -> Result<Part> {
     ensure!(
         whole(out.normals.len())
             && whole(out.colors.len())
+            && (out.shapes.iter()).all(|s| whole(s.positions.len()) && whole(s.normals.len()))
             && out.coords.iter().all(|c| whole(c.len())),
         "has lists of different lengths"
     );
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_without_data_is_zeros() {
+        let json = json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "a", "mesh": 0}],
+            "meshes": [{"name": "a", "primitives": [{
+                "attributes": {"POSITION": 0},
+                "targets": [{"POSITION": 1}]
+            }]}],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                 "min": [1.0, 1.0, 1.0], "max": [1.0, 1.0, 1.0]},
+                {"componentType": 5126, "count": 3, "type": "VEC3",
+                 "min": [0.0, 0.0, 0.0], "max": [0.0, 0.0, 0.0]}
+            ],
+            "bufferViews": [{"buffer": 0, "byteLength": 36}],
+            "buffers": [{"byteLength": 36}]
+        });
+        let glb = gltf::Glb {
+            header: gltf::binary::Header {
+                magic: *b"glTF",
+                version: 2,
+                length: 0,
+            },
+            json: serde_json::to_vec(&json).unwrap().into(),
+            bin: Some(1.0f32.to_le_bytes().repeat(9).into()),
+        };
+        let scene = Scene::read(&glb.to_vec().unwrap()).unwrap();
+        let p = &scene.meshes[0].parts[0];
+        assert_eq!(p.positions, [[1.0; 3]; 3]);
+        assert_eq!(p.shapes[0].positions, [[0.0; 3]; 3]);
+    }
 }
