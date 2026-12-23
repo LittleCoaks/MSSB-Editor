@@ -117,6 +117,14 @@ fn main() {
                 .build()?;
             let w = win.clone();
             win.on_window_event(move |e| {
+                // the page has edits it has not saved: it asks, then closes the window itself
+                if let WindowEvent::CloseRequested { api, .. } = e {
+                    if routes::native::hold_close() {
+                        api.prevent_close();
+                        let _ = w.eval("window.dispatchEvent(new Event('mssb-close'))");
+                    }
+                    return;
+                }
                 let WindowEvent::DragDrop(d) = e else { return };
                 let (name, detail) = match d {
                     DragDropEvent::Enter { .. } => ("mssb-dragover", "null".to_string()),

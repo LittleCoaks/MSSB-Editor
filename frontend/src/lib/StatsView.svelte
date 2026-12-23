@@ -3,6 +3,8 @@
   // With `only`, one character as labelled groups.
   import { api, type RosterData, type StatRow } from './api'
   import { app } from './state.svelte'
+  import { register } from './unsaved.svelte'
+  import { onMount } from 'svelte'
 
   let { entry, only }: { entry: number; only?: number } = $props()
 
@@ -114,17 +116,21 @@
   })
   const bad = $derived(edits.filter(e => e.value === null).length)
 
-  async function save() {
-    if (!d || bad || !edits.length) return
+  // true when saved (or nothing to save); false keeps the edits and shows why
+  async function save(): Promise<boolean> {
+    if (!d || !edits.length) return true
+    if (bad) { err = `${bad} ${bad === 1 ? 'edit' : 'edits'} can't be saved.`; return false }
     busy = true; err = ''
     try {
       await api.saveStats(entry, edits.map(e => ({ row: e.row, field: e.field, value: e.value as number })))
       drafts = {}
       await app.edited()
       await load()
-    } catch (e: any) { err = e.message } finally { busy = false }
+      return true
+    } catch (e: any) { err = e.message; return false } finally { busy = false }
   }
   function cancel() { drafts = {}; err = '' }
+  onMount(() => register({ count: () => edits.length, save, discard: () => { drafts = {} } }))
 
   const teammates = $derived(one && d ? d.names.map((name, i) => ({ name, v: now(one, 'chemistry.' + i) })) : [])
 </script>
