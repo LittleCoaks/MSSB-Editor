@@ -183,6 +183,11 @@ pub enum EditorCmd {
         section: usize,
         glb: PathBuf,
     },
+    /// Replace what the ball and the players meet in a stadium with a glTF file (.glb), whose
+    /// materials are named after the surfaces.
+    ReplaceCollision { entry: String, glb: PathBuf },
+    /// Export what the ball and the players meet in a stadium as a glTF file (.glb).
+    Collision { entry: String, out: PathBuf },
     /// List the 54 character slots and their clone state.
     Characters,
     /// Make a slot play as another character (DOL tables; files copied unless --share).
@@ -311,6 +316,8 @@ pub fn run(cmd: EditorCmd) -> Result<()> {
             section,
             glb,
         } => write::replace_model(&entry, section, &glb),
+        EditorCmd::ReplaceCollision { entry, glb } => write::replace_collision(&entry, &glb),
+        EditorCmd::Collision { entry, out } => write::collision(&entry, &out),
         EditorCmd::Characters => read::characters(),
         EditorCmd::CloneCharacter {
             source,

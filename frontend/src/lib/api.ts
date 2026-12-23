@@ -174,6 +174,8 @@ export const api = {
   modelReplace: (id: number, sec: number) => j<{ why: string | null; stadium: boolean }>(`/api/entry/${id}/model/${sec}/replace`),
   replaceModel: (id: number, sec: number, fd: FormData) =>
     j<ReplaceResult & { model: { triangles: number; textures: number; notes: string[] } }>(`/api/entry/${id}/model/${sec}/replace`, { method: 'POST', body: fd }),
+  replaceCollision: (id: number, fd: FormData) =>
+    j<ReplaceResult & { collision: { surfaces: Record<string, number>; notes: string[] } }>(`/api/entry/${id}/collision/replace`, { method: 'POST', body: fd }),
   movie: (id: number) => j<MovieInfo>(`/api/entry/${id}/movie`),
   prepareMovie: (id: number) => j<{ ready?: boolean; job?: string }>(`/api/entry/${id}/movie/prepare`, { method: 'POST' }),
   exportMovie: (id: number) => j<{ written: string[]; dest: string }>(`/api/entry/${id}/movie/export`),
@@ -224,6 +226,7 @@ export const urls = {
   dae: (id: number, sec: number, anim?: string, parts?: string, variant?: number, pose?: number) => `/api/entry/${id}/model/${sec}.dae?anim=${encodeURIComponent(anim ?? '')}&parts=${parts ?? ''}${variant !== undefined ? '&variant=' + variant : ''}${pose !== undefined ? '&pose=' + pose : ''}`,
   soundfont: (id: number) => `/api/entry/${id}/soundfont.sf2`,
   collision: (id: number) => `/api/entry/${id}/collision.json`,
+  collisionGlb: (id: number) => `/api/entry/${id}/collision.glb`,
   // a .dae names its textures by file name, so the download has to be the zip
   daeZip: (id: number, sec: number, anim?: string, parts?: string, variant?: number, pose?: number) => `/api/entry/${id}/model/${sec}.dae.zip?anim=${encodeURIComponent(anim ?? '')}&parts=${parts ?? ''}${variant !== undefined ? '&variant=' + variant : ''}${pose !== undefined ? '&pose=' + pose : ''}`,
   obj: (id: number, sec: number, pose?: number) => `/api/entry/${id}/model/${sec}.obj${pose !== undefined ? '?pose=' + pose : ''}`,

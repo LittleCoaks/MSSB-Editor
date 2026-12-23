@@ -119,6 +119,11 @@ const ROUTES: &[(&str, &str, Handler)] = &[
         "/api/entry/{id}/collision.json",
         media::get_collision,
     ),
+    (
+        "GET",
+        "/api/entry/{id}/collision.glb",
+        media::get_collision_glb,
+    ),
     ("GET", "/api/entry/{id}/model/all.glb", media::get_scene),
     (
         "GET",
@@ -177,6 +182,11 @@ const ROUTES: &[(&str, &str, Handler)] = &[
         "POST",
         "/api/entry/{id}/model/{sec}/replace",
         edit::post_model_replace,
+    ),
+    (
+        "POST",
+        "/api/entry/{id}/collision/replace",
+        edit::post_collision_replace,
     ),
     (
         "POST",

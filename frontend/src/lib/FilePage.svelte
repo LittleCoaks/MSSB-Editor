@@ -9,6 +9,7 @@
   import StatsView from './StatsView.svelte'
   import DataView from './DataView.svelte'
   import ReplaceModel from './ReplaceModel.svelte'
+  import ReplaceCollision from './ReplaceCollision.svelte'
   import FileTextures from './FileTextures.svelte'
   import FileAudio from './FileAudio.svelte'
   import FileSongs from './FileSongs.svelte'
@@ -96,6 +97,7 @@
 
   const isAdded = $derived(d?.archive === 'added')
   const canReplace = $derived(app.canEditFile(id) && (d?.archive === 'ZZZZ.dat' || isAdded))
+  const park = $derived(app.stadiums.some(s => s.files.some(f => f.entry === id)))
 
   // an added song takes any sound file, which is converted
   const isStream = $derived(app.entries.get(id)?.tag === 'added:stream')
@@ -227,10 +229,13 @@
       {/if}
       {#if current === 'model'}
         {#key loads}
-          <ModelViewer entry={d.id} models={d.models} banks={d.banks} parts={d.parts} variants={d.variants} bind:section />
+          <ModelViewer entry={d.id} models={d.models} banks={d.banks} parts={d.parts} variants={d.variants} bind:section overlay={park ? urls.collision(d.id) : undefined} />
         {/key}
         {#if canReplace}
           <div class="swap"><ReplaceModel id={d.id} {section} copies={d.copies ?? []} onchanged={reload} /></div>
+        {/if}
+        {#if canReplace && park}
+          <div class="swap"><ReplaceCollision id={d.id} copies={d.copies ?? []} onchanged={reload} /></div>
         {/if}
       {:else if current === 'textures'}
         <FileTextures {d} onchanged={reload} />
