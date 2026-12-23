@@ -152,8 +152,6 @@ pub struct ReplaceResult {
     pub in_place: bool,
     pub compressed: bool,
     pub descriptors: usize,
-    /// The other files that changed with it, besides its copies.
-    pub also: Vec<String>,
 }
 
 /// Python `int(s, 16)` for the forms the index writes: optional `0x`, hex digits.
@@ -918,7 +916,6 @@ impl Editor {
             in_place: offset == orig_off,
             compressed: e.compressed(),
             descriptors: refs.len(),
-            also: Vec::new(),
         })
     }
 

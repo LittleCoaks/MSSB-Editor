@@ -93,18 +93,14 @@ pub(super) fn replace_all(
     let mut ids = vec![id];
     ids.extend(copies_of(st, st.get(&id.to_string())?)?);
     let data = Arc::new(data.to_vec());
-    let changes = ids.iter().map(|&i| (i, Change::Write(data.clone())));
-    let mut file = None;
-    let mut also = Vec::new();
+    let changes = ids.into_iter().map(|i| (i, Change::Write(data.clone())));
+    let mut result = None;
     for (i, r) in change_all(ctx, st, changes.collect())? {
         if i == id {
-            file = r;
-        } else if !ids.contains(&i) {
-            also.extend(st.paths.get(&i).cloned());
+            result = r;
         }
     }
-    let file = file.ok_or_else(|| anyhow::anyhow!("entry {id} was not replaced"))?;
-    Ok(file.with(also))
+    result.ok_or_else(|| anyhow::anyhow!("entry {id} was not replaced"))
 }
 
 /// Changes every file and the ones that go with them (`together.rs`), or none when one of

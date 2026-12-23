@@ -115,8 +115,6 @@ pub struct ProjectReplace {
     pub path: String,
     pub size: u64,
     pub note: String,
-    /// The other files that changed with it, besides its copies.
-    pub also: Vec<String>,
 }
 
 /// A decomp folder, opened for editing.
@@ -232,7 +230,6 @@ impl Project {
             path: format!("{}/{path}", self.folder),
             size: data.len() as u64,
             note: SAVED_NOTE.to_string(),
-            also: Vec::new(),
         })
     }
 
@@ -363,17 +360,6 @@ pub enum Editing {
 pub enum Replaced {
     Project(ProjectReplace),
     Disc(ReplaceResult),
-}
-
-impl Replaced {
-    /// Names the other files that changed with it.
-    pub fn with(mut self, files: Vec<String>) -> Replaced {
-        match &mut self {
-            Replaced::Project(p) => p.also = files,
-            Replaced::Disc(d) => d.also = files,
-        }
-        self
-    }
 }
 
 impl Editing {

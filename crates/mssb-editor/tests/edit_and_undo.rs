@@ -251,8 +251,7 @@ fn every_kind_of_edit_can_be_undone() {
         uploaded(&path, &[("resize", "1")], "c.png", &picture(w, h, c))
     };
     let textures = |id: u64, len: usize| data(id)[0x20..0x20 + len].to_vec();
-    let r = replace(blue, w, h, red);
-    assert_eq!(r["also"], json!(["aram/char/toad_blue/textures.dat"]));
+    replace(blue, w, h, red);
     assert_ne!(data(skin), first);
     assert_eq!(data(skin), textures(blue, first.len()));
     replace(skin, w, h, green);
@@ -265,8 +264,7 @@ fn every_kind_of_edit_can_be_undone() {
     let sizes = || [red_toad, shared, yellow, blue].map(|id| data(id).len());
     let small = sizes();
     let old_pictures = get(&format!("{}.png", tex_of(red_toad)));
-    let r = replace(blue, w * 2, h * 2, green);
-    assert_eq!(r["also"].as_array().unwrap().len(), 6, "{r}");
+    replace(blue, w * 2, h * 2, green);
     let large = sizes();
     assert!(large.iter().zip(small).all(|(a, b)| *a > b), "{large:?}");
     assert_eq!(data(red_toad), data(shared));

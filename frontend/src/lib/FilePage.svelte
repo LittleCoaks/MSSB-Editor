@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { alsoChanged, api, urls, kb, type EntryDetail, type FileUse } from './api'
+  import { api, urls, kb, type EntryDetail, type FileUse } from './api'
   import { app } from './state.svelte'
   import { router, to, setTab } from './router.svelte'
   import { kindOf } from './places'
@@ -105,8 +105,9 @@
     try {
       const fd = new FormData(); fd.append('file', f)
       const r = await api.replace(d.id, fd)
-      rawNote = { text: r.path ? `Saved to ${r.path}.${alsoChanged(r)}` : `Replaced: ${kb(r.size)}. The original is backed up.${alsoChanged(r)}`, bad: false }
-      await reload()
+      rawNote = { text: r.path ? `Saved to ${r.path}.` : `Replaced: ${kb(r.size)}. The original is backed up.`, bad: false }
+      const others = await app.withOthers(d.id, d.copies ?? [], reload)
+      if (rawNote) rawNote.text += others
     } catch (e: any) { rawNote = { text: e.message, bad: true } } finally { busy = false }
   }
 

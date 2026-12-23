@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { alsoChanged, api, urls, type EntryDetail } from './api'
+  import { api, urls, type EntryDetail } from './api'
   import { app } from './state.svelte'
 
   let { d, onchanged }: { d: EntryDetail; onchanged: () => Promise<void> } = $props()
@@ -56,10 +56,10 @@
       note = {
         text: `Replaced.${size}${r.path ? ` Saved to ${r.path}.` : ''} The original file is backed up.`,
         bad: false,
-        detail: `Texture #${n}: ${facts.join(', ')}.${r.also?.length ? `\nAlso changed: ${r.also.join(', ')}` : ''}`,
+        detail: `Texture #${n}: ${facts.join(', ')}.`,
       }
-      note.text += alsoChanged(r)
-      await onchanged()
+      const others = await app.withOthers(d.id, d.copies ?? [], onchanged)
+      if (note) note.text += others
     } catch (e: any) { note = { text: e.message, bad: true } } finally { busy = false }
   }
 </script>
