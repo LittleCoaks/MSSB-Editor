@@ -22,10 +22,12 @@ use crate::dsp;
 use crate::formats::{self, FileInfo, Section, Texture};
 use crate::game::{Archive, Game, ARCHIVE_NAME};
 use crate::index::{self, Entry};
+use crate::player::Start;
 use crate::render::{self, Bank};
 use crate::song::{self, Song};
 use crate::text::{Extent, Script};
 use crate::textrender::{self, Font};
+use crate::values::Values;
 use crate::{catalog, lzss, musyx, sf2, text, thumbs, twins};
 
 /// Probe sizes Python passes to `verify_entries` and `scan_unreferenced`.
@@ -598,6 +600,20 @@ impl Store {
         self.song_use(e).map_or(&[], |u| u.names)
     }
 
+    /// How the game starts song `n`: `sound_playCrowdSequence` sets the volume from a table that
+    /// has two numbers for each track.
+    fn song_start(&self, e: &Entry, n: usize, setup: Option<u16>) -> Start {
+        let table = self.song_use(e).and_then(|_| {
+            let values = Values::open(&self.game, &self.layout).ok()?;
+            values.numbers("sequenceMix")
+        });
+        let volume = table.and_then(|t| t.get(n * 2).copied());
+        Start {
+            setup,
+            volume: volume.map_or(100, |v| v as u8),
+        }
+    }
+
     /// A song rendered with the samples the game plays it with (cached).
     pub fn song_wav(&self, e: &Entry, n: usize) -> Result<Arc<Vec<u8>>> {
         let key = (e.id, n as i64, "song".to_string());
@@ -609,9 +625,9 @@ impl Store {
         let s = songs
             .get(n)
             .ok_or_else(|| anyhow!("entry {} has no song {n}", e.id))?;
+        let start = self.song_start(e, n, lock(&bank).setup());
         let mut guard = lock(&bank);
-        let setup = guard.setup();
-        let w = Arc::new(render::render(s, &mut guard, render::OUT_RATE, setup)?);
+        let w = Arc::new(render::render(s, &mut guard, start)?);
         drop(guard);
         lock(&self.media.wav).put(key, w.clone());
         Ok(w)
@@ -625,19 +641,14 @@ impl Store {
         }
         let bank = self.song_bank(e)?;
         let songs = song::parse_songs(&self.data(e)?)?;
-        let mut guard = lock(&bank);
-        let setup = guard.setup();
-        let parts: Vec<(Song, Option<u16>)> = ns
+        let setup = lock(&bank).setup();
+        let parts: Vec<(Song, Start)> = ns
             .iter()
             .filter(|&&n| n < songs.len())
-            .map(|&n| (songs[n].clone(), setup))
+            .map(|&n| (songs[n].clone(), self.song_start(e, n, setup)))
             .collect();
-        let w = Arc::new(render::render_layered(
-            &parts,
-            &mut guard,
-            render::OUT_RATE,
-            loops,
-        )?);
+        let mut guard = lock(&bank);
+        let w = Arc::new(render::render_layered(&parts, &mut guard, loops)?);
         drop(guard);
         lock(&self.media.wav).put(key, w.clone());
         Ok(w)

@@ -1134,6 +1134,16 @@ impl<'a> Values<'a> {
         })
     }
 
+    /// The numbers of the table that the decomp calls `name`, or None when this game has none.
+    pub fn numbers(&self, name: &str) -> Option<Vec<f64>> {
+        let s = all_specs(&self.ix).find(|s| self.ok && s.sym.name == name)?;
+        let number = |v: &Val| match v {
+            Val::Num(n) => Some(*n),
+            Val::Text(_) => None,
+        };
+        self.read(&s).ok()?.now.iter().map(number).collect()
+    }
+
     /// Writes new values in the given cells.
     pub fn save(&self, key: &str, changes: &BTreeMap<usize, Change>) -> Result<()> {
         self.check()?;

@@ -973,10 +973,14 @@ Any group also downloads as a **SoundFont 2 bank** (`crates/mssb-core/src/sf2.rs
 macro / layer / keymap graph becomes preset and instrument zones, so the game's
 instruments open in any sampler. A song group's normal pages land in bank 0 and
 its drum pages in bank 128; an sfx group gets one preset per FX-table entry.
-Pitch follows what the renderer plays - the sample's base note is the root key,
-`ADD_KEY` and layer/keymap transposes become `coarseTune`, and a macro whose
-`SET_KEY` pins the pitch gets `scaleTuning` 0 - and the macro's curve table
-becomes the volume envelope.
+A file that has both, such as `group_28.dat`, gets the instruments in those
+banks and the effects from bank 1 on.
+Pitch follows what the game plays - the sample's base note is the root key,
+`ADD_KEY` and layer/keymap transposes become `coarseTune`, cents become
+`fineTune`, and a macro whose `SET_KEY` pins the pitch gets `scaleTuning` 0 -
+and the macro's curve table becomes the volume envelope. The format has no place
+for the game's reverb, and its envelopes fall in dB where the game's fall in a
+straight line, so a sampler comes close but isn't the same.
 
 **Replacing a sound:** *Replace…* beside a sound on the **Sounds** page (or a
 file's Audio tab) takes a WAV, MP3, FLAC or other audio file. It is resampled to
@@ -1035,17 +1039,25 @@ one with the 19 songs of a match and its minigames, and one with the single song
 of practice. A match plays them with the instruments of sound group 29, in
 `group_28.dat`, and practice with those of group 54, in `group_28_practice.dat`.
 The names come from `MUSIC_TRACK` in the decomp. `crates/mssb-core/src/song.rs` documents the arrangement
-layout (an older MusyX version: track table at 0x18, no loop-point table),
-decodes the 4- and 6-byte pattern events and writes standard MIDI files
-with the tempo track and one track per channel at 384 ticks per quarter.
+layout, decodes the notes, controllers, pitch bend and loops, and writes standard
+MIDI files with the tempo track and one track per channel at 384 ticks per quarter.
 Program numbers are the group's instrument slots, so a General MIDI player
-substitutes its own sounds. The Songs tab can also *play* a song:
-`crates/mssb-core/src/render.rs` resolves each note through the bank's pages, layers,
-keymaps and macros to a sample, pitch-shifts it against the sample's base
-note, loops it while the note is held and mixes with velocity, channel
-volume and pan . Envelopes and effects are not modelled,
-so it is a faithful-enough preview rather than the game's mixer. Each song
-also downloads as MIDI or WAV; *Export MIDI* writes them all.
+substitutes its own sounds. Each song also downloads as MIDI or WAV; *Export
+MIDI* writes them all. The MIDI file doesn't have the loop yet.
+
+The Songs tab also *plays* a song. `crates/mssb-core/src/player.rs` does what MusyX and the
+console's sound chip do, step by step from the decomp's source: the macros,
+envelopes, vibrato, volume curve, pan law, sample filter and reverb. It starts a
+song as the game does, with the volume from the game's `sequenceMix` table. All 19
+songs of a match and the one of practice were recorded from the game in Dolphin,
+with the crowd and the effects silenced, and laid over the player's output. They
+match in notes, timing, pitch, balance and reverb, and what is left over is 23 to
+61 dB quieter than the song.
+
+What is different on purpose: the loudest point of a WAV is always at 90%, and the four
+songs that repeat until the game stops them play their loop twice and then fade.
+Not modelled, because no song of the game uses it: the chorus, glides between
+notes, and the limit of 48 music voices.
 
 ### Text strings
 
@@ -1250,7 +1262,8 @@ crates/mssb-core/src/
   text.rs         text string tables -> strings (glyph codes and control words)
   presets.rs      the character stat table and preset line-ups
   structview.rs   stride and column guesses for undecoded files (the Data tab)
-  render.rs       plays songs with the game's own samples
+  player.rs       plays a sequenced song as MusyX does
+  render.rs       the instruments of a sound group, and songs as WAV
   resident.rs     warns when edits move the code modules in memory, where Rio's codes look
   c3.rs           C3 GeoPalette model parsing, actors, OBJ and glTF export (rigged)
   dae.rs          COLLADA export: geometry, skeleton, skin, animation clips

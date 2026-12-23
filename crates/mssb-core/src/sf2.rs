@@ -13,11 +13,21 @@
 //! * an sfx group has no pages, so each entry of its FX table becomes a preset,
 //!   128 to a bank, named after the sound-effect id.
 //!
-//! A zone's pitch is set the way `render::Bank` plays it: the sample's base note
-//! is the root key, a macro's ADD_KEY (and a layer's or keymap's transpose)
-//! become `coarseTune`, and a macro whose SET_KEY pins the pitch gets
-//! `scaleTuning` 0 so the played key no longer moves it. Volume envelopes come
-//! from the macro's curve table, and loops from the sample directory.
+//! A match's file has its effects first and the songs' instruments after them. The instruments
+//! then get the banks above, so that an exported MIDI file finds them, and the effects start at
+//! bank 1.
+//!
+//! A zone follows what `player` does, as far as the format allows. The sample's base note is the
+//! root key. A macro's ADD_KEY (and a layer's or keymap's transpose) become `coarseTune` and
+//! its cents `fineTune`, and a macro whose SET_KEY pins the pitch gets `scaleTuning` 0 so the
+//! played key no longer moves it. Volumes go through MusyX's curve. Drums that cut each other
+//! off share an `exclusiveClass`, and a sample that plays to its end whatever the note's length
+//! gets the longest release. Loops come from the sample directory.
+//!
+//! Volume envelopes come from the macro's curve table. A SoundFont's envelope falls evenly in dB
+//! and MusyX's in amplitude, so each fall gets the length that keeps its energy (`fall`). A
+//! SoundFont has no place for the vibrato that these macros hang on the modulation wheel at
+//! their own speed, nor for the game's reverb.
 //!
 //! Reference: SoundFont 2.04 specification, sections 6 (RIFF layout), 7 (record
 //! formats) and 8 (generators).
@@ -30,6 +40,7 @@ use std::collections::HashMap;
 use anyhow::{anyhow, Result};
 
 use crate::musyx::{self, bytes_at, u32_at};
+use crate::player;
 use crate::render::{Bank, DEFAULT_ADSR};
 
 // generator operators (SF2 8.1.3)
@@ -42,9 +53,11 @@ const RELEASE: u16 = 38;
 const INSTRUMENT: u16 = 41;
 const ATTENUATION: u16 = 48;
 const COARSE_TUNE: u16 = 51;
+const FINE_TUNE: u16 = 52;
 const SAMPLE_ID: u16 = 53;
 const SAMPLE_MODES: u16 = 54;
 const SCALE_TUNING: u16 = 56;
+const EXCLUSIVE_CLASS: u16 = 57;
 const ROOT_KEY: u16 = 58;
 
 /// zero samples the spec requires after each sample
@@ -109,6 +122,14 @@ fn tc(seconds: f64) -> i64 {
     v.clamp(-12000, 8000)
 }
 
+/// How long a fall takes for a SoundFont, which counts to 100 dB down. A straight fall to `level`
+/// passes there at the same time. One to nearly nothing has the energy of an even fall that is
+/// 7.7 (10 ln 10 / 3) times as long.
+fn fall(seconds: f64, level: f64) -> f64 {
+    let db = -20.0 * level.max(1e-5).log10();
+    seconds * 100.0 / db.clamp(1.0, 13.0)
+}
+
 /// A linear gain as centibels of attenuation.
 fn cb(gain: f64) -> i64 {
     if gain >= 1.0 {
@@ -130,24 +151,25 @@ struct Zone {
     sample: i64,
     root: i64,
     coarse: i64,
+    fine: i64,
     scale: i64,
     pan: i64,
     atten: i64,
     adsr: [f64; 4],
     looped: bool,
+    whole: bool,
+    class: u8,
 }
 
 impl Zone {
-    /// The Python `key()`: everything but the key range.
+    /// Whether only the key range differs.
     fn same_key(&self, o: &Zone) -> bool {
-        self.sample == o.sample
-            && self.root == o.root
-            && self.coarse == o.coarse
-            && self.scale == o.scale
-            && self.pan == o.pan
-            && self.atten == o.atten
-            && self.adsr == o.adsr
-            && self.looped == o.looped
+        let moved = Zone {
+            lo: self.lo,
+            hi: self.hi,
+            ..o.clone()
+        };
+        *self == moved
     }
 
     /// The generator list, in the order the Python appends it. SAMPLE_ID is
@@ -165,15 +187,26 @@ impl Zone {
             g.push((ATTACK, (tc(at) & 0xFFFF) as u16));
         }
         if dt > 0.0005 {
-            g.push((DECAY, (tc(dt) & 0xFFFF) as u16));
+            g.push((DECAY, (tc(fall(dt, sl)) & 0xFFFF) as u16));
             g.push((SUSTAIN, cb(sl) as u16));
         }
-        g.push((RELEASE, (tc(rt) & 0xFFFF) as u16));
+        let release = if self.whole && !self.looped {
+            f64::MAX
+        } else {
+            fall(rt, 0.0)
+        };
+        g.push((RELEASE, (tc(release) & 0xFFFF) as u16));
         if self.coarse != 0 {
             g.push((COARSE_TUNE, (self.coarse & 0xFFFF) as u16));
         }
+        if self.fine != 0 {
+            g.push((FINE_TUNE, (self.fine & 0xFFFF) as u16));
+        }
         if self.scale != 100 {
             g.push((SCALE_TUNING, self.scale as u16));
+        }
+        if self.class != 0 {
+            g.push((EXCLUSIVE_CLASS, self.class.into()));
         }
         g.push((SAMPLE_MODES, u16::from(self.looped)));
         g.push((ROOT_KEY, self.root as u16));
@@ -215,11 +248,14 @@ fn zone(
         sample: n,
         root,
         coarse: coarse.clamp(-120, 120),
+        fine: r.cents.clamp(-99, 99),
         scale: if r.fixed { 0 } else { 100 },
         pan: pan_units.clamp(-500, 500),
-        atten: cb(gain),
+        atten: cb(f64::from(player::gain(gain as f32))),
         adsr: r.adsr,
         looped,
+        whole: r.whole,
+        class: r.class,
     }))
 }
 
@@ -291,30 +327,36 @@ struct Preset {
 
 fn presets(bank: &Bank, index: &HashMap<u16, (i64, bool)>) -> Result<Vec<Preset>> {
     let mut out = Vec::new();
-    if bank.typ == 0 {
-        let tables: [(&str, i64, &std::collections::BTreeMap<u8, u16>); 2] =
-            [("Program", 0, &bank.pages), ("Drum", 128, &bank.drum_pages)];
-        for (label, base, table) in tables {
-            for (&prog, &mid) in table {
-                let z = zones(bank, mid, index)?;
-                if !z.is_empty() {
-                    out.push(Preset {
-                        bank: base + i64::from(prog) / 128,
-                        num: i64::from(prog) % 128,
-                        name: format!("{label} {prog}"),
-                        zones: z,
-                    });
-                }
-            }
-        }
+    let songs = if bank.typ == 0 {
+        None
     } else {
-        for (n, f) in bank.group.sfx.iter().enumerate() {
-            let z = zones(bank, f.macro_id, index)?;
+        Bank::for_songs(&bank.data).ok()
+    };
+    let first = i64::from(songs.is_some());
+    for (n, f) in bank.group.sfx.iter().enumerate().filter(|_| bank.typ != 0) {
+        let z = zones(bank, f.macro_id, index)?;
+        if !z.is_empty() {
+            out.push(Preset {
+                bank: first + (n / 128) as i64,
+                num: (n % 128) as i64,
+                name: format!("sfx {:04x}", f.id),
+                zones: z,
+            });
+        }
+    }
+    let songs = songs.as_ref().unwrap_or(bank);
+    let tables = [
+        ("Program", 0, &songs.pages),
+        ("Drum", 128, &songs.drum_pages),
+    ];
+    for (label, base, table) in tables {
+        for (&prog, &mid) in table {
+            let z = zones(songs, mid, index)?;
             if !z.is_empty() {
                 out.push(Preset {
-                    bank: (n / 128) as i64,
-                    num: (n % 128) as i64,
-                    name: format!("sfx {:04x}", f.id),
+                    bank: base + i64::from(prog) / 128,
+                    num: i64::from(prog) % 128,
+                    name: format!("{label} {prog}"),
                     zones: z,
                 });
             }
@@ -343,11 +385,14 @@ fn presets(bank: &Bank, index: &HashMap<u16, (i64, bool)>) -> Result<Vec<Preset>
                     sample: *n,
                     root: if (0..=127).contains(&base) { base } else { 60 },
                     coarse: 0,
+                    fine: 0,
                     scale: 100,
                     pan: 0,
                     atten: 0,
                     adsr: DEFAULT_ADSR,
                     looped: *looped,
+                    whole: false,
+                    class: 0,
                 }
             })
             .collect();
@@ -724,20 +769,21 @@ mod tests {
         }
         bank.data = steps.clone();
         bank.macros = HashMap::from([(2u16, (0usize, steps.len()))]);
-        bank.curves = HashMap::from([(5u16, [0.1, 0.2, 0.5, 0.4])]);
+        bank.curves = HashMap::from([(5u16, [100, 200, 2048, 400])]);
         let fixed = zone(&bank, 2, &index, 20, 40, 7, 0.5, 127)
             .unwrap()
             .unwrap();
         assert_eq!(fixed.scale, 0); // the played key no longer moves the pitch
         assert_eq!(fixed.coarse, 72 - s_base); // and the transpose does not either
         assert_eq!(fixed.pan, 500);
-        assert_eq!(fixed.atten, cb(0.5));
+        assert_eq!(fixed.atten, cb(f64::from(player::gain(0.5))));
         let g: HashMap<u16, u16> = fixed.generators().into_iter().collect();
         assert_eq!(g[&KEY_RANGE], 20 | (40 << 8));
         assert_eq!(g[&ATTACK], (tc(0.1) & 0xFFFF) as u16);
-        assert_eq!(g[&DECAY], (tc(0.2) & 0xFFFF) as u16);
+        // half the amplitude is 6 dB down, so 100 dB take 16.6 times as long
+        assert_eq!(g[&DECAY], tc(0.2 * 100.0 / 6.0206) as u16);
         assert_eq!(g[&SUSTAIN], cb(0.5) as u16);
-        assert_eq!(g[&RELEASE], (tc(0.4) & 0xFFFF) as u16);
+        assert_eq!(g[&RELEASE], tc(f64::MAX) as u16); // nothing ends it with the note
         assert_eq!(fixed.generators().last().unwrap().0, SAMPLE_ID);
     }
 

@@ -26,7 +26,7 @@
   }
 </script>
 
-<p class="dim" style="margin-top:0">Short songs that the game plays from notes, with its own instruments. Play is a preview with those instruments, without the game's effects. The MIDI download has the notes, and its instrument numbers are the game's own, so another player picks other sounds.</p>
+<p class="dim" style="margin-top:0">Short songs that the game plays from notes, with its own instruments. Play and WAV sound as they do in the game, with its instruments and reverb. A song that repeats plays its loop twice and then fades. The MIDI download has the notes, and its instrument numbers are the game's own, so another player picks other sounds.</p>
 <table>
   <thead><tr><th></th><th>#</th>{#if named}<th>played at</th>{/if}<th>tempo</th><th>length</th><th>tracks</th><th>notes</th><th>channels</th><th></th><th></th></tr></thead>
   <tbody>
