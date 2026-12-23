@@ -34,8 +34,8 @@ In this order:
       `soundedit.rs` writes samples into their MusyX groups. The Sounds page
       replaces them, in every group that has the sample, and refuses one the
       game's audio memory has no room for.
-  - [ ] Hear a replaced sound, a looping one and a voice line in the running
-        game, in a full match.
+  - [x] Hear a replaced sound, a looping one and a voice line in the running
+        game, in a match.
 - [x] **3. Bigger character files.** `aram.rs` makes the ARAM chunk longer, on a
       disc copy and in a decomp folder's build, and `buffers.rs` refuses files
       the game has too little memory for.

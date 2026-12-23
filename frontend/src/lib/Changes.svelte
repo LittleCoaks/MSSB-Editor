@@ -22,6 +22,7 @@
     return { key: k, name: t ? (t.title ?? t.name) : k, group: t?.group ?? '' }
   }))
   const clones = $derived(app.clones)
+  const added = $derived([...app.entries.values()].filter(e => e.archive === 'added').length)
   const any = $derived(app.changes > 0)
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -84,6 +85,8 @@
   </div>
 
   {#if err}<p class="warn">{err}</p>{/if}
+
+  {#if added}<p class="dim">You also added {plural(added, 'file', 'files')}: <a href={to('files', 'added')}>see {added === 1 ? 'it' : 'them'}</a>. Restore everything leaves {added === 1 ? 'it' : 'them'} in place.</p>{/if}
 
   {#if !any}
     <p class="dim">Nothing is changed. Replace a file or edit a value and it shows up here.</p>

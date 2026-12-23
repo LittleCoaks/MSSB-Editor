@@ -5,7 +5,7 @@
   import { hex, kb, type EntrySummary } from './api'
   import { kindOf } from './places'
 
-  let { entries, technical = false }: { entries: EntrySummary[]; technical?: boolean } = $props()
+  let { entries, technical = false, empty = 'No files match.' }: { entries: EntrySummary[]; technical?: boolean; empty?: string } = $props()
   const STEP = 200
   let shown = $state(STEP)
   // a new list starts again at the top
@@ -15,7 +15,7 @@
 </script>
 
 {#if !entries.length}
-  <p class="dim">No files match.</p>
+  <p class="dim">{empty}</p>
 {:else}
   <div class="tablewrap">
     <table>

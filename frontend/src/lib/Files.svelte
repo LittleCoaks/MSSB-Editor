@@ -78,7 +78,7 @@
       <label><input type="checkbox" bind:checked={onlyChanged}> changed only</label>
       <label><input type="checkbox" bind:checked={technical}> technical view</label>
       {#if app.canAdd}<button onclick={() => adding = true} title="Puts a file of your own in the game, for your C code to load">Add a file…</button>{/if}
-      <span class="dim small">{list.length} of {all.length} files{#if hidden} · {hidden} unused{/if}</span>
+      <span class="dim small">{list.length} of {all.length} files{hidden ? ` · ${hidden} unused` : ''}</span>
     </div>
 
     {#each app.addedProblems as p}<p class="warn small problem">{p}</p>{/each}
@@ -98,7 +98,7 @@
       <ArchiveMap onpick={id => go('file', id)} />
     {/if}
 
-    <FileList entries={list} {technical} />
+    <FileList entries={list} {technical} empty={folder === 'added' && app.canAdd && !all.some(e => e.archive === 'added') ? 'Nothing is added yet. Add a file… puts a picture, a sound, a song or a file in the game’s own format here, for your C code to load.' : undefined} />
   </section>
 </div>
 {#if adding}
