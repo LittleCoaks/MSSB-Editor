@@ -16,7 +16,8 @@ use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::config::index_dir;
-use crate::cver;
+use crate::cstruct::{Decls, FileDecls, Structs};
+use crate::{ctable, cver, values};
 
 /// The releases the editor has an index for.
 pub const VERSIONS: [&str; 2] = ["GYQE01", "GYQJ01"];
@@ -29,6 +30,9 @@ const MAX_USES: usize = 12;
 pub struct SourceIndex {
     pub commit: String,
     pub symbols: Vec<Symbol>,
+    /// The structs the tables are made of.
+    #[serde(default, skip_serializing_if = "Structs::is_empty")]
+    pub structs: Structs,
 }
 
 /// One data symbol of the game and what the decomp says about it.
@@ -50,6 +54,12 @@ pub struct Symbol {
     /// f32, f64, s8, u8, s16, u16, s32, u32, or char for text. None for structs, pointers, enums and unknown types.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ty: Option<String>,
+    /// The struct it holds, by its name in [`SourceIndex::structs`].
+    #[serde(rename = "struct", default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<String>,
+    /// Whether the source writes out any of its values, so that they can be changed there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub written: bool,
     /// Array dimensions. Empty for a scalar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dims: Vec<usize>,
@@ -98,6 +108,7 @@ pub fn load(version: &str) -> Result<Arc<SourceIndex>> {
         return Ok(Arc::new(SourceIndex {
             commit: String::new(),
             symbols: Vec::new(),
+            structs: Structs::new(),
         }));
     }
     let text = fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
@@ -164,14 +175,19 @@ impl SourceIndex {
         files.sort();
 
         let mut headers = files.clone();
-        let include = root.join("include");
-        if include.is_dir() {
-            collect_files(&include, root, "h", &mut headers)?;
+        for dir in HEADER_DIRS {
+            let dir = root.join(dir);
+            if dir.is_dir() {
+                collect_files(&dir, root, "h", &mut headers)?;
+            }
         }
         let mut consts = Constants::default();
+        let mut decls = Decls::default();
         for rel in &headers {
             let text = fs::read(root.join(rel)).with_context(|| format!("reading {rel}"))?;
-            consts.scan(&cver::active(&String::from_utf8_lossy(&text), version));
+            let text = cver::active(&String::from_utf8_lossy(&text), version);
+            consts.scan(&text);
+            decls.add(rel, FileDecls::scan(&ctable::blank(&text)).into());
         }
         let consts = consts.values();
 
@@ -184,11 +200,92 @@ impl SourceIndex {
         }
 
         let file_modules: Vec<&'static str> = files.iter().map(|f| module_of(f)).collect();
+        let mut structs = Structs::new();
+        for def in defs.values_mut().flatten() {
+            let Some(name) = def.record.take() else {
+                continue;
+            };
+            if let Some((ty, dims)) = decls.number(&name, &files[def.file], &consts) {
+                def.ty = Some(ty);
+                def.dims.extend(dims.into_iter().map(Some));
+                continue;
+            }
+            def.record = decls.layout(&name, &files[def.file], &consts, &mut structs);
+            def.unit = def.record.as_ref().map_or(0, |r| structs[r].size);
+        }
         for sym in &mut symbols {
             resolve(sym, &defs, &occs, &files, &file_modules);
         }
-        Ok(SourceIndex { commit, symbols })
+        keep_used(&mut structs, &symbols);
+        let mut ix = SourceIndex {
+            commit,
+            symbols,
+            structs,
+        };
+        let written = values::written(&ix, root, version);
+        for (sym, yes) in ix.symbols.iter_mut().zip(written) {
+            sym.written = yes;
+        }
+        Ok(ix)
     }
+}
+
+/// Where a decomp folder keeps its headers. The console's own types are in `libs`.
+pub const HEADER_DIRS: [&str; 2] = ["include", "libs"];
+
+/// What a new index does to the tables people can change in a decomp folder.
+#[derive(Debug, Default, PartialEq)]
+pub struct Moves {
+    /// The tables that could be changed before and can't now, by their old names.
+    pub lost: Vec<String>,
+    pub gained: Vec<String>,
+    /// Old and new names.
+    pub renamed: Vec<(String, String)>,
+}
+
+/// Compares two indexes of one release. A table is the same one when it is at the same place,
+/// so a new name in the decomp doesn't count as a loss.
+pub fn compare(old: &SourceIndex, new: &SourceIndex) -> Moves {
+    type Key<'a> = (&'a str, &'a str, u64);
+    fn by_place(ix: &SourceIndex) -> BTreeMap<Key<'_>, &Symbol> {
+        let all = ix.symbols.iter();
+        all.map(|s| ((s.module.as_str(), s.section.as_str(), s.addr), s))
+            .collect()
+    }
+    // an index from before `written` only has the types to go by
+    let marked = old.symbols.iter().any(|s| s.written);
+    let could = |s: &Symbol| s.written || (!marked && s.ty.is_some());
+    let (a, b) = (by_place(old), by_place(new));
+    let mut out = Moves::default();
+    for (key, was) in &a {
+        let now = b.get(key);
+        if could(was) && !now.is_some_and(|s| s.written) {
+            out.lost.push(was.name.clone());
+        }
+        if let Some(now) = now.filter(|s| s.name != was.name) {
+            out.renamed.push((was.name.clone(), now.name.clone()));
+        }
+    }
+    for (key, now) in &b {
+        if now.written && !a.get(key).is_some_and(|s| could(s)) {
+            out.gained.push(now.name.clone());
+        }
+    }
+    out
+}
+
+/// Drops the structs no table is made of.
+fn keep_used(structs: &mut Structs, symbols: &[Symbol]) {
+    let mut used: HashSet<String> = HashSet::new();
+    let mut next: Vec<String> = symbols.iter().filter_map(|s| s.record.clone()).collect();
+    while let Some(name) = next.pop() {
+        if let Some(s) = structs.get(&name) {
+            if used.insert(name) {
+                next.extend(s.fields.iter().map(|f| f.ty.clone()));
+            }
+        }
+    }
+    structs.retain(|name, _| used.contains(name));
 }
 
 // ------------------------------------------------------------ symbol files --
@@ -244,6 +341,8 @@ fn read_symbols(file: &Path, module: &str, out: &mut Vec<Symbol>) -> Result<()> 
             file: None,
             line: None,
             ty: None,
+            record: None,
+            written: false,
             dims: Vec::new(),
             note: None,
             uses: Vec::new(),
@@ -290,6 +389,9 @@ struct Def {
     is_static: bool,
     /// Canonical type, when it is a plain number type.
     ty: Option<&'static str>,
+    /// The type's name when it may be a struct, and that struct's size once it is laid out.
+    record: Option<String>,
+    unit: u64,
     /// Dimensions as written. None where the text is not a number (a macro, or empty `[]`).
     dims: Vec<Option<usize>>,
     note: Option<String>,
@@ -601,6 +703,8 @@ fn parse_definition(
         line: 0,
         is_static,
         ty: number.map(|(ty, _)| ty),
+        record: record_type(&prefix).filter(|_| number.is_none()),
+        unit: 0,
         dims,
         note: comment_above(raw, li),
     })
@@ -630,6 +734,18 @@ fn type_words(prefix: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The name of the type before a name, when it can be a struct: `static const Foo` is `Foo`.
+pub fn record_type(before: &str) -> Option<String> {
+    let before = plain_enum(&strip_attributes(before));
+    let words = type_words(&before);
+    let named = match words.as_slice() {
+        [_] => true,
+        [kind, _] => matches!(*kind, "struct" | "union"),
+        _ => false,
+    };
+    (named && !before.contains('*')).then(|| words.join(" "))
+}
+
 /// The number type written before a name (`static E(s16, CHAR_ID)`), and how many of them
 /// a position type (`VecXYZ`) holds. None for any other type.
 pub fn number_type(before: &str) -> Option<(&'static str, Option<usize>)> {
@@ -648,7 +764,7 @@ pub fn number_type(before: &str) -> Option<(&'static str, Option<usize>)> {
 }
 
 /// A plain number type from the words before a name, or None.
-fn canonical_type(tokens: &[&str], pointer: bool) -> Option<&'static str> {
+pub(crate) fn canonical_type(tokens: &[&str], pointer: bool) -> Option<&'static str> {
     if pointer
         || tokens
             .iter()
@@ -673,13 +789,18 @@ fn canonical_type(tokens: &[&str], pointer: bool) -> Option<&'static str> {
 }
 
 /// Bytes per element of a canonical type.
-fn type_size(ty: &str) -> u64 {
+pub(crate) fn type_size(ty: &str) -> u64 {
     match ty {
         "f64" => 8,
         "s8" | "u8" | "char" => 1,
         "s16" | "u16" => 2,
         _ => 4,
     }
+}
+
+/// A dimension written in C, as a number.
+pub(crate) fn dimension(text: &str, consts: &HashMap<String, i64>) -> Option<usize> {
+    parse_dim(text, consts)
 }
 
 /// A dimension: a number, or an expression of numbers and named constants
@@ -979,7 +1100,9 @@ fn resolve(
         sym.file = Some(files[d.file].clone());
         sym.line = Some(d.line);
         sym.note = d.note.clone();
-        let (ty, dims) = shape(d, sym.size).unwrap_or((None, Vec::new()));
+        let fits = shape(d, sym.size);
+        sym.record = d.record.clone().filter(|_| fits.is_some());
+        let (ty, dims) = fits.unwrap_or((None, Vec::new()));
         sym.ty = ty.map(str::to_string);
         sym.dims = dims;
     }
@@ -1039,21 +1162,22 @@ fn use_order(a: &Use, b: &Use) -> std::cmp::Ordering {
     (a_debug, a.file.as_str(), a.line).cmp(&(b_debug, b.file.as_str(), b.line))
 }
 
-/// How many bytes the numbers of a definition take, for a plain number type.
+/// How many bytes a definition takes, for a number type or a known struct.
 fn bytes(d: &Def, size: u64) -> Option<u64> {
-    let (ty, dims) = shape(d, size)?;
-    Some(type_size(ty?) * dims.iter().product::<usize>() as u64)
+    let (_, dims) = shape(d, size)?;
+    let unit = d.ty.map_or(d.unit, type_size);
+    (unit > 0).then(|| unit * dims.iter().product::<usize>() as u64)
 }
 
 /// The type and dims for a definition of `size` bytes, or None when they do not
 /// fit the size. Only the one missing dimension is solved from the size.
 fn shape(d: &Def, size: u64) -> Option<(Option<&'static str>, Vec<usize>)> {
-    let Some(ty) = d.ty else {
+    let ts = d.ty.map_or(d.unit, type_size);
+    if ts == 0 {
         // no element size, so dims are kept only when they are all numbers
         let dims: Option<Vec<usize>> = d.dims.iter().copied().collect();
         return Some((None, dims.unwrap_or_default()));
-    };
-    let ts = type_size(ty);
+    }
     let unknown = d.dims.iter().filter(|x| x.is_none()).count();
     if unknown > 1 {
         return None;
@@ -1079,10 +1203,12 @@ fn shape(d: &Def, size: u64) -> Option<(Option<&'static str>, Vec<usize>)> {
     }
     let count: usize = dims.iter().product();
     let total = (count as u64).checked_mul(ts)?;
-    if total > size || size - total >= 8 {
+    // a dimension worked out from the size leaves only padding. When all are written, what
+    // follows the table can be data without a name.
+    if total > size || (unknown == 1 && size - total >= 8) {
         return None;
     }
-    Some((Some(ty), dims))
+    Some((d.ty, dims))
 }
 
 #[cfg(test)]
@@ -1123,6 +1249,74 @@ mod tests {
 
     fn find<'a>(idx: &'a SourceIndex, name: &str) -> &'a Symbol {
         idx.symbols.iter().find(|s| s.name == name).unwrap()
+    }
+
+    #[test]
+    fn a_table_that_stops_being_editable_is_reported() {
+        let sym = |addr, name: &str, written| Symbol {
+            module: "game".into(),
+            section: ".data".into(),
+            addr,
+            name: name.into(),
+            written,
+            ..Symbol::default()
+        };
+        let ix = |symbols| SourceIndex {
+            commit: String::new(),
+            symbols,
+            structs: Structs::new(),
+        };
+        let old = ix(vec![
+            sym(0, "kept", true),
+            sym(4, "lbl_4", true),
+            sym(8, "turned", true),
+            sym(12, "gone", true),
+            sym(16, "never", false),
+        ]);
+        let new = ix(vec![
+            sym(0, "kept", true),
+            sym(4, "speeds", true),
+            sym(8, "turned", false),
+            sym(16, "never", true),
+        ]);
+        let m = compare(&old, &new);
+        assert_eq!(m.lost, ["turned", "gone"]);
+        assert_eq!(m.gained, ["never"]);
+        assert_eq!(m.renamed, [("lbl_4".to_string(), "speeds".to_string())]);
+    }
+
+    #[test]
+    fn a_table_of_structs_has_its_fields() {
+        let t = Tree::new("records");
+        t.write(
+            "include/types.h",
+            "#define RATES 1\ntypedef struct Frames { s16 regular; s16 charge; } Frames;\n",
+        );
+        t.write("libs/sdk/gx.h", "typedef enum { NONE, FRONT } Cull;\n");
+        t.write(
+            "src/game/a.c",
+            "Frames windup[RATES] = { { 1, 100 } };\nCull cull = 2;\nFrames open[] = { { 1, 2 }, { 3, 4 } };\n\
+             Frames *where[1] = { windup };\nFrames made[1] = { { FAST, SLOW } };\n",
+        );
+        let idx = t.build(
+            "",
+            "windup = .data:0x0; // type:object size:0x4\n\
+             open = .data:0x4; // type:object size:0x8\n\
+             where = .data:0xC; // type:object size:0x4\n\
+             made = .data:0x10; // type:object size:0x4\n\
+             cull = .data:0x14; // type:object size:0x4\n",
+        );
+        let cull = find(&idx, "cull");
+        assert_eq!((cull.ty.as_deref(), cull.written), (Some("s32"), true));
+        let of = |n: &str| {
+            let s = find(&idx, n);
+            (s.record.as_deref(), s.dims.clone(), s.written)
+        };
+        assert_eq!(of("windup"), (Some("Frames"), vec![1], true));
+        assert_eq!(of("open"), (Some("Frames"), vec![2], true));
+        assert_eq!(of("where").0, None);
+        assert_eq!(of("made"), (Some("Frames"), vec![1], false));
+        assert_eq!(idx.structs["Frames"].size, 4);
     }
 
     #[test]
@@ -1301,6 +1495,7 @@ mod tests {
     #[test]
     fn at_finds_the_symbol_that_covers_the_address() {
         let idx = SourceIndex {
+            structs: Structs::new(),
             commit: String::new(),
             symbols: vec![
                 Symbol {
@@ -1312,6 +1507,8 @@ mod tests {
                     file: None,
                     line: None,
                     ty: None,
+                    record: None,
+                    written: false,
                     dims: Vec::new(),
                     note: None,
                     uses: Vec::new(),
@@ -1326,6 +1523,8 @@ mod tests {
                     file: None,
                     line: None,
                     ty: None,
+                    record: None,
+                    written: false,
                     dims: Vec::new(),
                     note: None,
                     uses: Vec::new(),

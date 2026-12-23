@@ -1,6 +1,6 @@
 //! Mario Superstar Baseball disc and archive code, shared by MSSB Editor and the `mssbtool` command line.
 //!
-//! Modules marked "port of" are being moved from the Python backend (`zzzzdat/`); see crates/PORTING.md.
+//! Modules marked "port of" were moved from the Python backend (`zzzzdat/`).
 
 pub mod aaaa;
 pub mod aram;
@@ -23,6 +23,7 @@ pub mod clone;
 pub mod collision;
 pub mod config;
 pub mod copies;
+pub mod cstruct;
 pub mod ctable;
 pub mod ctext;
 pub mod cver;

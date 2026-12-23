@@ -21,14 +21,16 @@
     api.table(k).then(r => { if (k === key_) d = r }).catch((e: any) => { if (k === key_) err = e.message })
   })
 
-  const isText = $derived(d?.table.type === 'char')
+  // a struct can hold numbers and strings side by side
+  const isText = (i: number) => typeof d?.original[i] === 'string'
+  const anyText = $derived(!!d?.room.length)
   const fmt = (v: Cell) => v === null ? '–' : String(v)
   // Bytes the game stores for a string: one for ASCII and half-width katakana, two for the
   // rest. Only a hint while typing; saving checks it for real.
   const bytes = (s: string) => [...s].reduce((n, c) => n + (c <= '~' || (c >= '｡' && c <= 'ﾟ') ? 1 : 2), 0)
   // what the draft of cell `i` means, or null when it can't be saved
   function parse(i: number, s: string): Cell {
-    if (isText) return bytes(s) <= (d?.room[i] ?? 0) ? s : null
+    if (isText(i)) return bytes(s) <= (d?.room[i] ?? 0) ? s : null
     if (s.trim() === '') return null
     const n = Number(s)
     return Number.isFinite(n) ? n : null
@@ -108,7 +110,7 @@
       lines.push([r, ...vals].map(csvCell).join(','))
     })
     // a spreadsheet needs the mark to read Japanese text as UTF-8
-    const mark = t.table.type === 'char' ? '\uFEFF' : ''
+    const mark = t.room.length ? '\uFEFF' : ''
     const url = URL.createObjectURL(new Blob([mark, lines.join('\r\n') + '\r\n'], { type: 'text/csv' }))
     const a = document.createElement('a')
     a.href = url
@@ -123,7 +125,7 @@
   {@const m = mark(i)}
   {#if v === null}
     <span class="dim" title="No value here">–</span>
-  {:else if isText}
+  {:else if isText(i)}
     {#if t.editable && !t.locked.includes(i)}
       <input type="text" class="text" class:edited={m === 'edited'} class:bad={m === 'bad'} size={Math.min(t.room[i], 64) + 2}
         value={drafts[i] ?? fmt(v)} oninput={(e) => (drafts[i] = e.currentTarget.value)} spellcheck="false"
@@ -204,7 +206,7 @@
   {#if pending.length}
     <div class="savebar">
       <span>{pending.length} {pending.length === 1 ? 'edit' : 'edits'} not saved</span>
-      {#if bad}<span class="warn">{bad} {bad === 1 ? 'cell is' : 'cells are'} {isText ? 'too long' : 'not a number'}</span>{/if}
+      {#if bad}<span class="warn">{bad} {bad === 1 ? 'cell is' : 'cells are'} {anyText ? 'too long or not a number' : 'not a number'}</span>{/if}
       <button class="primary" onclick={save} disabled={busy || bad > 0}>Save</button>
       <button onclick={cancel} disabled={busy}>Cancel</button>
     </div>

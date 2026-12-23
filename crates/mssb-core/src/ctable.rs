@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::OnceLock;
 
+use crate::cstruct::Shape;
 use crate::{ctext, cver, srcindex};
 use anyhow::{bail, Result};
 
@@ -22,6 +23,23 @@ pub struct Literal {
     pub at: Range<usize>,
     pub value: f64,
     pub text: String,
+}
+
+impl Literal {
+    /// The literal for another value. A whole number in hex stays in hex, as wide as it was.
+    fn with(&self, value: f64, kind: (bool, bool)) -> String {
+        let hex = self.text.get(..2).filter(|p| p.eq_ignore_ascii_case("0x"));
+        let Some(prefix) = hex.filter(|_| value >= 0.0 && kind == (false, false)) else {
+            return literal(value, kind);
+        };
+        let digits = self.text[2..].trim_end_matches(['u', 'U', 'l', 'L']);
+        let (w, v) = (digits.len(), value as u64);
+        if digits.contains(|c: char| c.is_ascii_lowercase()) {
+            format!("{prefix}{v:0w$x}")
+        } else {
+            format!("{prefix}{v:0w$X}")
+        }
+    }
 }
 
 /// What stands at an element's place.
@@ -242,6 +260,96 @@ fn fill(src: &str, items: &[Node], dims: &[usize], out: &mut [Cell]) -> Result<(
     Ok(())
 }
 
+fn count(shape: &Shape) -> usize {
+    match shape {
+        Shape::Value { .. } => 1,
+        Shape::List(v) => v.iter().map(count).sum(),
+    }
+}
+
+/// The items of one brace list, on their way into the cells of a struct.
+struct Filling<'a> {
+    items: &'a [Node],
+    at: usize,
+    /// The cell of the first item that isn't a plain value. It can be a macro that stands
+    /// for several.
+    unclear: Option<usize>,
+    /// Whether the items ran out.
+    short: bool,
+}
+
+/// Fills one value or list of a struct from the items of a list. As in C, a member that is a
+/// struct or an array itself can have its braces left out. Every value of `shape` adds one
+/// cell to `out`.
+fn fill_shape(src: &str, shape: &Shape, from: &mut Filling, out: &mut Vec<Cell>) -> Result<()> {
+    match (from.items.get(from.at), shape) {
+        (None, Shape::Value { .. }) => {
+            from.short = true;
+            out.push(Cell::Missing);
+        }
+        (Some(Node::Leaf(r)), Shape::Value { .. }) => {
+            let c = cell(src, r);
+            if c == Cell::Other {
+                if matches!(src.as_bytes().get(r.start), Some(b'.' | b'[')) {
+                    bail!("the table names the fields it sets");
+                }
+                from.unclear.get_or_insert(out.len());
+            }
+            out.push(c);
+            from.at += 1;
+        }
+        (Some(Node::List(inner)), Shape::Value { .. }) => {
+            out.push(match inner.as_slice() {
+                [] => Cell::Missing,
+                [Node::Leaf(r)] => cell(src, r),
+                // a string written as its characters
+                _ => Cell::Other,
+            });
+            from.at += 1;
+        }
+        (Some(Node::List(inner)), Shape::List(parts)) => {
+            fill_list(src, parts, inner, out)?;
+            from.at += 1;
+        }
+        (_, Shape::List(parts)) => {
+            for p in parts {
+                fill_shape(src, p, from, out)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn fill_list(src: &str, parts: &[Shape], items: &[Node], out: &mut Vec<Cell>) -> Result<()> {
+    let mut from = Filling {
+        items,
+        at: 0,
+        unclear: None,
+        short: false,
+    };
+    // with one item for each member no braces are left out, so a name where a struct goes is
+    // a macro for all of it
+    let whole = items.len() == parts.len();
+    for p in parts {
+        match (items.get(from.at), p) {
+            (Some(Node::Leaf(r)), Shape::List(_)) if whole && cell(src, r) == Cell::Other => {
+                out.extend(std::iter::repeat_n(Cell::Other, count(p)));
+                from.at += 1;
+            }
+            _ => fill_shape(src, p, &mut from, out)?,
+        }
+    }
+    if from.at < items.len() {
+        bail!("the table has more values than its struct");
+    }
+    // a list that looks too short has a macro standing for several values, and what follows
+    // the macro isn't where it seems
+    if let (Some(first), true) = (from.unclear, from.short) {
+        out[first..].fill(Cell::Other);
+    }
+    Ok(())
+}
+
 fn depth(n: &Node) -> usize {
     match n {
         Node::Leaf(_) => 0,
@@ -327,6 +435,62 @@ impl Source {
         Ok(out)
     }
 
+    /// The struct the file says the table is made of. None for a number or a pointer.
+    pub fn record_type(&self, name: &str) -> Option<String> {
+        let &(line, start, _) = self.defs.get(name)?;
+        let before = std::str::from_utf8(&self.code[line..start]).ok()?;
+        srcindex::record_type(before)
+    }
+
+    /// `read` for a table of structs: `shape` is one of them, and each of its values is a cell.
+    pub fn read_records(&self, name: &str, dims: &[usize], shape: &Shape) -> Result<Vec<Cell>> {
+        let Some(&(_, _, at)) = self.defs.get(name) else {
+            bail!("{name} is not defined in this file");
+        };
+        let (root, _) = node(&self.code, at)?;
+        let whole = dims
+            .iter()
+            .rev()
+            .fold(shape.clone(), |s, &n| Shape::List(vec![s; n]));
+        let mut out = Vec::new();
+        if matches!(root, Node::Leaf(_)) {
+            bail!("the table isn't written as a list");
+        }
+        let mut from = Filling {
+            items: &[root],
+            at: 0,
+            unclear: None,
+            short: false,
+        };
+        fill_shape(&self.text, &whole, &mut from, &mut out)?;
+        Ok(out)
+    }
+
+    /// The text with the given cells changed: numbers as `(cell, value, kind)`, where `kind`
+    /// is (an f32, a float), and strings as the bytes their cells are to hold.
+    pub fn write_cells(
+        &self,
+        name: &str,
+        cells: &[Cell],
+        numbers: &[(usize, f64, (bool, bool))],
+        texts: &[(usize, Vec<u8>)],
+    ) -> Result<String> {
+        let mut edits = Vec::new();
+        for &(i, v, kind) in numbers {
+            match cells.get(i) {
+                Some(Cell::Number(l)) => edits.push((l.at.clone(), l.with(v, kind))),
+                _ => bail!("value {} of {name} isn't written as a plain number", i + 1),
+            }
+        }
+        for (i, v) in texts {
+            match cells.get(*i) {
+                Some(Cell::Text(at, _)) => edits.push((at.clone(), ctext::to_c(v))),
+                _ => bail!("text {} of {name} isn't written as a string", i + 1),
+            }
+        }
+        Ok(self.replace(edits))
+    }
+
     /// Whether a list is strings in braces of their own: `{"A"}, {"B"}`.
     fn strings(&self, v: &[Node]) -> bool {
         let one = |n: &Node| match n {
@@ -337,45 +501,6 @@ impl Source {
             Node::Leaf(_) => false,
         };
         v.len() > 1 && v.iter().all(one)
-    }
-
-    /// The text with each `(element, value)` written in place of the number that was there.
-    /// `kind` is (an f32 table, a float table).
-    pub fn write(
-        &self,
-        name: &str,
-        dims: &[usize],
-        kind: (bool, bool),
-        changes: &[(usize, f64)],
-    ) -> Result<String> {
-        let cells = self.read(name, dims)?;
-        let mut edits = Vec::new();
-        for &(i, v) in changes {
-            match cells.get(i) {
-                Some(Cell::Number(l)) => edits.push((l.at.clone(), literal(v, kind))),
-                _ => bail!("value {} of {name} isn't written as a plain number", i + 1),
-            }
-        }
-        Ok(self.replace(edits))
-    }
-
-    /// `write` for a table of strings: `dims` counts the strings, and each change is the
-    /// bytes a string's cell is to hold.
-    pub fn write_text(
-        &self,
-        name: &str,
-        dims: &[usize],
-        changes: &[(usize, Vec<u8>)],
-    ) -> Result<String> {
-        let cells = self.read(name, dims)?;
-        let mut edits = Vec::new();
-        for (i, v) in changes {
-            match cells.get(*i) {
-                Some(Cell::Text(at, _)) => edits.push((at.clone(), ctext::to_c(v))),
-                _ => bail!("text {} of {name} isn't written as a string", i + 1),
-            }
-        }
-        Ok(self.replace(edits))
     }
 
     fn replace(&self, mut edits: Vec<(Range<usize>, String)>) -> String {
@@ -406,6 +531,89 @@ fn literal(value: f64, (single, float): (bool, bool)) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Source {
+        fn write(
+            &self,
+            name: &str,
+            dims: &[usize],
+            kind: (bool, bool),
+            changes: &[(usize, f64)],
+        ) -> Result<String> {
+            let v: Vec<_> = changes.iter().map(|&(i, v)| (i, v, kind)).collect();
+            self.write_cells(name, &self.read(name, dims)?, &v, &[])
+        }
+
+        fn write_text(
+            &self,
+            name: &str,
+            dims: &[usize],
+            changes: &[(usize, Vec<u8>)],
+        ) -> Result<String> {
+            self.write_cells(name, &self.read(name, dims)?, &[], changes)
+        }
+    }
+
+    #[test]
+    fn hex_stays_hex() {
+        let src = Source::new("u32 a[4] = { 0x0F, 0x1c8, 0x20, 7 };\n".into(), 3);
+        let to = [(0, 255.0), (1, 171.0), (2, -1.0), (3, 8.0)];
+        let out = src.write("a", &[4], (false, false), &to).unwrap();
+        assert!(out.contains("{ 0xFF, 0x0ab, -1, 8 }"), "{out}");
+    }
+
+    #[test]
+    fn a_struct_is_filled_as_c_fills_it() {
+        let v = Shape::Value { text: false };
+        let t = Shape::Value { text: true };
+        let pos = Shape::List(vec![v.clone(); 2]);
+        let row = Shape::List(vec![v.clone(), pos, t, v]);
+        let src = Source::new(
+            "Row rows[3] = {\n    { 1, { 2, 3 }, \"ab\", MODE_A },\n    { 4, 5, 6, \"c\" },\n};\n\
+             Row flat[2] = { 1, 2, 3, \"a\", 4, 5, 6, 7, \"b\", 8 };\n\
+             Row many = { 1, { 2, 3, 9 }, \"a\", 4 };\nRow set = { .id = 3 };\nRow no = OTHER;\n\
+             Row macros[3] = { ROW(1, 2), { 1, TWO, 7 }, { 1, { 2, 3 }, \"a\", 4 } };\n"
+                .into(),
+            3,
+        );
+        let show = |n: &str, dims: &[usize]| -> Result<Vec<String>> {
+            let cells = src.read_records(n, dims, &row)?;
+            Ok(cells
+                .iter()
+                .map(|c| match c {
+                    Cell::Number(l) => l.text.clone(),
+                    Cell::Text(_, b) => String::from_utf8_lossy(b).into(),
+                    Cell::Missing => "-".into(),
+                    Cell::Other => "?".into(),
+                })
+                .collect())
+        };
+        assert_eq!(
+            show("rows", &[3]).unwrap(),
+            ["1", "2", "3", "ab", "?", "4", "5", "6", "c", "-", "-", "-", "-", "-", "-"]
+        );
+        assert_eq!(
+            show("flat", &[2]).unwrap(),
+            ["1", "2", "3", "a", "4", "5", "6", "7", "b", "8"]
+        );
+        assert_eq!(
+            show("macros", &[3]).unwrap(),
+            ["?", "?", "?", "?", "?", "1", "?", "?", "?", "?", "1", "2", "3", "a", "4"]
+        );
+        for n in ["many", "set", "no"] {
+            assert!(show(n, &[]).is_err(), "{n}");
+        }
+        let cells = src.read_records("rows", &[3], &row).unwrap();
+        let out = src
+            .write_cells(
+                "rows",
+                &cells,
+                &[(6, 7.5, (true, true))],
+                &[(3, b"xy\0".to_vec())],
+            )
+            .unwrap();
+        assert!(out.contains("{ 1, { 2, 3 }, \"xy\", MODE_A },\n    { 4, 7.5f, 6, \"c\" }"));
+    }
 
     const SRC: &str = "\
 #include \"x.h\"

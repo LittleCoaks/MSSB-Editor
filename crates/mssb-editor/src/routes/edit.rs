@@ -28,7 +28,7 @@ pub(super) fn payload(
             let path = form
                 .get("path")
                 .and_then(Field::text)
-                .ok_or_else(|| ApiError::not_found("'path'"))?;
+                .ok_or_else(|| ApiError::bad("no file was sent"))?;
             std::fs::read(PathBuf::from(path)).map_err(|e| ApiError::from(anyhow::Error::from(e)))
         }
     }
@@ -184,6 +184,12 @@ pub fn post_restore(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let mut w = ctx.write();
     let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
     let id = id_of(st, p.str("id"))?;
+    let e = st.get(&id.to_string())?;
+    if e.archive == "disc" {
+        let track = e.name.rsplit('/').next().unwrap_or("").to_string();
+        super::music::restore_track(st, &track)?;
+        return Resp::json(&json!({ "ok": true }));
+    }
     // the copies that were changed along with it go back along with it
     let modified = st.modified_ids()?;
     let mut ids = copies_of(st, st.get(&id.to_string())?)?;
@@ -245,7 +251,8 @@ pub fn post_replace_texture(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
         let e = st.get(&id.to_string())?;
         let original = st.data(e)?;
         let fi = st.info(e)?;
-        replace_texture(&original, &fi, n as i64, &image, resize)?
+        replace_texture(&original, &fi, n as i64, &image, resize)
+            .map_err(|e| ApiError::bad(format!("{e:#}")))?
     };
     let r = replace_all(ctx, st, id, &data)?;
     // Python: {**r, "texture": info.as_dict()}

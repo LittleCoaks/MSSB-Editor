@@ -305,8 +305,15 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
         bail!("configure.py failed (exit code {code}); its output says why");
     }
     ninja.args(["-f", &ninja_file]).current_dir(root);
-    let code = run_logged(ninja, log)?;
+    let mut said: Vec<String> = Vec::new();
+    let code = run_logged(ninja, &mut |line| {
+        said.push(line.to_string());
+        log(line);
+    })?;
     if code != 0 {
+        if let Some(e) = compile_error(&said) {
+            bail!("the code didn't build: {e}");
+        }
         bail!("the code didn't build (exit code {code}); the output says why");
     }
 
@@ -401,6 +408,35 @@ pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Buil
     })
 }
 
+/// The first error the compiler or the linker reports, in one line: `src/game/a.c, line 12:
+/// ';' expected`.
+fn compile_error(lines: &[String]) -> Option<String> {
+    // every line of the compiler's reports starts with a #
+    let text = |i: usize| {
+        lines
+            .get(i)
+            .map_or("", |l| l.trim_start_matches('#').trim())
+    };
+    let at = (0..lines.len()).find(|&i| text(i).starts_with("Error:"))?;
+    let what = (at..at + 3)
+        .map(|i| text(i).trim_start_matches("Error:"))
+        .find(|t| t.contains(|c: char| c.is_alphanumeric()))?
+        .trim();
+    let near = |f: &dyn Fn(&str) -> Option<String>| {
+        (at.saturating_sub(12)..at).rev().find_map(|i| f(text(i)))
+    };
+    let file = near(&|t| Some(t.strip_prefix("File:")?.trim().replace('\\', "/")));
+    let line = near(&|t| {
+        let n = t.split_once(':')?.0;
+        (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.to_string())
+    });
+    Some(match (file, line) {
+        (Some(f), Some(n)) => format!("{f}, line {n}: {what}"),
+        (Some(f), None) => format!("{f}: {what}"),
+        _ => what.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,6 +461,22 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn a_compile_error_names_its_file_and_line() {
+        let say = |t: &str| compile_error(&t.lines().map(str::to_string).collect::<Vec<_>>());
+        let compiler = "[3/9] MWCC a.o\n### mwcceppc.exe Compiler:\n#    File: src\\game\\a.c\n\
+                        # ---------------\n#      12: int x = 1\n#   Error:         ^\n\
+                        #   ';' expected\n#   Too many errors printed";
+        assert_eq!(
+            say(compiler).unwrap(),
+            "src/game/a.c, line 12: ';' expected"
+        );
+        let linker =
+            "### mwldeppc.exe Linker Error:\n#   undefined: 'foo'\n# Referenced from 'bar'";
+        assert_eq!(say(linker), None);
+        assert_eq!(say("ninja: build stopped"), None);
     }
 
     #[test]

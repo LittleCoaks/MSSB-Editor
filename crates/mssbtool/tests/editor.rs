@@ -2,8 +2,7 @@
 //!
 //! They need `MSSB_GAME` (the retail ISO or an extracted folder) and skip
 //! otherwise. The child processes get a temporary `MSSB_EDITOR_HOME`, so the
-//! user's settings are never written. The full comparison with the Python CLI
-//! lives in `cli-vectors/compare_editor.py` (outside the repo).
+//! user's settings are never written.
 
 use std::path::Path;
 use std::process::Command;

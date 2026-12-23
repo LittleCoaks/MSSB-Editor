@@ -265,7 +265,7 @@ pub fn get_section(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let s = fi
         .sections
         .get(n)
-        .ok_or_else(|| ApiError::new(500, "IndexError: list index out of range"))?;
+        .ok_or_else(|| ApiError::not_found(format!("this file has no section {n}")))?;
     let data = st.data(e)?;
     let range = py_range(
         data.len(),
@@ -346,16 +346,12 @@ pub fn get_text_png(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let style = int_arg(req, "style", "0", 10)?;
     let colour = int_arg(req, "colour", "ffffffff", 16)?;
     let style = if (0..=3).contains(&style) { style } else { 0 };
-    let colour = u32::try_from(colour)
-        .map_err(|_| ApiError::new(500, "OverflowError: colour does not fit in 32 bits"))?;
-    // Python answers 404 for its ValueError and IndexError (a missing string); other failures are 500
-    let png = st.text_png(e, n, style as usize, colour).map_err(|e| {
-        if format!("{e:#}").contains("has no string") {
-            ApiError::not_found(format!("{e:#}"))
-        } else {
-            ApiError::from(e)
-        }
-    })?;
+    let colour =
+        u32::try_from(colour).map_err(|_| ApiError::bad("the colour does not fit in 32 bits"))?;
+    if e.kind != "text" {
+        return Err(ApiError::not_found("this file isn't text"));
+    }
+    let png = st.text_png(e, n, style as usize, colour)?;
     Ok(Resp::bytes(png, "image/png", None, false))
 }
 

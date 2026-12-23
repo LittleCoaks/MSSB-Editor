@@ -873,7 +873,7 @@ mod tests {
 
     #[test]
     fn chunk_offsets_past_4gb_use_co64() {
-        // a movie past 4 GB cannot be covered by the vectors, so check the box here
+        // no test file holds a movie past 4 GB, so check the box here
         let mut t = Track::new(VIDEO_TIMESCALE);
         t.add_chunk(0x1_0000_0010, &[5, 5]);
         let b = t.stco().unwrap();

@@ -50,10 +50,10 @@ pub fn post_clone(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     let mut out: Value = serde_json::to_value(&result)?;
     let source_name = SLOT_NAMES
         .get(source)
-        .ok_or_else(|| ApiError::new(500, "IndexError: list index out of range"))?;
+        .ok_or_else(|| ApiError::not_found("no such character slot"))?;
     let target_name = SLOT_NAMES
         .get(target)
-        .ok_or_else(|| ApiError::new(500, "IndexError: list index out of range"))?;
+        .ok_or_else(|| ApiError::not_found("no such character slot"))?;
     if let Value::Object(m) = &mut out {
         m.insert("source_name".into(), json!(source_name));
         m.insert("target_name".into(), json!(target_name));

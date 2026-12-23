@@ -17,8 +17,7 @@ pub fn get_stadium(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let st = open(ctx, &r)?;
     let sid = digits_param(p, "sid")?;
     if sid >= stadiums::NAMES.len() {
-        // Python's KeyError, whose text is the message in quotes
-        return Err(ApiError::not_found(format!("'no stadium {sid}'")));
+        return Err(ApiError::not_found(format!("no stadium {sid}")));
     }
     let d = stadiums::detail(st, sid)?;
     Resp::json(&*d)

@@ -132,6 +132,10 @@ const MISSING: &[&str] = &[
     "is not a MusyX group",
     "no entry \"",
     "no stadium ",
+    "no songs to render",
+    "has no sample ",
+    "has no texture ",
+    "has no string ",
 ];
 
 /// Whether a core error's text is one of the missing-part errors above.
@@ -153,7 +157,7 @@ impl From<anyhow::Error> for ApiError {
             }
         }
         if is_missing(&msg) {
-            return ApiError::not_found(format!("'{msg}'"));
+            return ApiError::not_found(msg);
         }
         ApiError::new(500, msg)
     }

@@ -99,6 +99,13 @@ fn seconds_for(size: u64, exists: bool) -> f64 {
     format!("{secs:.2}").parse().unwrap_or(secs)
 }
 
+/// Whether a track isn't the original any more.
+pub fn changed(root: &Path, name: &str) -> Result<bool> {
+    let kept = installer::backup_path(root, name);
+    let now = tracks::snd_dir(root).join(name);
+    Ok(kept.is_file() && now.is_file() && !installer::files_equal(&kept, &now)?)
+}
+
 /// Every stock track, then every custom slot: (file name, label).
 fn all_tracks() -> Vec<(String, String)> {
     tracks::STOCK_TRACKS
@@ -118,9 +125,8 @@ pub fn status(root: &Path) -> Result<Vec<TrackStatus>> {
         let exists = p.is_file();
         let size = if exists { fs::metadata(&p)?.len() } else { 0 };
         let info = table.get(&name);
-        let bpath = installer::backup_path(root, &name);
-        let backup = bpath.is_file();
-        let modified = backup && exists && !installer::files_equal(&bpath, &p)?;
+        let backup = installer::backup_path(root, &name).is_file();
+        let modified = changed(root, &name)?;
         out.push(TrackStatus {
             custom: name.starts_with("custom_"),
             category: tracks::category(&name).to_string(),
