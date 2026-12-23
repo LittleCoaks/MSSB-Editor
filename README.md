@@ -1114,9 +1114,7 @@ check is:
 MSSB_GAME=<iso or folder> cargo test --release -p mssb-core --test reference
 ```
 
-It compares every entry with `tests/reference/GYQE01.json`. The vector tests
-(`crates/*/tests/vec_*.rs`) read the folder named by `MSSB_VECTORS` and skip
-when it is unset.
+It compares every entry with `tests/reference/GYQE01.json`.
 
 `MSSB_GAME=<iso or folder>` overrides config.json for any run of the program or
 a script, without changing the saved setting.
