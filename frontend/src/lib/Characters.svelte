@@ -1,13 +1,15 @@
 <script lang="ts">
   // The roster: a gallery of the game's characters, and one character's page with its
   // 3D view, voice, stats, files and slot cloning, all on one scrolling page.
-  import { api, urls, kb, type RosterDetail, type RosterFile, type SlotInfo } from './api'
+  import { api, urls, kb, KIND_LABEL, type EntryDetail, type RosterDetail, type RosterFile, type SlotInfo } from './api'
   import { app } from './state.svelte'
   import { to, router } from './router.svelte'
   import ModelViewer from './ModelViewer.svelte'
   import Thumb from './Thumb.svelte'
   import { characterShot } from './thumb3d'
   import StatsView from './StatsView.svelte'
+  import FileTextures from './FileTextures.svelte'
+  import ReplaceSound from './ReplaceSound.svelte'
 
   let filter = $state('')
   let err = $state('')
@@ -82,13 +84,60 @@
   })
   const changed = (ids: number[]) => ids.some(id => app.modified.includes(id))
 
+  // textures: the file of the model shown, or of the colour variant when that has its own
+  const texId = $derived.by(() => {
+    if (!d || !model) return null
+    const v = d.variants.find(x => x.slot === variant)
+    return v?.texture_entry ?? model.entry
+  })
+  const texVariant = $derived(d?.variants.find(x => x.slot === variant && x.texture_entry !== null) ?? null)
+  let texDetail = $state<EntryDetail | null>(null)
+  let texSeq = 0
+  $effect(() => {
+    const id = texId
+    const my = ++texSeq
+    if (id === null) { texDetail = null; return }
+    api.entry(id).then(x => { if (my === texSeq) texDetail = x }).catch(() => { if (my === texSeq) texDetail = null })
+  })
+  // after a change: the file is read again, and so is the archive list
+  async function textureChanged() {
+    await app.edited()
+    if (texId !== null) texDetail = await api.entry(texId)
+  }
+  const hasLowDetail = $derived(!!d?.models.some(m => m.role === 'low-detail model'))
+
   // voice
   let player: HTMLAudioElement | undefined = $state()
   let playing = $state<number | null>(null)
+  let replacing = $state<number | null>(null)     // the clip whose sound is being replaced
+  let clipChanged = $state<number[]>([])          // clips replaced in the game
+  let voiceNote = $state<{ text: string; bad: boolean } | null>(null)
+  $effect(() => {
+    const e = d?.sounds?.entry
+    void app.version
+    if (e === undefined || !app.canEdit) { clipChanged = []; return }
+    api.changedSounds(e).then(r => (clipChanged = r.changed)).catch(() => (clipChanged = []))
+  })
   function play(n: number) {
     if (!d?.sounds) return
     playing = n
     queueMicrotask(() => { if (player) { player.src = urls.audio(d!.sounds!.entry, n); player.load(); player.play().catch(() => {}) } })
+  }
+  // a replace is done: the form closes and the character is read again
+  async function clipDone(text: string) {
+    replacing = null
+    voiceNote = { text, bad: false }
+    await app.edited()
+    if (openId !== null) await load(openId, false)
+  }
+  async function restoreClip(n: number) {
+    voiceNote = null
+    try {
+      await api.restoreSound(d!.sounds!.entry, n, false)
+      voiceNote = { text: `Restored Clip ${n + 1}`, bad: false }
+      await app.edited()
+      if (openId !== null) await load(openId, false)
+    } catch (e: any) { voiceNote = { text: e.message, bad: true } }
   }
 
   // export
@@ -202,6 +251,24 @@
         {/if}
       </section>
 
+      {#if model}
+        <section class="block">
+          <h2>Textures</h2>
+          {#if texDetail}
+            <p class="dim small" style="margin-top:0">
+              These textures are in {app.nameOf(texDetail)}{texVariant ? `, for the colour ${texVariant.name}` : ''}.{#if hasLowDetail}{' '}The low-detail model, used far from the camera, has its own textures.{/if}
+            </p>
+            {#if texDetail.textures.length}
+              {#key texDetail.id}<FileTextures d={texDetail} onchanged={textureChanged} />{/key}
+            {:else}
+              <div class="dim small">No textures are in this file.</div>
+            {/if}
+          {:else}
+            <div class="dim small">loading…</div>
+          {/if}
+        </section>
+      {/if}
+
       {#if d.sounds && d.sounds.samples.length}
         <section class="block">
           <h2>Voice</h2>
@@ -210,12 +277,23 @@
             {#each d.sounds.samples as s}
               <div class="clip" class:on={playing === s.n}>
                 <button class="play" onclick={() => play(s.n)} title={s.label}>{playing === s.n ? '⏹' : '▶'}</button>
-                <span class="nm">Clip {s.n + 1}</span>
+                <span class="nm">Clip {s.n + 1}{#if clipChanged.includes(s.n)} <span class="dot" title="changed"></span>{/if}</span>
                 <span class="dim small">{secs(s.seconds)}</span>
                 <a class="small" href={urls.audioDownload(d.sounds.entry, s.n)}>WAV</a>
+                {#if app.canEdit}
+                  <button class="small" onclick={() => { replacing = replacing === s.n ? null : s.n; voiceNote = null }}>Replace…</button>
+                  {#if clipChanged.includes(s.n)}<button class="small" onclick={() => restoreClip(s.n)}>Restore</button>{/if}
+                {/if}
               </div>
             {/each}
           </div>
+          {#if replacing !== null}
+            {@const s = d.sounds.samples.find(x => x.n === replacing)}
+            {#if s}
+              {#key s.n}<ReplaceSound entry={d.sounds.entry} sample={s.n} stereo={false} rate={s.rate} name={`Clip ${s.n + 1}`} oncancel={() => (replacing = null)} ondone={clipDone} />{/key}
+            {/if}
+          {/if}
+          {#if voiceNote}<p class={voiceNote.bad ? 'warn small' : 'ok small'} style="margin:6px 0 0">{voiceNote.text}</p>{/if}
           <audio bind:this={player} onended={() => (playing = null)} style="display:none"></audio>
           <div class="row" style="margin-top:12px">
             <button onclick={() => exportAll('sounds')} disabled={exporting}>Export all clips as WAV</button>
@@ -236,13 +314,13 @@
         <h2>Files</h2>
         <p class="dim small" style="margin-top:0">Every file the game's tables tie to this character.</p>
         <table>
-          <thead><tr><th>what</th><th>for</th><th>type</th><th>size</th><th></th></tr></thead>
+          <thead><tr><th>What</th><th>For</th><th>Type</th><th>Size</th><th></th></tr></thead>
           <tbody>
             {#each fileRows as r (`${r.first.role}|${r.first.size}|${r.first.slot}`)}
               <tr>
                 <td><a href={to('file', r.first.entry)}>{r.first.role}</a>{#if changed(r.entries)} <span class="dot" title="changed"></span>{/if}</td>
                 <td class="dim">{r.first.slot === null ? '' : d.variants.find(v => v.slot === r.first.slot)?.name ?? `slot ${r.first.slot}`}</td>
-                <td class="dim">{r.first.kind}{#if r.first.textures} · {r.first.textures} tex{/if}{#if r.first.audio} · {r.first.audio} clips{/if}{#if r.entries.length > 1} · {r.entries.length} copies{/if}</td>
+                <td class="dim">{KIND_LABEL[r.first.kind] ?? r.first.kind}{#if r.first.textures} · {r.first.textures} tex{/if}{#if r.first.audio} · {r.first.audio} clips{/if}{#if r.entries.length > 1} · {r.entries.length} copies{/if}</td>
                 <td class="dim">{kb(r.first.size)}</td>
                 <td><a href={urls.data(r.first.entry)}>download</a></td>
               </tr>
@@ -289,10 +367,11 @@
   .chip { padding: 4px 10px; border-radius: 14px; font-size: 13px; }
   .chip.on { border-color: var(--acc); background: var(--sel); }
   .small { font-size: 12px; }
-  .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
+  .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 6px; }
   .clip { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 8px; }
   .clip.on { border-color: var(--acc); }
   .clip .nm { flex: 1; }
+  .clip > * { white-space: nowrap; flex-shrink: 0; }
   .play { width: 30px; height: 30px; padding: 0; border-radius: 15px; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: #3fb950; margin-left: 6px; vertical-align: 1px; }
   table { width: 100%; }

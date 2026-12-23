@@ -1,15 +1,20 @@
 //! Build and Play (Python routes/play.py).
 
+use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use mssb_core::decomp;
 use mssb_core::game::current_game;
-use mssb_core::playtest::{build_project, emulator_state, play, set_emulator, LOG_LINES};
+use mssb_core::playtest::{
+    build_project, emulator_state, play, play_target, set_emulator, LOG_LINES,
+};
 use serde_json::{json, Map, Value};
 
 use crate::ctx::{Ctx, Job};
 use crate::http::{ApiError, ApiResult, Params, Req, Resp};
+use crate::routes::open;
 
 /// One build or extraction at a time.
 static BUILD: Mutex<Option<Arc<Job>>> = Mutex::new(None);
@@ -28,9 +33,69 @@ pub fn post_emulator(_ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
     Resp::json(&st)
 }
 
-pub fn post_play(_ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
-    let started = play(&current_game()).map_err(|e| ApiError::bad(format!("{e:#}")))?;
-    Resp::json(&started)
+pub fn post_play(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
+    let game = current_game();
+    let mut stale = false;
+    if game.project() {
+        // a decomp folder plays the ISO it built: none means build first
+        let iso = play_target(&game).map_err(|_| ApiError::bad("Build the game first."))?;
+        stale = iso_is_stale(ctx, &iso);
+    }
+    let started = play(&game).map_err(|e| ApiError::bad(format!("{e:#}")))?;
+    Resp::json(&json!({
+        "pid": started.pid,
+        "emulator": started.emulator.display().to_string(),
+        "target": started.target.display().to_string(),
+        "stale": stale,
+    }))
+}
+
+/// True when the built ISO is older than the newest file the build reads: an asset, also one
+/// that was put back, the source, or mod.toml.
+fn iso_is_stale(ctx: &Ctx, iso: &Path) -> bool {
+    let Some(built) = mtime(iso) else {
+        return false;
+    };
+    let r = ctx.read();
+    let Ok(st) = open(ctx, &r) else {
+        return false;
+    };
+    let Some(project) = st.project.as_ref() else {
+        return false;
+    };
+    let mut newest: Option<SystemTime> = None;
+    let mut keep = |t: Option<SystemTime>| {
+        if let Some(t) = t {
+            newest = Some(newest.map_or(t, |n| n.max(t)));
+        }
+    };
+    for path in project.original.keys() {
+        keep(mtime(&project.assets.join(path)));
+    }
+    for dir in ["src", "include", "libs"] {
+        newest_in(&project.root.join(dir), &mut keep);
+    }
+    keep(mtime(&project.root.join("mod.toml")));
+    newest.is_some_and(|t| t > built)
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+/// The newest file under `dir`, looking inside its folders too.
+fn newest_in(dir: &Path, keep: &mut impl FnMut(Option<SystemTime>)) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            newest_in(&p, keep);
+        } else {
+            keep(mtime(&p));
+        }
+    }
 }
 
 pub fn post_build(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {

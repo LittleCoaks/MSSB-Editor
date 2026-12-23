@@ -43,7 +43,10 @@ pub fn get_music(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
         None => music::status_from_listing(&listing),
     };
     let mut tracks = serde_json::to_value(&statuses)?;
+    let project = st.game.project();
     if let Value::Array(rows) = &mut tracks {
+        // in a decomp folder a custom slot that is not on the disc can't take a song yet
+        rows.retain(|row| !(project && flag(row, "custom") && !flag(row, "exists")));
         for row in rows.iter_mut() {
             let entry = row
                 .get("file")
@@ -60,12 +63,13 @@ pub fn get_music(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
         json!(root.as_ref().map(|r| r.display().to_string())),
     );
     out.insert("tracks".into(), tracks);
-    let backends = music::backends();
-    out.insert("numpy".into(), json!(backends.numpy));
-    out.insert("backends".into(), json!(backends.backends));
-    // symphonia is always there, so the page never offers to install a decoder
-    out.insert("can_install_decoder".into(), json!(false));
+    out.insert("backends".into(), json!(music::backends().backends));
     Resp::json(&Value::Object(out))
+}
+
+/// A true or false field of a track's row.
+fn flag(row: &Value, key: &str) -> bool {
+    row.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
 pub fn get_music_job(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
@@ -141,6 +145,16 @@ pub fn post_install(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         _ => arg(req, "track").map(str::to_string),
     };
     check_track(track.as_deref().unwrap_or(""))?;
+    let track_name = track.clone().unwrap_or_default();
+    if mssb_core::game::current_game().project()
+        && music::status(&root)?
+            .iter()
+            .any(|t| t.file == track_name && t.custom && !t.exists)
+    {
+        return Err(ApiError::bad(
+            "This slot is not on the disc, and a decomp folder can't add a new file to the disc yet. Pick another track.",
+        ));
+    }
     // Python: form.get("pad") or req.q("pad", "1"), not in ("0", "false", "")
     let pad_value = match form.get("pad").and_then(Field::text) {
         Some(t) if !t.is_empty() => t.to_string(),
@@ -166,7 +180,6 @@ pub fn post_install(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         }
     };
     let ctx_ptr = crate::app_ctx();
-    let track_name = track.clone().unwrap_or_default();
     let mut fields = Map::new();
     fields.insert("track".into(), json!(track));
     let job = ctx.jobs.start("music-install", fields, move |job| {

@@ -47,7 +47,7 @@ export interface Track {
   stock_size: number | null; loop_end: number | null; in_table: boolean; modified: boolean; has_backup: boolean;
   mismatch: boolean; entry: number | null;
 }
-export interface MusicInfo { root: string | null; tracks: Track[]; numpy: boolean; backends: string[]; can_install_decoder: boolean }
+export interface MusicInfo { root: string | null; tracks: Track[]; backends: string[] }
 export interface Job { id: string; state: 'running' | 'done' | 'error'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string; log?: string[] }
 export interface EmulatorState { path: string | null; configured: boolean; exists: boolean }
 export interface ReplaceResult { path?: string; offset: number; disc_size: number; size: number; in_place: boolean; descriptors: number }
@@ -116,7 +116,7 @@ export const api = {
   build: () => j<{ job: string }>('/api/build', { method: 'POST' }),
   setRelease: (key: string) => j<GameInfo>('/api/decomp/release?key=' + encodeURIComponent(key), { method: 'POST' }),
   extractDisc: (path: string) => j<{ job: string }>('/api/decomp/extract', { method: 'POST', body: path }),
-  play: () => j<{ pid: number; emulator: string; target: string }>('/api/play', { method: 'POST' }),
+  play: () => j<{ pid: number; emulator: string; target: string; stale: boolean }>('/api/play', { method: 'POST' }),
   catalog: () => j<Catalog>('/api/catalog'),
   entry: (id: number) => j<EntryDetail>('/api/entry/' + id),
   text: (id: number) => j<TextDoc>(`/api/entry/${id}/text`),
@@ -198,9 +198,9 @@ export const urls = {
 }
 
 // Native file dialogs: the desktop app answers these routes with the picked path (null when cancelled).
-type Native = { pick_iso(): Promise<string | null>; pick_folder(): Promise<string | null>; pick_audio(): Promise<string | null> }
+type Native = { pick_iso(): Promise<string | null>; pick_folder(): Promise<string | null>; pick_audio(): Promise<string | null>; pick_emulator(): Promise<string | null> }
 const pick = (what: string) => async () => (await j<{ path: string | null }>('/api/native/' + what, { method: 'POST' })).path
-const nativeApi: Native = { pick_iso: pick('pick_iso'), pick_folder: pick('pick_folder'), pick_audio: pick('pick_audio') }
+const nativeApi: Native = { pick_iso: pick('pick_iso'), pick_folder: pick('pick_folder'), pick_audio: pick('pick_audio'), pick_emulator: pick('pick_emulator') }
 export const native = (): Native | null => nativeApi
 
 // Files dropped on the window: the app sends their paths as an `mssb-drop` event

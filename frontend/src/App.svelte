@@ -57,6 +57,8 @@
     const owner = e && app.ownerOf(e)
     return owner ? (owner.href.split('/')[1] as PageId) : 'files'
   })
+  // a new game, or another release of the decomp folder: no page keeps the old one's data
+  const gameKey = $derived((app.game?.setting ?? '') + '|' + (app.game?.release ?? ''))
   const source = $derived(!app.game ? '' : app.game.project ? 'Decomp folder' : app.game.layout === 'iso' ? 'Disc image' : 'Extracted disc')
 </script>
 
@@ -99,7 +101,9 @@
       <GameSetup />
     {:else if !ok}
       <p class="dim" style="padding:24px">Opening the game…</p>
-    {:else if router.page === 'characters'}<Characters />
+    {:else}
+    {#key gameKey}
+    {#if router.page === 'characters'}<Characters />
     {:else if router.page === 'stadiums'}<Stadiums />
     {:else if router.page === 'objects'}<Objects />
     {:else if router.page === 'pictures'}<Pictures />
@@ -112,6 +116,8 @@
     {:else if router.page === 'file'}{#key router.id}<FilePage id={+router.id} />{/key}
     {:else if router.page === 'changes'}<Changes />
     {:else}<Home />{/if}
+    {/key}
+    {/if}
   </main>
 </div>
 

@@ -50,11 +50,12 @@
       const { job: id } = await api.musicInstall(fd)
       job = await pollJob(id, api.musicJob, j => (job = j))
       await load()
+      await app.edited()
       if (job.state === 'done') { file = null; filePath = null; step = 1 }
     } catch (e: any) { msg = e.message }
   }
   async function restore(t: Track) {
-    try { await api.musicRestore(t.file); await load() } catch (e: any) { msg = e.message }
+    try { await api.musicRestore(t.file); await load(); await app.edited() } catch (e: any) { msg = e.message }
   }
   const status = (t: Track) => !t.exists ? 'not on disc' : t.modified ? 'replaced' : t.custom ? 'custom' : 'original'
   const sel = $derived(info?.tracks.find(t => t.file === track))
@@ -145,7 +146,6 @@
           {#if msg}<div class="warn">{msg}</div>{/if}
         </div>
       </div>
-      <div class="dim" style="font-size:12px;margin-top:8px">Encoder: {info.numpy ? 'fast (numpy)' : 'slow (install numpy for 30× faster encoding)'} · decoders: {info.backends.length ? info.backends.join(', ') : 'wav only (pip install miniaudio for mp3/flac/ogg)'}</div>
     </div>
   {/if}
 

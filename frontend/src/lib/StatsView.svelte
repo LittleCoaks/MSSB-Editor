@@ -45,6 +45,8 @@
     ['captain_star_hit_pitch', 'capt★', 'Captain star hit or pitch'], ['star_swing', '★swing', 'Star swing'], ['star_pitch', '★pitch', 'Star pitch'],
   ]
   const CLASSES = ['balance', 'power', 'speed', 'technique']
+  // stats that are a choice, saved as 0 or 1
+  const CHOICES: Record<string, string[]> = { captain: ['No', 'Yes'], batting_stance: ['Right', 'Left'], fielding_arm: ['Right', 'Left'] }
   const BARS = new Set(['batting_bar', 'pitching_bar', 'running_bar', 'fielding_bar'])
   const apiField = (k: string) => k === 'class_name' ? 'character_class' : k
   const PLAIN: Record<string, string> = Object.fromEntries(COLS.map(([k, , p]) => [apiField(k), p]))
@@ -83,6 +85,15 @@
     return n >= 0 && n <= max ? n : null
   }
   function setDraft(row: number, f: string, s: string) { drafts[dk(row, f)] = s }
+  // The choices of a stat as <option>s. A value outside the choices stays a number option, so nothing is lost.
+  function choiceOptions(p: StatRow, f: string): [string, string][] {
+    const names = CHOICES[f]
+    const out: [string, string][] = names.map((n, i) => [String(i), n])
+    const v = now(p, f)
+    if (!Number.isInteger(v) || v < 0 || v >= names.length) out.push([String(v), String(v)])
+    return out
+  }
+  const choiceName = (p: StatRow, f: string) => CHOICES[f][now(p, f)] ?? String(now(p, f))
   // '' for a plain value, 'edited' for a changed draft, 'bad' for one that is not allowed
   function mark(p: StatRow, f: string): '' | 'edited' | 'bad' {
     const k = dk(p.char_id, f)
@@ -150,11 +161,16 @@
 
 {#snippet fieldInput(p: StatRow, f: string)}
   {#if !app.canEdit}
-    <span>{f === 'character_class' ? p.class_name : now(p, f)}</span>
+    <span>{f === 'character_class' ? p.class_name : CHOICES[f] ? choiceName(p, f) : now(p, f)}</span>
   {:else if f === 'character_class'}
     <select class:edited={mark(p, f) === 'edited'} value={shown(p, f)} aria-label={PLAIN[f]}
       onchange={(e) => setDraft(p.char_id, f, e.currentTarget.value)}>
       {#each CLASSES as c, i}<option value={String(i)}>{c}</option>{/each}
+    </select>
+  {:else if CHOICES[f]}
+    <select class:edited={mark(p, f) === 'edited'} value={shown(p, f)} aria-label={PLAIN[f]}
+      onchange={(e) => setDraft(p.char_id, f, e.currentTarget.value)}>
+      {#each choiceOptions(p, f) as [v, label]}<option value={v}>{label}</option>{/each}
     </select>
   {:else}
     <input type="number" class="num" class:edited={mark(p, f) === 'edited'} class:invalid={mark(p, f) === 'bad'}
@@ -169,7 +185,6 @@
 {:else if only !== undefined}
   {#if one}
     <div class="one">
-      <h2>{one.name}</h2>
       {#each GROUPS as [title, fields]}
         <section class="group">
           <h3>{title}</h3>
@@ -229,8 +244,9 @@
         <thead><tr><th>#</th><th class="l">character</th>{#each COLS as [, h, plain]}<th title={plain}>{h}</th>{/each}{#if app.canEdit}<th></th>{/if}</tr></thead>
         <tbody>
           {#each d.stats as p (p.char_id)}
-            <tr class:sel={sel === p.char_id} class:editing={editRow === p.char_id}
-              onclick={() => { if (editRow !== p.char_id) sel = sel === p.char_id ? null : p.char_id }}>
+            <tr class:sel={sel === p.char_id} class:editing={editRow === p.char_id} tabindex="0"
+              onclick={() => { if (editRow !== p.char_id) sel = sel === p.char_id ? null : p.char_id }}
+              onkeydown={e => { if (e.key === 'Enter' && e.target === e.currentTarget && editRow !== p.char_id) sel = sel === p.char_id ? null : p.char_id }}>
               <td class="dim">{p.char_id}</td><td class="l nowrap">{p.name}</td>
               {#each COLS as [k, , plain]}
                 {@const f = apiField(k)}
@@ -241,12 +257,17 @@
                         onclick={(e) => e.stopPropagation()} onchange={(e) => setDraft(p.char_id, f, e.currentTarget.value)}>
                         {#each CLASSES as c, i}<option value={String(i)}>{c}</option>{/each}
                       </select>
+                    {:else if CHOICES[f]}
+                      <select class:edited={mark(p, f) === 'edited'} value={shown(p, f)} aria-label={plain}
+                        onclick={(e) => e.stopPropagation()} onchange={(e) => setDraft(p.char_id, f, e.currentTarget.value)}>
+                        {#each choiceOptions(p, f) as [v, label]}<option value={v}>{label}</option>{/each}
+                      </select>
                     {:else}
                       <input type="number" class="num" class:edited={mark(p, f) === 'edited'} class:invalid={mark(p, f) === 'bad'}
                         min="0" max={BARS.has(f) ? 10 : 255} value={shown(p, f)} aria-label={plain}
                         onclick={(e) => e.stopPropagation()} oninput={(e) => setDraft(p.char_id, f, e.currentTarget.value)} />
                     {/if}
-                  {:else if k === 'class_name'}{p.class_name}{:else}{p[k]}{/if}
+                  {:else if k === 'class_name'}{p.class_name}{:else if CHOICES[f]}{choiceName(p, f)}{:else}{p[k]}{/if}
                 </td>
               {/each}
               {#if app.canEdit}
