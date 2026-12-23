@@ -12,7 +12,7 @@ use mssb_core::store::Store;
 use mssb_core::texedit::replace_texture;
 use mssb_core::text;
 use mssb_core::together::{plan, Change};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{digits_param, entry, open};
@@ -83,21 +83,13 @@ fn new_thumbs(st: &Store, ids: &[u64]) {
     }
 }
 
-/// What a replacement did, and the other files that changed with it, besides copies.
-#[derive(Serialize)]
-pub(super) struct ReplacedAll {
-    #[serde(flatten)]
-    file: Replaced,
-    also: Vec<String>,
-}
-
 /// Replaces an entry together with its identical copies: all of them change, or none.
 pub(super) fn replace_all(
     ctx: &Ctx,
     st: &mut Store,
     id: u64,
     data: &[u8],
-) -> anyhow::Result<ReplacedAll> {
+) -> anyhow::Result<Replaced> {
     let mut ids = vec![id];
     ids.extend(copies_of(st, st.get(&id.to_string())?)?);
     let data = Arc::new(data.to_vec());
@@ -112,7 +104,7 @@ pub(super) fn replace_all(
         }
     }
     let file = file.ok_or_else(|| anyhow::anyhow!("entry {id} was not replaced"))?;
-    Ok(ReplacedAll { file, also })
+    Ok(file.with(also))
 }
 
 /// Changes every file and the ones that go with them (`together.rs`), or none when one of

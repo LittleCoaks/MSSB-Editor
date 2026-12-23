@@ -51,11 +51,11 @@ export interface Track {
 export interface MusicInfo { root: string | null; tracks: Track[]; backends: string[] }
 export interface Job { id: string; state: 'running' | 'done' | 'error'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string; log?: string[] }
 export interface EmulatorState { path: string | null; configured: boolean; exists: boolean }
-export interface ReplaceResult { path?: string; offset: number; disc_size: number; size: number; in_place: boolean; descriptors: number; also: string[] }
+export interface ReplaceResult { path?: string; offset: number; disc_size: number; size: number; in_place: boolean; descriptors: number; also?: string[] }
 
 /** Says that other files changed too, after a replacement. */
 export function alsoChanged(r: ReplaceResult): string {
-  const n = r.also.length
+  const n = r.also?.length ?? 0
   return n ? ` ${n === 1 ? '1 other file' : `${n} other files`} changed with it: see Changes.` : ''
 }
 

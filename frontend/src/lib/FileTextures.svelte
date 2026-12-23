@@ -56,7 +56,7 @@
       note = {
         text: `Replaced.${size}${r.path ? ` Saved to ${r.path}.` : ''} The original file is backed up.`,
         bad: false,
-        detail: `Texture #${n}: ${facts.join(', ')}.${r.also.length ? `\nAlso changed: ${r.also.join(', ')}` : ''}`,
+        detail: `Texture #${n}: ${facts.join(', ')}.${r.also?.length ? `\nAlso changed: ${r.also.join(', ')}` : ''}`,
       }
       note.text += alsoChanged(r)
       await onchanged()
