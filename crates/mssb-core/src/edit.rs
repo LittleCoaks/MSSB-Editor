@@ -758,6 +758,9 @@ impl Editor {
         if e.archive != ARCHIVE_NAME {
             return edit_error("only ZZZZ.dat entries can be replaced");
         }
+        if new_data.is_empty() {
+            return edit_error("the new file is empty");
+        }
         let mut refs = Vec::new();
         for x in &e.refs {
             if let Some(r) = Ref::parse(x)? {

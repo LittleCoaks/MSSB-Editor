@@ -719,6 +719,12 @@ impl Store {
     ) -> Result<()> {
         let t0 = Instant::now();
         let elapsed = move || format!("{:.0}", t0.elapsed().as_secs_f64());
+        // files the editor moved would get other numbers, and the list of changes goes by them
+        if !self.modified_ids()?.is_empty() {
+            return crate::edit::edit_error(
+                "restore the changes to this copy first, or index the original disc image",
+            );
+        }
         let archive: Archive = self.archive.clone().ok_or_else(|| {
             anyhow!(
                 "indexing reads ZZZZ.dat, which isn't readable here: open the disc image \

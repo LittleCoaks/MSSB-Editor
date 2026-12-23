@@ -20,25 +20,6 @@ fn runtime(e: anyhow::Error) -> ApiError {
     }
 }
 
-/// Python's streaming routes read a missing stream or song as an IndexError,
-/// which the server answers 500 (the download routes raise KeyError, a 404).
-fn index_error(e: anyhow::Error) -> ApiError {
-    if crate::http::is_missing(&format!("{e:#}")) {
-        ApiError::new(500, "IndexError: list index out of range")
-    } else {
-        ApiError::from(e)
-    }
-}
-
-/// A song the route renders: the 501 and 500 cases of the Python, then `index_error`.
-fn song_error(e: anyhow::Error) -> ApiError {
-    if crate::http::is_missing(&format!("{e:#}")) {
-        index_error(e)
-    } else {
-        runtime(e)
-    }
-}
-
 /// The model options the query asks for (`anim`, `parts`, `variant`, `pose`, `rig`).
 fn model_opts(req: &Req) -> ModelOpts {
     let bank_keys: Vec<String> = arg(req, "anim")
@@ -249,7 +230,7 @@ pub fn get_song_wav(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let st = open(ctx, &r)?;
     let e = entry(st, p.str("id"))?;
     let n = digits_param(p, "n")?;
-    let wav = st.song_wav(e, n).map_err(song_error)?;
+    let wav = st.song_wav(e, n).map_err(runtime)?;
     let name = format!("{}_song{}.wav", stem(&st.file_name(e, None)), n + 1);
     Ok(Resp::bytes(
         wav.to_vec(),
@@ -296,12 +277,11 @@ pub fn get_audio(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let raw = p.str("n");
     let n = digits_param(p, "n")?;
     let secs: Option<f64> = match arg(req, "seconds") {
-        Some(s) => Some(s.trim().parse().map_err(|_| {
-            ApiError::new(
-                500,
-                format!("ValueError: could not convert string to float: '{s}'"),
-            )
-        })?),
+        Some(s) => Some(
+            s.trim()
+                .parse()
+                .map_err(|_| ApiError::bad(format!("seconds must be a number, not \"{s}\"")))?,
+        ),
         None => None,
     };
     let name = format!("{}_{raw}.wav", stem(&st.file_name(e, None)));
@@ -310,7 +290,7 @@ pub fn get_audio(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
         Ok(Resp::bytes(wav, "audio/wav", Some(&name), false))
     } else {
         // named even when it plays inline, so the player's download menu saves "<file>_3.wav"
-        let wav = st.wav(e, n, secs).map_err(index_error)?.to_vec();
+        let wav = st.wav(e, n, secs)?.to_vec();
         Ok(Resp::stream(wav, "audio/wav", Some(&name), true))
     }
 }
