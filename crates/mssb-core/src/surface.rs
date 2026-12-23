@@ -567,7 +567,7 @@ fn draws(triangles: &[[[usize; ATTRIBUTES]; 3]], sizes: &[usize; ATTRIBUTES]) ->
 }
 
 /// Joins triangles that share a side into strips, and returns those that are alone.
-fn strips(triangles: &[[usize; 3]]) -> (Vec<Vec<usize>>, Vec<[usize; 3]>) {
+pub(crate) fn strips(triangles: &[[usize; 3]]) -> (Vec<Vec<usize>>, Vec<[usize; 3]>) {
     // the triangles on each side, by the direction they go along it
     let mut sides: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     for (i, t) in triangles.iter().enumerate() {

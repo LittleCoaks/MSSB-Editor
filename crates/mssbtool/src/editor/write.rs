@@ -15,6 +15,7 @@ use mssb_core::formats;
 use mssb_core::game::dump_iso;
 use mssb_core::index;
 use mssb_core::model_import;
+use mssb_core::park_collision;
 use mssb_core::park_size;
 use mssb_core::project::{editor_for, Replaced};
 use mssb_core::store::Store;
@@ -169,6 +170,36 @@ pub fn replace_model(entry: &str, section: usize, glb: &Path) -> Result<()> {
     for n in made.notes {
         println!("  {n}");
     }
+    Ok(())
+}
+
+/// Puts the surfaces of a glTF file in place of a stadium's collision.
+pub fn replace_collision(entry: &str, glb: &Path) -> Result<()> {
+    let store = open()?;
+    let mut e = store.get(entry)?.clone();
+    let made = park_collision::import(&store, &e, &fs::read(glb)?)?;
+    fits(&store, e.id, &made.data)?;
+    let r = editor_for(&store.game, store.paths.clone())?.replace(&mut e, &made.data)?;
+    println!(
+        "collision of entry {}: {} triangles; {}",
+        e.id,
+        commas(made.triangles as u64),
+        where_text(&r)
+    );
+    for (name, n) in made.surfaces {
+        println!("  {name}: {}", commas(n as u64));
+    }
+    for n in made.notes {
+        println!("  {n}");
+    }
+    Ok(())
+}
+
+/// Writes a stadium's collision to a glTF file.
+pub fn collision(entry: &str, out: &Path) -> Result<()> {
+    let store = open()?;
+    fs::write(out, park_collision::export(&store, store.get(entry)?)?)?;
+    println!("wrote {}", out.display());
     Ok(())
 }
 

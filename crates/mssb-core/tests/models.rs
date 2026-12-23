@@ -5,14 +5,17 @@
 //! `MSSB_GAME=... cargo test --release -p mssb-core --test models`. With `-- --nocapture` it
 //! also prints how many models came back the same.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
+use mssb_core::collision;
 use mssb_core::formats::{identify, FileInfo};
 use mssb_core::game::Game;
 use mssb_core::geo::{Object, Palette};
 use mssb_core::glb::Scene;
 use mssb_core::index::Entry;
 use mssb_core::model_import::{import, refusal};
+use mssb_core::park_collision;
 use mssb_core::remodel::{replace, Rules};
 use mssb_core::store::models::ModelOpts;
 use mssb_core::store::Store;
@@ -295,4 +298,68 @@ fn every_model_can_be_exported_and_imported() {
     println!("{all} models came back, {left_out} did not; normals are off by {off} at most");
     // the export makes each normal one long, and they are stored in steps of up to 1/1024
     assert!(off < 0.0025, "a normal is off by {off}");
+}
+
+/// Every stadium's own collision, exported and imported.
+#[test]
+fn a_stadium_takes_its_own_collision() {
+    let Some(st) = store() else { return };
+    let mut n = 0;
+    for e in &st.entries {
+        if !park_collision::has(&st, e) {
+            continue;
+        }
+        n += 1;
+        let path = &st.paths[&e.id];
+        let glb = park_collision::export(&st, e).unwrap();
+        let made = park_collision::import(&st, e, &glb).unwrap();
+        assert_eq!(made.notes, Vec::<String>::new(), "{path}");
+        // the same area of each surface: cutting at the foul lines only makes more triangles
+        let was = areas(&st.data(e).unwrap(), &st.info(e).unwrap());
+        let now = areas(&made.data, &identify(&made.data).unwrap());
+        assert_eq!(
+            was.keys().collect::<Vec<_>>(),
+            now.keys().collect::<Vec<_>>(),
+            "{path}"
+        );
+        for (tag, a) in was {
+            let b = now[&tag];
+            assert!((a - b).abs() < 0.001 * a, "{path}: {a} and {b} of {tag}");
+        }
+    }
+    assert_eq!(n, 13);
+    // a minigame's arena in place of a park
+    let id_of = |path: &str| {
+        let id = st.paths.iter().find(|p| p.1 == path).unwrap().0;
+        st.get(&id.to_string()).unwrap()
+    };
+    let arena = id_of("stadium/bowsers_castle_minigame.dat");
+    let glb = park_collision::export(&st, arena).unwrap();
+    let park = id_of("stadium/mario_stadium.dat");
+    let made = park_collision::import(&st, park, &glb).unwrap();
+    assert!(!made.notes.is_empty());
+}
+
+/// How large each kind of surface is in a stadium's collision.
+fn areas(data: &[u8], info: &FileInfo) -> BTreeMap<u16, f64> {
+    let s = info
+        .sections
+        .iter()
+        .find(|s| collision::is_table(s.magic))
+        .unwrap();
+    let (triangles, tags, problems) =
+        collision::triangles(&data[s.offset..s.offset + s.size]).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut out = BTreeMap::new();
+    for (t, tag) in triangles.iter().zip(tags) {
+        let u = [t.1 .0 - t.0 .0, t.1 .1 - t.0 .1, t.1 .2 - t.0 .2];
+        let v = [t.2 .0 - t.0 .0, t.2 .1 - t.0 .1, t.2 .2 - t.0 .2];
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        *out.entry(tag & 0x7F).or_default() += n.map(|v| v * v).iter().sum::<f64>().sqrt() / 2.0;
+    }
+    out
 }

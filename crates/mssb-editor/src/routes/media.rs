@@ -1,6 +1,7 @@
 //! Decoded media: textures, thumbnails, models, audio (Python routes/media.py).
 
 use mssb_core::gltf;
+use mssb_core::park_collision;
 use mssb_core::store::models::ModelOpts;
 
 use super::{arg, digits_param, entry, int_arg, is_digits, open, stem};
@@ -71,6 +72,15 @@ pub fn get_collision(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let st = open(ctx, &r)?;
     let e = entry(st, p.str("id"))?;
     Resp::json(&st.collision_mesh(e)?)
+}
+
+pub fn get_collision_glb(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let r = ctx.read();
+    let st = open(ctx, &r)?;
+    let e = entry(st, p.str("id"))?;
+    let body = park_collision::export(st, e)?;
+    let name = format!("{}_collision.glb", stem(&st.file_name(e, None)));
+    Ok(Resp::bytes(body, "model/gltf-binary", Some(&name), false))
 }
 
 pub fn get_scene(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
