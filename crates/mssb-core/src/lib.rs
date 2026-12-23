@@ -18,6 +18,7 @@ pub mod pack;
 pub mod anim;
 pub mod assetlist;
 pub mod c3;
+pub mod cancel;
 pub mod catalog;
 pub mod chars;
 pub mod clone;

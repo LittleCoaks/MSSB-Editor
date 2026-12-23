@@ -164,3 +164,13 @@ pub fn get_job(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         .ok_or_else(|| ApiError::not_found("no such job"))?;
     Resp::json(&job.to_json())
 }
+
+/// Asks a job to stop. The job's state says when it has.
+pub fn post_cancel_job(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let job = ctx
+        .jobs
+        .get(p.str("id"))
+        .ok_or_else(|| ApiError::not_found("no such job"))?;
+    job.stop();
+    Resp::json(&json!({ "ok": true }))
+}

@@ -4,6 +4,7 @@
   import { app } from './state.svelte'
   import { mayGo, BUILD, PLAY } from './unsaved.svelte'
   import MovedNotice from './MovedNotice.svelte'
+  import StopJob from './StopJob.svelte'
 
   let job = $state<Job | null>(null)
   let open = $state(false)
@@ -60,7 +61,7 @@
   <button onclick={play} title={app.game.project ? 'start the built ISO in Dolphin/Rio' : 'start the game in Dolphin/Rio'}>Play</button>
   {#if job && !open}
     <button class:warn={job.state === 'error'} onclick={() => (open = true)}>
-      {job.state === 'running' ? 'build log' : job.state === 'done' ? 'built' : 'build failed'}
+      {job.state === 'running' ? 'build log' : job.state === 'done' ? 'built' : job.state === 'stopped' ? 'build stopped' : 'build failed'}
     </button>
   {/if}
   {#if playMsg}
@@ -73,9 +74,10 @@
   <div class="buildlog">
     <div class="head">
       <b>Build</b>
-      {#if job.state === 'running'}<span class="dim">{job.note}</span>
+      {#if job.state === 'running'}<span class="dim">{job.note}</span><StopJob {job} />
       {:else if job.state === 'done'}<span class="ok">Built {job.result?.iso}</span>
         <button class="primary" onclick={play}>Play</button>
+      {:else if job.state === 'stopped'}<span class="dim">Build stopped. The last ISO is unchanged.</span>
       {:else}<span class="warn">Build failed</span>{/if}
       <button class="close" onclick={() => (open = false)} title="hide (the build keeps running)">✕</button>
     </div>

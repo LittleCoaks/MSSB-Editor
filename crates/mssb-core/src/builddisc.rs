@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
+use crate::cancel;
 use crate::disc::{OrigDisc, OrigSource};
 use crate::fst::{self, Kind};
 use crate::modtoml::Header;
@@ -418,6 +419,7 @@ impl IsoWriter {
         Ok(())
     }
     fn put_file(&mut self, at: u64, s: &Src) -> Result<()> {
+        cancel::check()?;
         self.pad_to(at)?;
         self.pos += s.copy_to(&mut self.w, &mut self.part)?;
         Ok(())

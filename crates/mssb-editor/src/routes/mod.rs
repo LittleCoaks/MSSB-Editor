@@ -32,6 +32,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/game/dump", game::post_dump),
     ("GET", "/api/fs", game::get_fs),
     ("GET", "/api/job/{id}", game::get_job),
+    ("POST", "/api/job/{id}/cancel", game::post_cancel_job),
     ("GET", "/api/update", update::get_update),
     ("POST", "/api/update/settings", update::post_settings),
     ("POST", "/api/update/install", update::post_install),

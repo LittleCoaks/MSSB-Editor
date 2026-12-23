@@ -29,6 +29,7 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::cancel;
 use crate::config;
 use crate::decomp::{has_own_build, Release};
 use crate::game::Game;
@@ -61,7 +62,7 @@ const DETACHED_PROCESS: u32 = 0x0000_0008;
 #[cfg(windows)]
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 // ---------------------------------------------------------------- emulator --
 
@@ -414,7 +415,10 @@ pub fn build_project(game: &Game, mut log: impl FnMut(&str)) -> Result<Built> {
 
 /// Runs `command` to its end and returns its exit code. `log` gets each line of
 /// output (stdout and stderr together, without the line break), as it arrives.
+/// Stopping the job ([`cancel`]) ends the command and what it started.
 pub(crate) fn run_logged(mut command: Command, log: &mut dyn FnMut(&str)) -> Result<i32> {
+    cancel::check()?;
+    cancel::own_group(&mut command);
     let (reader, writer) = std::io::pipe().context("creating the build's output pipe")?;
     let writer_err = writer
         .try_clone()
@@ -439,6 +443,7 @@ pub(crate) fn run_logged(mut command: Command, log: &mut dyn FnMut(&str)) -> Res
     // The parent's copies of the pipe's write end must close before reading to
     // the end, or the read never finishes.
     drop(command);
+    let running = cancel::running(child.id());
 
     let mut lines = BufReader::new(reader);
     let mut buf = Vec::new();
@@ -450,7 +455,9 @@ pub(crate) fn run_logged(mut command: Command, log: &mut dyn FnMut(&str)) -> Res
         let line = String::from_utf8_lossy(&buf);
         log(line.trim_end());
     }
+    drop(running);
     let status = child.wait().context("waiting for the build")?;
+    cancel::check()?;
     Ok(exit_code(&status))
 }
 

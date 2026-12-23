@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { app } from './state.svelte'
   import { to } from './router.svelte'
+  import StopJob from './StopJob.svelte'
   import { mayGo, OPEN_GAME, EXTRACT, SWITCH_RELEASE } from './unsaved.svelte'
   import { api, native, onDropPaths, kb, pollJob, type EmulatorState, type FsListing, type Job } from './api'
 
@@ -168,6 +169,15 @@
   </details>
 {/snippet}
 
+{#snippet indexing()}
+  {#if indexJob}
+    {#if indexJob.state === 'running'}<span class="dim">{indexJob.note || 'working…'}</span> <StopJob job={indexJob} />
+    {:else if indexJob.state === 'stopped'}<span class="dim">Stopped. No index was saved.</span>
+    {:else if indexJob.state === 'error'}<span class="warn">{indexJob.error}</span>
+    {:else}<span class="ok">Done — {indexJob.result?.entries} assets.</span>{/if}
+  {/if}
+{/snippet}
+
 <div class="page">
 {#if noGame}
   <h1>Open your game</h1>
@@ -211,17 +221,16 @@
         </div>
         <div class="row" style="margin-top:8px">
           <button class="primary" disabled={indexJob?.state === 'running'} onclick={buildIndex}>Build the asset index</button>
-          {#if indexJob}
-            {#if indexJob.state === 'running'}<span class="dim">{indexJob.note || 'working…'}</span>
-            {:else if indexJob.state === 'error'}<span class="warn">{indexJob.error}</span>
-            {:else}<span class="ok">Done — {indexJob.result?.entries} assets.</span>{/if}
-          {/if}
+          {@render indexing()}
         </div>
       {:else if g.index_stale}
         <div class="warn" style="margin-top:8px">
           The index does not match this copy of the game — it was built from a bigger ZZZZ.dat, or from a
           different version. Rebuild it to be sure of what is where.
-          <button onclick={buildIndex}>Rebuild</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button disabled={indexJob?.state === 'running'} onclick={buildIndex}>Rebuild</button>
+          {@render indexing()}
         </div>
       {:else if g.version && g.version !== 'GYQE01' && !g.project}
         <div class="dim">Index built {g.index_built} · community asset names are only known for the American disc.</div>
@@ -237,7 +246,8 @@
             <button onclick={() => extract('ZZZZ.dat,aaaa.dat')}>Prepare for editing</button></div>
           {#if dump}
             <div class="row" style="margin-top:8px">
-              {#if dump.state === 'running'}<span class="bar"><i style="width:{Math.round(dump.progress * 100)}%"></i></span> {Math.round(dump.progress * 100)}%
+              {#if dump.state === 'running'}<span class="bar"><i style="width:{Math.round(dump.progress * 100)}%"></i></span> {Math.round(dump.progress * 100)}% <StopJob job={dump} />
+              {:else if dump.state === 'stopped'}<span class="dim">Stopped. The files copied so far are kept, and starting again goes on from there.</span>
               {:else if dump.state === 'error'}<span class="warn">{dump.error}</span>
               {:else}<span class="ok">Done. File replacement is now enabled.</span>{/if}
             </div>
@@ -254,7 +264,8 @@
         </div>
         {#if dump}
           <div class="row" style="margin-top:8px">
-            {#if dump.state === 'running'}<span class="bar"><i style="width:{Math.round(dump.progress * 100)}%"></i></span> {Math.round(dump.progress * 100)}%
+            {#if dump.state === 'running'}<span class="bar"><i style="width:{Math.round(dump.progress * 100)}%"></i></span> {Math.round(dump.progress * 100)}% <StopJob job={dump} />
+              {:else if dump.state === 'stopped'}<span class="dim">Stopped. The files copied so far are kept, and starting again goes on from there.</span>
             {:else if dump.state === 'error'}<span class="warn">{dump.error}</span>
             {:else}<span class="ok">Done. Editing is now enabled.</span>{/if}
           </div>
@@ -283,7 +294,8 @@
           <input type="text" bind:value={discPath} placeholder="…or paste its path" style="flex:1" onkeydown={e => e.key === 'Enter' && extractDisc(discPath)}>
           <button disabled={discJob?.state === 'running' || !discPath} onclick={() => extractDisc(discPath)}>Extract</button>
         </div>
-        {#if discJob?.state === 'running'}<div class="dim">{discJob.note || 'working…'}</div>
+        {#if discJob?.state === 'running'}<div class="row dim">{discJob.note || 'working…'} <StopJob job={discJob} /></div>
+        {:else if discJob?.state === 'stopped'}<div class="dim">Stopped. Extract again to finish it.</div>
         {:else if discJob?.state === 'error'}<div class="warn">{discJob.error}</div>
         {:else if discJob}<div class="ok">Extracted.</div>{/if}
         {#if discMsg}<div class="warn">{discMsg}</div>{/if}

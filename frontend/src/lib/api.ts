@@ -49,7 +49,7 @@ export interface Track {
   mismatch: boolean; entry: number | null;
 }
 export interface MusicInfo { root: string | null; tracks: Track[]; backends: string[] }
-export interface Job { id: string; state: 'running' | 'done' | 'error'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string; log?: string[] }
+export interface Job { id: string; state: 'running' | 'done' | 'error' | 'stopped'; progress: number; note?: string; error?: string; result?: any; dest?: string; track?: string; log?: string[] }
 export interface EmulatorState { path: string | null; configured: boolean; exists: boolean }
 export interface ReplaceResult { path?: string; offset: number; disc_size: number; size: number; in_place: boolean; descriptors: number }
 export interface ReplacedTexture { n: number; width: number; height: number; fmt: string; levels: number; source_width: number; source_height: number; resized: boolean; palette: number; truncated: number }
@@ -115,6 +115,7 @@ export const api = {
   indexGame: () => j<{ job: string }>('/api/game/index', { method: 'POST' }),
   fs: (path: string) => j<FsListing>('/api/fs?path=' + encodeURIComponent(path)),
   job: (id: string) => j<Job>('/api/job/' + id),
+  cancelJob: (id: string) => j<{ ok: boolean }>(`/api/job/${id}/cancel`, { method: 'POST' }),
   emulator: () => j<EmulatorState>('/api/emulator'),
   setEmulator: (path: string) => j<EmulatorState>('/api/emulator?path=' + encodeURIComponent(path), { method: 'POST' }),
   build: () => j<{ job: string }>('/api/build', { method: 'POST' }),

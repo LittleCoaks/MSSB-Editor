@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{Map, Value};
 
+use crate::cancel;
 use crate::config::{self, files_setting, game_setting, load_config, resolve_path, save_config};
 use crate::decomp;
 use crate::disc;
@@ -887,6 +888,7 @@ impl Archive {
     /// For a file the size is checked again on each read, because the editor
     /// may have appended to it. Python stored the new size, this does not.
     pub fn read(&self, offset: u64, length: u64) -> Result<Vec<u8>> {
+        cancel::check()?;
         let mut size = self.size;
         let end = offset.checked_add(length);
         if self.source == ArchiveSource::File && end.is_none_or(|e| e > size) {
@@ -1027,6 +1029,11 @@ impl Dumper<'_, '_> {
                         "the disc image ends before {} does: the image is incomplete",
                         out.file_name().unwrap_or_default().to_string_lossy()
                     );
+                }
+                if let Err(e) = cancel::check() {
+                    drop(f);
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
                 }
                 f.write_all(&buf[..n])?;
                 left -= n as u64;

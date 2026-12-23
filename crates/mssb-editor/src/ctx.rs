@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use mssb_core::cancel::Cancel;
 use mssb_core::catalog;
 use mssb_core::store::Store;
 use serde_json::{json, Map, Value};
@@ -120,6 +121,7 @@ impl Ctx {
 pub struct Job {
     pub id: String,
     pub kind: String,
+    cancel: Arc<Cancel>,
     state: Mutex<JobState>,
 }
 
@@ -146,6 +148,11 @@ impl Job {
         let mut s = lock(&self.state);
         let v = s.fields.entry(k.to_string()).or_insert(Value::Null);
         f(v);
+    }
+
+    /// Asks the job to stop. It ends as "stopped", unless it finishes first.
+    pub fn stop(&self) {
+        self.cancel.stop();
     }
 
     pub fn running(&self) -> bool {
@@ -190,6 +197,7 @@ impl Jobs {
         let job = Arc::new(Job {
             id: format!("{:016x}{:016x}", stamp as u64, n),
             kind: kind.to_string(),
+            cancel: Arc::default(),
             state: Mutex::new(JobState {
                 state: "running",
                 progress: 0.0,
@@ -212,6 +220,7 @@ impl Jobs {
         std::thread::Builder::new()
             .name(format!("job-{kind}"))
             .spawn(move || {
+                j.cancel.attach();
                 let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&j)));
                 let mut s = lock(&j.state);
                 match out {
@@ -220,6 +229,7 @@ impl Jobs {
                         s.state = "done";
                         s.progress = 1.0;
                     }
+                    Ok(Err(_)) if j.cancel.stopped() => s.state = "stopped",
                     Ok(Err(e)) => {
                         s.state = "error";
                         s.error = Some(format!("{e:#}"));
