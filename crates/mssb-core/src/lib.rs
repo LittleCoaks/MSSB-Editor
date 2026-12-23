@@ -3,6 +3,7 @@
 //! Modules marked "port of" were moved from the Python backend (`zzzzdat/`).
 
 pub mod aaaa;
+pub mod added;
 pub mod aram;
 pub mod assets;
 pub mod buffers;

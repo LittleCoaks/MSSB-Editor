@@ -43,6 +43,7 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::{bail, Context, Result};
 
+use crate::added::{self, Added, Source};
 use crate::disc::{open_image, sha1_hex, OrigDisc, OrigSource};
 use crate::{aram, fst, lzss};
 
@@ -231,7 +232,7 @@ fn load_hashes(path: &Path) -> Result<HashMap<String, String>> {
 
 /// Write `data` to `path` unless it already holds exactly that (keeps the
 /// file's time stamp, so ninja's restat sees no change).
-fn write_if_changed(path: &Path, data: &[u8]) -> Result<bool> {
+pub(crate) fn write_if_changed(path: &Path, data: &[u8]) -> Result<bool> {
     if fs::read(path).ok().as_deref() == Some(data) {
         return Ok(false);
     }
@@ -423,7 +424,73 @@ fn triple(flags_size: u32, offset: u32, disc_size: u32) -> String {
 /// from the original, and `out/disc_files.txt` for the changed disc files.
 /// Each is rewritten only when its contents change.
 pub fn pack(disc: &Path, manifest: &Path, assets: &Path, hashes: &Path, out: &Path) -> Result<()> {
-    let r = write_pack(disc, manifest, assets, hashes, out);
+    pack_with(disc, manifest, assets, hashes, out, &[])
+}
+
+/// Checks the files a mod adds before anything is built: that they are there, and that none
+/// is one of the game's own.
+pub fn check_added(manifest: &Path, hashes: &Path, files: &[Added]) -> Result<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let m = load_manifest(manifest)?;
+    let vanilla = load_hashes(hashes)?;
+    for a in files {
+        let shown = format!("{}/{}.toml", added::FOLDER, a.name);
+        match &a.source {
+            Source::Copy(path) => {
+                if m.assets.iter().any(|x| &x.path == path) {
+                    continue;
+                }
+                if vanilla.contains_key(path) {
+                    bail!("{shown}: {path} is a file of its own on the disc, which can't be copied yet");
+                }
+                bail!("{shown}: the game has no file {path}");
+            }
+            Source::File { path, .. } => {
+                let data = fs::read(path)
+                    .with_context(|| format!("{shown}: can't read {}", path.display()))?;
+                if data.is_empty() {
+                    bail!("{shown}: {} is empty", path.display());
+                }
+                if data.len() > SIZE_MASK as usize {
+                    bail!(
+                        "{shown}: {} is too large ({} bytes)",
+                        path.display(),
+                        data.len()
+                    );
+                }
+                if let Some(own) = game_file(&vanilla, &data) {
+                    bail!(
+                        "{shown}: {} is the game's own {own}. Write copy = \"{own}\" instead, \
+                         so that the mod doesn't hold the game's data",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The game's file with exactly this content.
+fn game_file<'a>(vanilla: &'a HashMap<String, String>, data: &[u8]) -> Option<&'a str> {
+    let sha = sha1_hex(data);
+    let same = vanilla.iter().filter(|(_, h)| **h == sha);
+    same.map(|(p, _)| p.as_str()).min()
+}
+
+/// [`pack`], with the files a mod adds: they go after everything else in ZZZZ.dat, and their
+/// records into `out` as [`added::read_records`] reads them.
+pub fn pack_with(
+    disc: &Path,
+    manifest: &Path,
+    assets: &Path,
+    hashes: &Path,
+    out: &Path,
+    files: &[Added],
+) -> Result<()> {
+    let r = write_pack(disc, manifest, assets, hashes, out, files);
     if r.is_err() {
         // a build must not go on with what the last pack wrote
         for old in ["zzzz.patch", "records.txt"] {
@@ -439,6 +506,7 @@ fn write_pack(
     assets: &Path,
     hashes: &Path,
     out: &Path,
+    files: &[Added],
 ) -> Result<()> {
     let m = load_manifest(manifest)?;
     let vanilla = load_hashes(hashes)?;
@@ -481,7 +549,7 @@ fn write_pack(
     // (offset in ZZZZ.dat, bytes)
     let mut patches: Vec<(u64, Vec<u8>)> = Vec::new();
     let mut records = String::new();
-    let mut end = if changed.is_empty() {
+    let mut end = if changed.is_empty() && files.is_empty() {
         0
     } else {
         ArchiveReader::open(disc)?.len
@@ -595,6 +663,50 @@ fn write_pack(
             triple(now, m.aram_chunk, now)
         ));
     }
+
+    let mut added_records = added::Records::new();
+    if !files.is_empty() {
+        let mut arc = ArchiveReader::open(disc)?;
+        for a in files {
+            let (mut blob, size, disc_size, lookback, repeat) = match &a.source {
+                Source::Copy(path) => {
+                    let o = m.assets.iter().find(|x| &x.path == path);
+                    let o = o.with_context(|| format!("the game has no file {path}"))?;
+                    let raw = arc.read(o.offset, o.disc_size)?;
+                    (raw, o.flags_size, o.disc_size, o.lookback, o.repeat)
+                }
+                Source::File { path, compress } => {
+                    let data =
+                        fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+                    let size = data.len() as u32;
+                    if *compress {
+                        let (look, rep) = (added::LOOKBACK, added::REPEAT);
+                        let mut z = lzss::compress_with(&data, look, rep);
+                        z.resize(align(z.len() as u64, 32) as usize, 0);
+                        let n = z.len() as u32;
+                        (z, FLAG_COMPRESSED | size, n, look, rep)
+                    } else {
+                        (data, size, size, 0, 0)
+                    }
+                }
+            };
+            let at = align(end, SECTOR);
+            end = at + align(blob.len() as u64, SECTOR);
+            if end > u32::MAX as u64 {
+                bail!("{ARCHIVE} would grow past 4 GiB");
+            }
+            println!("  {} (added, {} bytes)", a.name, blob.len());
+            blob.resize((end - at) as usize, 0);
+            patches.push((at, blob));
+            let mut record = [0u8; 16];
+            let words = [repeat << 8 | lookback, size, at as u32, disc_size];
+            for (r, w) in record.chunks_mut(4).zip(words) {
+                r.copy_from_slice(&w.to_be_bytes());
+            }
+            added_records.insert(a.name.clone(), record);
+        }
+    }
+    added::save_records(out, &added_records)?;
 
     patches.sort_by_key(|p| p.0);
     let mut bin = Vec::new();

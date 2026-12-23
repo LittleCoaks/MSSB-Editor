@@ -1,0 +1,2 @@
+# The game gets this file as tex/my_logo. In C it is ADDED_ASSET_TEX_MY_LOGO.
+file = "my_logo.dat"

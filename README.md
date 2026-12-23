@@ -283,6 +283,9 @@ has its own files:
 The C source is shared, so a change there can reach both. The rest of this
 section names the American folders.
 
+A mod can also add files of its own to the game, for its C code to load by name:
+see [Adding files to the game](docs/added-assets.md).
+
 By default the ISO keeps the original's game ID. To give a mod its own, put a
 `mod.toml` in the folder's root and commit it:
 
@@ -1131,6 +1134,8 @@ crates/
   mssbtool/       the command line: `mssbtool editor <cmd>` and the build tools a decomp folder runs
 frontend/         the Svelte + TypeScript UI (npm; builds into frontend/dist)
 index/            the American and Japanese indexes, asset lists and source indexes, symbol names
+docs/             how to add files to the game
+samples/          a small mod that adds a picture
 tests/reference/    GYQE01.json, the reference hashes
 extracted/        output folder (ignored)
 
@@ -1163,6 +1168,7 @@ crates/mssb-core/src/
   chars.rs        the DOL character tables (54 slots x 19 sub-files, master descriptors)
   edit.rs         replace / restore entries: LZSS encode, write, repoint descriptors, backups
   clone.rs        character cloning on top of edit.rs
+  added.rs        the files a decomp folder adds to the game, and their C names
   modtoml.rs      a decomp folder's mod.toml: the built ISO's own game ID and title
   places.rs       where a built game keeps its files, from the records in its code
   aram.rs         makes the ARAM chunk longer for files that outgrow their places

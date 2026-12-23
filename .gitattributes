@@ -2,3 +2,5 @@
 # so the page it is built from and the bundle keep LF everywhere.
 frontend/index.html text eol=lf
 zzzzdat/ui/dist/** text eol=lf
+# git apply needs the line endings of the files it changes
+*.patch text eol=lf
