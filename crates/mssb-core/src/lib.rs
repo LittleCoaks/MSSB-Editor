@@ -23,6 +23,7 @@ pub mod clone;
 pub mod collision;
 pub mod config;
 pub mod copies;
+pub mod cstruct;
 pub mod ctable;
 pub mod ctext;
 pub mod cver;
