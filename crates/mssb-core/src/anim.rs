@@ -25,13 +25,15 @@
 //! quaternion and the translation as before. Key 0 of every such track equals
 //! its bone's rest scale, rotation and translation, which is how the order was
 //! confirmed.
-//! interpolationType packs two 3-bit fields: bits 5-7 for the quaternion,
-//! bits 0-2 for the vector (0 = step, otherwise curve; the game uses hermite
-//! tangents which are approximated here by linear / slerp interpolation).
+//! interpolationType packs how each part moves from key to key: bits 0-1 the
+//! translation, bits 2-3 the scale, bits 4-6 the rotation. The interpolation
+//! pointer leads to the tangents, in the order scale, rotation, translation.
+//! `anim_curve.rs` works out what the game shows between the keys.
 
 use std::collections::{HashMap, HashSet};
 
 // The actor (ACT) pieces live in c3.rs; re-exported here for the callers that use them through anim.
+use crate::anim_curve::{Curve, Mode, Tangents};
 use crate::c3::{cstr, ACT_VERSION};
 pub use crate::c3::{is_actor, parse_actor, Bone, Mat4};
 
@@ -72,14 +74,17 @@ pub struct Key {
     pub scale: Option<[f64; 3]>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Track {
     /// bone id (ANIMTrack.trackID)
     pub bone: u16,
     pub keys: Vec<Key>,
     pub duration: f64,
-    pub quat_step: bool,
-    pub trans_step: bool,
+    pub quat_mode: Mode,
+    pub trans_mode: Mode,
+    pub scale_mode: Mode,
+    /// The tangents at each key, or none when nothing in the track needs them.
+    pub curves: Vec<Curve>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -130,13 +135,50 @@ fn f32_at(data: &[u8], off: usize) -> Option<f32> {
     take::<4>(data, off).map(f32::from_be_bytes)
 }
 
-/// `N` big-endian s16 values at `off` (`struct.unpack_from(">Nh")`).
-fn i16s<const N: usize>(data: &[u8], off: usize) -> Option<[i16; N]> {
-    let mut out = [0i16; N];
+/// `N` numbers as `GetData` reads them: a track's upper four bits give the type.
+fn numbers<const N: usize>(data: &[u8], off: usize, kind: u8, frac: f64) -> Option<[f64; N]> {
+    let mut out = [0.0; N];
     for (i, v) in out.iter_mut().enumerate() {
-        *v = i16_at(data, off + 2 * i)?;
+        *v = match kind {
+            0 => f64::from(u8_at(data, off + i)?) / frac,
+            1 => f64::from(u8_at(data, off + i)? as i8) / frac,
+            2 => f64::from(u16_at(data, off + 2 * i)?) / frac,
+            4 => f64::from(f32_at(data, off + 4 * i)?),
+            _ => f64::from(i16_at(data, off + 2 * i)?) / frac,
+        };
     }
     Some(out)
+}
+
+/// How many bytes one of those numbers takes.
+fn number_size(kind: u8) -> usize {
+    match kind {
+        0 | 1 => 1,
+        4 => 4,
+        _ => 2,
+    }
+}
+
+/// A key's tangents, and how many bytes they take.
+fn tangents<const N: usize>(
+    data: &[u8],
+    at: usize,
+    kind: u8,
+    frac: f64,
+    eased: bool,
+) -> Option<(Tangents<N>, usize)> {
+    let n = N * number_size(kind);
+    let f = |o| numbers::<N>(data, o, kind, frac).map(|v| v.map(|x| x as f32));
+    let mut t = Tangents {
+        incoming: f(at)?,
+        outgoing: f(at + n)?,
+        ..Tangents::default()
+    };
+    if eased {
+        let [a, b] = numbers(data, at + 2 * n, 3, QUAT_SCALE)?;
+        (t.ease_in, t.ease_out) = (a as f32, b as f32);
+    }
+    Some((t, 2 * n + if eased { 4 } else { 0 }))
 }
 
 /// Whether a bank starts at `base`.
@@ -193,12 +235,21 @@ pub fn parse_bank(data: &[u8], base: usize) -> Option<Bank> {
             let has_q = aty & 8 != 0;
             let has_t = aty & 1 != 0;
             let has_s = aty & 2 != 0;
-            if aty & !0x2B != 0 || !(has_q || has_t || has_s) {
+            let quat_mode = Mode::rotation(ity >> 4);
+            if aty & !0x2B != 0 || !(has_q || has_t || has_s) || (has_q && quat_mode.is_none()) {
                 skipped += 1;
                 continue;
             }
             let frac = f64::from(1u32 << (q & 0xF));
+            let (kind, size) = (q >> 4, number_size(q >> 4));
+            let quat_mode = quat_mode.unwrap_or_default();
+            let (trans_mode, scale_mode) = (Mode::vector(ity), Mode::vector(ity >> 2));
+            let smooth = |m: Mode| !matches!(m, Mode::Hold | Mode::Linear);
+            let curved = (has_s && smooth(scale_mode))
+                || (has_q && smooth(quat_mode))
+                || (has_t && smooth(trans_mode));
             let mut keys = Vec::new();
+            let mut curves = Vec::new();
             for k in 0..total {
                 let ko = base + pkf + k * 12;
                 if ko + 12 > data.len() {
@@ -207,10 +258,10 @@ pub fn parse_bank(data: &[u8], base: usize) -> Option<Bank> {
                 let kt = f32_at(data, ko)?;
                 let pset = u32_at(data, ko + 4)? as usize;
                 let mut so = base + pset;
-                let need = if has_s { 6 } else { 0 }
-                    + if aty & 0x20 != 0 { 8 } else { 0 }
+                let need = if has_s { 3 * size } else { 0 }
+                    + if aty & 0x20 != 0 { 4 * size } else { 0 }
                     + if has_q { 8 } else { 0 }
-                    + if has_t { 6 } else { 0 };
+                    + if has_t { 3 * size } else { 0 };
                 if so + need > data.len() {
                     break;
                 }
@@ -218,34 +269,42 @@ pub fn parse_bank(data: &[u8], base: usize) -> Option<Bank> {
                 let mut trans = None;
                 let mut scale = None;
                 if has_s {
-                    let [x, y, z] = i16s::<3>(data, so)?;
-                    scale = Some([
-                        f64::from(x) / frac,
-                        f64::from(y) / frac,
-                        f64::from(z) / frac,
-                    ]);
-                    so += 6;
+                    scale = Some(numbers(data, so, kind, frac)?);
+                    so += 3 * size;
                 }
                 if aty & 0x20 != 0 {
-                    so += 8;
+                    so += 4 * size;
                 }
                 if has_q {
-                    let [x, y, z, w] = i16s::<4>(data, so)?;
-                    quat = Some([
-                        f64::from(x) / QUAT_SCALE,
-                        f64::from(y) / QUAT_SCALE,
-                        f64::from(z) / QUAT_SCALE,
-                        f64::from(w) / QUAT_SCALE,
-                    ]);
+                    quat = Some(numbers(data, so, 3, QUAT_SCALE)?);
                     so += 8;
                 }
                 if has_t {
-                    let [x, y, z] = i16s::<3>(data, so)?;
-                    trans = Some([
-                        f64::from(x) / frac,
-                        f64::from(y) / frac,
-                        f64::from(z) / frac,
-                    ]);
+                    trans = Some(numbers(data, so, kind, frac)?);
+                }
+                if curved {
+                    // tangents that run past the end of the data count as none
+                    let mut c = Curve::default();
+                    let mut o = base + u32_at(data, ko + 8)? as usize;
+                    if has_s && smooth(scale_mode) {
+                        let eased = scale_mode == Mode::Hermite;
+                        if let Some((t, n)) = tangents(data, o, kind, frac, eased) {
+                            (c.scale, o) = (t, o + n);
+                        }
+                    }
+                    if has_q && smooth(quat_mode) {
+                        let eased = quat_mode == Mode::SquadEase;
+                        if let Some((t, n)) = tangents(data, o, 3, QUAT_SCALE, eased) {
+                            (c.quat, o) = (t, o + n);
+                        }
+                    }
+                    if has_t && smooth(trans_mode) {
+                        let eased = trans_mode == Mode::Hermite;
+                        if let Some((t, _)) = tangents(data, o, kind, frac, eased) {
+                            c.trans = t;
+                        }
+                    }
+                    curves.push(c);
                 }
                 keys.push(Key {
                     time: f64::from(kt),
@@ -259,8 +318,10 @@ pub fn parse_bank(data: &[u8], base: usize) -> Option<Bank> {
                     bone: tid,
                     keys,
                     duration: f64::from(atime),
-                    quat_step: (ity >> 5) == 0,
-                    trans_step: (ity & 7) == 0,
+                    quat_mode,
+                    trans_mode,
+                    scale_mode,
+                    curves,
                 });
             }
         }
@@ -478,7 +539,9 @@ mod tests {
         assert_eq!(k1.time, 10.0);
         assert_eq!(tr(0).keys[1].trans, Some([1.0, 0.0, 0.0]));
         assert_eq!(tr(0).keys[1].quat, Some([0.0, 0.0, 0.0, 1.0]));
-        assert!(!tr(1).quat_step && !tr(0).trans_step);
+        assert_eq!(tr(1).quat_mode, Mode::Linear);
+        assert_eq!(tr(0).trans_mode, Mode::Hermite);
+        assert_eq!((tr(1).curves.len(), tr(0).curves.len()), (0, 2));
         assert_eq!(b.sequences[0].duration(), 10.0);
     }
 
@@ -501,8 +564,7 @@ mod tests {
             bone,
             keys,
             duration: 40.0,
-            quat_step: false,
-            trans_step: false,
+            ..Track::default()
         };
         assert!(is_static(&seq("placeholder", vec![track(1, rest.clone())])));
         assert!(is_static(&seq("empty", vec![])));

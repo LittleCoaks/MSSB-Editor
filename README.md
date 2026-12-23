@@ -923,7 +923,16 @@ and a translation (3 x s16, fraction bits from `quantizeInfo`) when
 bone's rest rotation. The skin section (`sHdr`) maps ranges of the body's
 interleaved position array to bones by their pre-order index in the actor's
 tree, with source vertices equal to the rest pose, so it exports as ordinary
-glTF skinning. Hermite tangents are ignored (linear / slerp between keys).
+glTF skinning.
+
+The game smooths most tracks between their keys (squad for rotations, Bezier or
+Hermite for the rest), with tangents stored beside the keys. `anim_curve.rs` is a
+port of the decomp's `animPipe.c`. Bone poses read from the game's memory during a
+play in Dolphin match it to single precision. glTF and COLLADA exports get extra
+keys on whole frames where straight steps would show something else by more than
+0.001 radians or units. An animation runs at 30 frames a second, and the game shows
+the half frames too. **Set a Blender scene to 30 frames a second before you import
+a .glb**: at Blender's own 24, its export moves the poses and changes some lengths.
 
 The lists tile the body's vertices in runs, but the runs do not quite meet:
 one to three vertices fall between each pair (Peach: 20 of the 912 she draws).

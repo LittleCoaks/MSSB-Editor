@@ -321,8 +321,13 @@ they mod the game or only want a model, texture or song.
 
 ## Animation fidelity
 
-- [ ] Hermite tangents are played as linear / slerp.
-- [ ] 83 tracks with an unknown animation type flag are skipped.
+- [x] Exports and the viewer show what the game does between keys
+      (`anim_curve.rs`), and every track is read.
+- [ ] **Animation files cut short by the scan.** Nine animation files that the game
+      never refers to (748, 970, 1051, 1061, 1110, 1132, 1239, 1294, 1434) end too
+      early: `scan_unreferenced` takes a place inside the compressed file for the
+      start of another, which is listed as the unknown file after it. Joining them
+      changes the index, so it needs its own PR.
 - [ ] Bank 13's sixteen sequences have no names in the game data; name them by
       hand from what they look like.
 

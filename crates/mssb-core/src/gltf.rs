@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::{json, Map, Value};
 
 use crate::anim::{bone_order, is_static, Bank, FRAME_RATE};
+use crate::anim_curve::Mode;
 use crate::c3::{
     decal_levels, invert, mtx_column_major, skinned_mesh_index, unit, Bone, Draw, Key, Layer, Mat4,
     Mesh, Model, Overlay, Picture, TexBlend,
@@ -526,15 +527,15 @@ fn rig(
             let mut samplers: Vec<Value> = Vec::new();
             let mut channels: Vec<Value> = Vec::new();
             for tr in &seq.tracks {
+                let keys = tr.baked();
                 let (Some(b), Some(first), Some(last)) =
-                    (by_bone(tr.bone), tr.keys.first(), tr.keys.last())
+                    (by_bone(tr.bone), keys.first(), keys.last())
                 else {
                     continue;
                 };
                 let node = node_index(&node_of, b.offset);
-                let n = tr.keys.len();
-                let times: Vec<u8> = tr
-                    .keys
+                let n = keys.len();
+                let times: Vec<u8> = keys
                     .iter()
                     .flat_map(|k| ((k.time / FRAME_RATE) as f32).to_le_bytes())
                     .collect();
@@ -546,10 +547,9 @@ fn rig(
                     "SCALAR",
                     Some((vec![first.time / FRAME_RATE], vec![last.time / FRAME_RATE])),
                 );
-                let step = |is_step: bool| if is_step { "STEP" } else { "LINEAR" };
+                let step = |m: Mode| if m == Mode::Hold { "STEP" } else { "LINEAR" };
                 if first.quat.is_some() {
-                    let blob: Vec<u8> = tr
-                        .keys
+                    let blob: Vec<u8> = keys
                         .iter()
                         .flat_map(|k| k.quat.unwrap_or([0.0, 0.0, 0.0, 1.0]))
                         .flat_map(|c| (c as f32).to_le_bytes())
@@ -557,13 +557,12 @@ fn rig(
                     let view = w.add_view(&blob, None);
                     let out = w.add_accessor(view, n, FLOAT, "VEC4", None);
                     samplers.push(
-                        json!({"input": tacc, "output": out, "interpolation": step(tr.quat_step)}),
+                        json!({"input": tacc, "output": out, "interpolation": step(tr.quat_mode)}),
                     );
                     channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": node, "path": "rotation"}}));
                 }
                 if first.trans.is_some() {
-                    let blob: Vec<u8> = tr
-                        .keys
+                    let blob: Vec<u8> = keys
                         .iter()
                         .flat_map(|k| k.trans.unwrap_or([0.0, 0.0, 0.0]))
                         .flat_map(|c| (c as f32).to_le_bytes())
@@ -571,14 +570,12 @@ fn rig(
                     let view = w.add_view(&blob, None);
                     let out = w.add_accessor(view, n, FLOAT, "VEC3", None);
                     samplers.push(
-                        json!({"input": tacc, "output": out, "interpolation": step(tr.trans_step)}),
+                        json!({"input": tacc, "output": out, "interpolation": step(tr.trans_mode)}),
                     );
                     channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": node, "path": "translation"}}));
                 }
                 if first.scale.is_some() {
-                    // the scale follows the translation's step flag, as c3.py does
-                    let blob: Vec<u8> = tr
-                        .keys
+                    let blob: Vec<u8> = keys
                         .iter()
                         .flat_map(|k| k.scale.unwrap_or([1.0, 1.0, 1.0]))
                         .flat_map(|c| (c as f32).to_le_bytes())
@@ -586,7 +583,7 @@ fn rig(
                     let view = w.add_view(&blob, None);
                     let out = w.add_accessor(view, n, FLOAT, "VEC3", None);
                     samplers.push(
-                        json!({"input": tacc, "output": out, "interpolation": step(tr.trans_step)}),
+                        json!({"input": tacc, "output": out, "interpolation": step(tr.scale_mode)}),
                     );
                     channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": node, "path": "scale"}}));
                 }

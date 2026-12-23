@@ -24,6 +24,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::anim::{bone_order, is_static, FRAME_RATE};
+use crate::anim_curve::Mode;
 use crate::c3::{invert, mul, skinned_mesh_index, Bone, Draw, Mat4, Mesh, Model};
 use crate::gltf::RigBank;
 use crate::skin::SkinWeights;
@@ -857,16 +858,16 @@ fn animations(d: &mut Doc, rig: &Rig, banks: &[RigBank]) -> Vec<(String, String,
                 let Some(b) = by_id.get(&tr.bone).copied() else {
                     continue;
                 };
-                if tr.keys.is_empty() {
+                let keys = tr.baked();
+                if keys.is_empty() {
                     continue;
                 }
                 let sid = format!("{cid}-{}", rig.joint(b.offset));
                 body.add(format!("<animation id=\"{sid}\">"));
-                let times: Vec<[f64; 1]> = tr.keys.iter().map(|k| [k.time / FRAME_RATE]).collect();
+                let times: Vec<[f64; 1]> = keys.iter().map(|k| [k.time / FRAME_RATE]).collect();
                 body.float_source(&format!("{sid}-in"), &times, ["TIME"]);
                 let ps = pscale.get(&b.offset).copied().unwrap_or(UNIT);
-                let outs: Vec<Mat4> = tr
-                    .keys
+                let outs: Vec<Mat4> = keys
                     .iter()
                     .map(|k| {
                         let q = k.quat.unwrap_or(b.quat);
@@ -875,7 +876,9 @@ fn animations(d: &mut Doc, rig: &Rig, banks: &[RigBank]) -> Vec<(String, String,
                     })
                     .collect();
                 body.matrix_source(&format!("{sid}-out"), &outs);
-                let interp = vec!["LINEAR".to_string(); tr.keys.len()];
+                let held = (keys[0].quat.is_none() || tr.quat_mode == Mode::Hold)
+                    && (keys[0].trans.is_none() || tr.trans_mode == Mode::Hold);
+                let interp = vec![if held { "STEP" } else { "LINEAR" }.to_string(); keys.len()];
                 body.name_source(&format!("{sid}-interp"), &interp, "INTERPOLATION");
                 body.add(format!(
                     "<sampler id=\"{sid}-samp\"><input semantic=\"INPUT\" source=\"#{sid}-in\"/>\
@@ -1027,8 +1030,7 @@ mod tests {
             bone,
             keys,
             duration,
-            quat_step: false,
-            trans_step: false,
+            ..Track::default()
         }
     }
 

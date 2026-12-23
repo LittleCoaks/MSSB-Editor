@@ -8,6 +8,7 @@
 use std::fs;
 use std::path::Path;
 
+use mssb_core::anim_curve::Mode;
 use mssb_core::game::Game;
 use mssb_core::index::Entry;
 use mssb_core::store::Store;
@@ -195,8 +196,8 @@ fn bank_hash(b: &anim::Bank) -> String {
             p.list(5);
             p.int(i64::from(t.bone));
             p.float(t.duration);
-            p.bool(t.quat_step);
-            p.bool(t.trans_step);
+            p.bool(t.quat_mode == Mode::Hold);
+            p.bool(t.trans_mode == Mode::Hold && t.scale_mode == Mode::Hold);
             p.list(t.keys.len());
             for k in &t.keys {
                 p.list(4);
