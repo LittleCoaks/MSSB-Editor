@@ -332,7 +332,10 @@ impl Store {
     /// The disc id Dolphin names this build's texture folder after.
     pub fn dolphin_id(&self) -> String {
         // a decomp folder's ISO can be built with an ID of its own
-        let own = self.game.project_root().map(|r| modtoml::read(r, US_KEY));
+        let own = self
+            .game
+            .project_root()
+            .map(|r| modtoml::read(r, self.game.release.key));
         if let Some(Ok(Some(h))) = own {
             return h.game_id;
         }

@@ -6,8 +6,18 @@
 //! title = "My mod"
 //! ```
 //!
-//! Without the file, or without `game_id` in it, the ISO keeps the original header. Keys
-//! this version doesn't know are left alone, so the file can hold more later.
+//! Those lines are for the American release. Another release that the folder builds has a
+//! table of its own, named after its original ID, because an ISO needs an ID that no other
+//! game has:
+//!
+//! ```toml
+//! [GYQJ01]
+//! game_id = "GYQJ77"
+//! ```
+//!
+//! Without the file, or without a `game_id` for the release being built, the ISO keeps the
+//! original header. Keys this version doesn't know are left alone, so the file can hold more
+//! later.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -15,7 +25,7 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 
-use crate::versions::{self, DEMO_ID};
+use crate::versions::{self, DEMO_ID, US_KEY};
 
 pub const FILE: &str = "mod.toml";
 
@@ -43,7 +53,7 @@ impl Header {
 }
 
 /// The header `mod.toml` in `root` asks for, or None when it doesn't ask for one.
-/// `base` is the ID of the release the folder builds.
+/// `base` is the ID of the release being built.
 pub fn read(root: &Path, base: &str) -> Result<Option<Header>> {
     let path = root.join(FILE);
     let text = match fs::read_to_string(&path) {
@@ -58,7 +68,13 @@ fn parse(text: &str, base: &str) -> Result<Option<Header>> {
     // Notepad can put a byte-order mark at the start
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let doc: toml::Table = text.parse()?;
-    let string = |key: &str| match doc.get(key) {
+    let own = match doc.get(base) {
+        Some(toml::Value::Table(t)) => t,
+        Some(_) => bail!("{base} has to be a table: [{base}]"),
+        None if base == US_KEY => &doc,
+        None => return Ok(None),
+    };
+    let string = |key: &str| match own.get(key) {
         None => Ok(None),
         Some(toml::Value::String(s)) => Ok(Some(s.clone())),
         Some(_) => bail!("{key} has to be text in quotes"),
@@ -116,6 +132,20 @@ mod tests {
         assert_eq!(h.title.as_deref(), Some("My mod"));
         assert_eq!(get("game_id = \"GYQE77\"").unwrap().unwrap().title, None);
         assert!(get("game_id = \"GYQE01\"").unwrap().is_some());
+    }
+
+    #[test]
+    fn each_release_has_its_own_id() {
+        let text = "game_id = \"GYQE77\"\ntitle = \"Mine\"\n[GYQJ01]\ngame_id = \"GYQJ77\"\n";
+        let jp = parse(text, "GYQJ01").unwrap().unwrap();
+        assert_eq!((jp.game_id.as_str(), jp.title), ("GYQJ77", None));
+        assert_eq!(get(text).unwrap().unwrap().game_id, "GYQE77");
+        // the American release's lines are not the Japanese one's
+        assert_eq!(parse("game_id = \"GYQE77\"", "GYQJ01").unwrap(), None);
+        let own = "[GYQE01]\ngame_id = \"GYQE78\"";
+        assert_eq!(get(own).unwrap().unwrap().game_id, "GYQE78");
+        assert!(parse("GYQJ01 = 1", "GYQJ01").is_err());
+        assert!(parse("[GYQJ01]\ngame_id = \"GYQE01\"", "GYQJ01").is_err());
     }
 
     #[test]

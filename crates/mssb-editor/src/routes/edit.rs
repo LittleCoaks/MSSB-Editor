@@ -213,7 +213,7 @@ pub fn post_text(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
         return Err(ApiError::bad(why));
     }
     let now = st.data(st.get(&id.to_string())?)?;
-    let new = text::with_strings(&now, &body.changes)?;
+    let new = text::with_strings(&now, &body.changes, st.script())?;
     if new != *now {
         replace_all(ctx, st, id, &new)?;
     }

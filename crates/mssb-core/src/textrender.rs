@@ -19,6 +19,9 @@
 //!   of the proportional font; string 1 gives the digit cells; string 5 the
 //!   first cell the width table covers.
 //!
+//! The Japanese release keeps the same things in other places ([`Font::japanese`]): only the
+//! small fonts have metrics, for 90 cells, and there is no remap.
+//!
 //! `render` walks a string exactly as DrawText does (spacing, colours, font
 //! switches, icons, inserted values drawn as 0) and composes the glyph sprites
 //! into an RGBA image, tinted by the colour in force, on a transparent ground.
@@ -28,6 +31,7 @@
 
 use anyhow::{anyhow, bail, Result};
 
+use crate::text::Script;
 use crate::{gx, text};
 
 pub const ALT_COUNT: usize = 0x65; // grid-font metric rows
@@ -121,6 +125,32 @@ impl Metrics {
         Metrics::parse(&dol[start..end]).map(Some)
     }
 
+    /// The Japanese release's metrics: `[90][2]` widths for the two small fonts, right
+    /// before the colour table. Everything else is as wide as its cell.
+    pub fn find_japanese(dol: &[u8]) -> Option<Metrics> {
+        const NARROW: usize = 90;
+        let sig = dol.windows(COLOUR_SIG.len());
+        let table = sig.enumerate().find(|(_, w)| *w == COLOUR_SIG)?.0;
+        let table = table.checked_sub(4)?; // colour 0 precedes the signature
+        let narrow = dol.get(table.checked_sub(NARROW * 2)?..table)?;
+        let colours = dol.get(table..table + 40)?;
+        let mut widths = vec![[LARGE as u8, SMALL as u8, SMALL as u8, LARGE as u8]; PROP_COUNT];
+        for (w, n) in widths.iter_mut().zip(narrow.as_chunks::<2>().0) {
+            [w[1], w[2]] = *n;
+        }
+        let mut out = [0u32; 10];
+        for (c, b) in out.iter_mut().zip(colours.as_chunks::<4>().0) {
+            *c = u32::from_be_bytes(*b);
+        }
+        Some(Metrics {
+            alt_widths: vec![[11, 9, 9, 11]; ALT_COUNT],
+            widths,
+            alt_yoffs: vec![[0; 4]; ALT_COUNT],
+            yoffs: vec![[0; 4]; PROP_COUNT],
+            colours: out,
+        })
+    }
+
     /// Each colour as a CSS hex string (RGB; the alpha byte is dropped).
     pub fn colour_css(&self) -> Vec<String> {
         self.colours
@@ -138,6 +168,7 @@ impl Metrics {
 /// first cell the proportional metrics cover.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Font {
+    pub script: Script,
     pub pages: Vec<Image>,
     pub icons: Vec<Image>,
     pub metrics: Metrics,
@@ -211,11 +242,37 @@ impl Font {
             .and_then(|s| s.first())
             .ok_or_else(|| anyhow!("bank 0 string 5 is empty"))?;
         Ok(Font {
+            script: Script::Latin,
             pages,
             icons,
             metrics,
             remap,
             digits,
+            base: first & 0x7FFF,
+        })
+    }
+
+    /// The Japanese release's font. Its digits are in string 1 and the cell before the
+    /// narrow ones in string 4.
+    pub fn japanese(
+        pages: Vec<Image>,
+        icons: Vec<Image>,
+        metrics: Metrics,
+        bank0: &[Vec<u16>],
+    ) -> Result<Font> {
+        let [_, digits, _, _, first, ..] = bank0 else {
+            bail!("bank 0 is cut short");
+        };
+        let first = first
+            .first()
+            .ok_or_else(|| anyhow!("bank 0 string 4 is empty"))?;
+        Ok(Font {
+            script: Script::Japanese,
+            pages,
+            icons,
+            metrics,
+            remap: Vec::new(),
+            digits: digits.clone(),
             base: first & 0x7FFF,
         })
     }
@@ -422,7 +479,11 @@ pub fn layout(
                 _ => {}
             }
         } else {
-            let (sx, sy, gw, yo) = if grid {
+            let half = match font.script {
+                Script::Latin => grid,
+                Script::Japanese => c & 0x8000 == 0,
+            };
+            let (sx, sy, gw, yo) = if half {
                 font.grid_glyph(i64::from(c & 0x7FFF), cur_style)?
             } else {
                 let cell = if c & 0x8000 != 0 {
@@ -569,6 +630,7 @@ mod tests {
         let metrics = Metrics::find(&dol).unwrap().unwrap();
         let white = [255, 255, 255, 255];
         Font {
+            script: Script::Latin,
             pages: vec![
                 solid(1024, 132, white),
                 solid(1024, 108, white),
@@ -598,6 +660,35 @@ mod tests {
         assert_eq!(Metrics::find(&short).unwrap(), None);
         // a truncated blob is an error, as Python's struct.unpack_from is
         assert!(Metrics::parse(&dol[..COLOURS_OFF]).is_err());
+    }
+
+    #[test]
+    fn japanese_widths_come_from_the_cell_or_the_table() {
+        let mut dol = vec![0u8; 64];
+        dol.extend([18, 18].repeat(29));
+        dol.extend([10, 9]); // the 30th narrow cell
+        dol.extend([18, 18].repeat(60));
+        dol.extend([0; 4]);
+        dol.extend(COLOUR_SIG);
+        dol.extend([0; 60]);
+        let bank = [
+            vec![],
+            (0..11).map(|i| 0x804C + i).collect(),
+            vec![],
+            vec![],
+            vec![0x802F],
+        ];
+        let f = test_font();
+        let m = Metrics::find_japanese(&dol).unwrap();
+        assert_eq!(m.colours[3], 0xFF000000);
+        let font = Font::japanese(f.pages, f.icons, m, &bank).unwrap();
+        let width = |c: &[u16], style| layout(&font, c, style, !0).unwrap().1;
+        assert_eq!(width(&[0x804D], 0), 22);
+        assert_eq!(width(&[0x804D], 1), 10);
+        assert_eq!(width(&[0x804D], 2), 9);
+        assert_eq!(width(&[0x8195], 1), 18);
+        assert_eq!(width(&[0x20], 0), 11);
+        assert!(Metrics::find_japanese(&dol[200..]).is_none());
     }
 
     #[test]

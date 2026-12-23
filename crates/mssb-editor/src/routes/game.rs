@@ -2,7 +2,8 @@
 
 use std::path::Path;
 
-use mssb_core::game::{current_game, default_dump_dir, dump_iso, list_dir, set_game};
+use mssb_core::decomp;
+use mssb_core::game::{current_game, default_dump_dir, dump_iso, list_dir, set_game, set_release};
 use serde_json::{json, Map, Value};
 
 use crate::ctx::Ctx;
@@ -27,6 +28,12 @@ pub fn game_state(ctx: &Ctx) -> Value {
     out.insert("entries".into(), json!(st.map_or(0, |s| s.entries.len())));
     out.insert("edit_ready".into(), json!(edit_ready));
     out.insert("takes_disc".into(), json!(g.takes_disc()));
+    if let Some(root) = g.project_root() {
+        let one = |r: &&decomp::Release| json!({ "key": r.key, "word": r.word, "extracted": decomp::extracted(root, r) });
+        let all: Vec<Value> = decomp::releases(root).iter().map(one).collect();
+        out.insert("release".into(), json!(g.release.key));
+        out.insert("releases".into(), json!(all));
+    }
     out.insert(
         "error".into(),
         if err.is_empty() {
@@ -69,6 +76,13 @@ pub fn post_game(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
         _ => req.body_text(),
     };
     set_game(Path::new(&path), None).map_err(|e| ApiError::bad(format!("{e:#}")))?;
+    ctx.load_store();
+    Resp::json(&game_state(ctx))
+}
+
+/// Opens the decomp folder as another of its releases.
+pub fn post_release(ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
+    set_release(req.q("key").unwrap_or_default()).map_err(|e| ApiError::bad(format!("{e:#}")))?;
     ctx.load_store();
     Resp::json(&game_state(ctx))
 }

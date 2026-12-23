@@ -36,11 +36,17 @@
 //!   word at 0x8000 and above is a cell number on the 22-px page directly:
 //!   `row = cell // 46, col = cell % 46`.
 //!
+//! The Japanese release has other fonts and no switch between them. A word with bit 15 is a
+//! cell of the 22-px page, as above, and any other word is a half-width letter in an order of
+//! its own. [`Script`] says which of the two a game writes in, and the editor shows cells as
+//! full-width characters and half-width letters as plain ones, so the two stay apart.
+//!
 //! `textrender.py` draws strings with the real font pages and metrics; this
 //! module only decodes them to readable text.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::sync::LazyLock;
 
 use anyhow::{anyhow, Result};
 use serde::Serialize;
@@ -129,9 +135,66 @@ pub fn glyph(code: u16) -> Option<char> {
     })
 }
 
-/// The glyph code of a character, the inverse of `glyph`.
-fn code_of(ch: char) -> Option<u16> {
-    (0..=0x5C).find(|&c| glyph(c) == Some(ch))
+/// What a release writes its text in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Script {
+    Latin,
+    Japanese,
+}
+
+/// The Japanese page's first cell with a full-width character of its own.
+const FIRST_CELL: u16 = 0x2F;
+
+/// The Japanese page's characters from [`FIRST_CELL`] on, in its order.
+const CELLS: &str = "\
+、。，．・？！゛ー／～…‘’（）「」『』＋−゜＃＆＊★○♪\
+０１２３４５６７８９ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ\
+ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわをん\
+ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヲンヴヵヶ\
+安以域一右遠応下化何画回海外害各完危期犠球敬撃牽険後御向行合左三残使四子死試時自失守手終出初勝少上場審振\
+進人数制牲席責接先川線前走足続打体対退代大地中点投逃内入敗発判備必封変法妨防本満面野容用要率了量領力塁";
+
+/// The signs after the letters among the Japanese release's half-width ones.
+const HALF_SIGNS: &str = "\\｡｢｣､･ｰﾞﾟ";
+
+static CELL_CHARS: LazyLock<Vec<char>> = LazyLock::new(|| CELLS.chars().collect());
+
+impl Script {
+    /// The character a word is shown as, or None for one that needs a tag.
+    fn show(self, word: u16) -> Option<char> {
+        match (self, word) {
+            (_, 0x4001) => Some('\n'),
+            (_, 0x4002) => Some(' '),
+            (Script::Latin, _) => glyph(word),
+            (_, 0x4003) => Some('\u{3000}'),
+            (_, 0x00..=0x39) => Some(char::from(0x21 + word as u8)),
+            (_, 0x3A..=0x53) => Some(char::from(0x61 + (word - 0x3A) as u8)),
+            (_, 0x54..=0x5C) => HALF_SIGNS.chars().nth(usize::from(word - 0x54)),
+            (_, 0x8000..=0xBFFF) => {
+                let n = (word & 0x7FFF).checked_sub(FIRST_CELL)?;
+                CELL_CHARS.get(usize::from(n)).copied()
+            }
+            _ => None,
+        }
+    }
+
+    /// The word for a character somebody typed, the inverse of `show`.
+    fn word(self, ch: char) -> Option<u16> {
+        // the quotes phones and word processors type, and the same signs under other codes
+        let ch = match (self, ch) {
+            (Script::Latin, '\u{2018}' | '\u{2019}') => '\'',
+            (_, '\u{201C}' | '\u{201D}') => '"',
+            (Script::Japanese, '〜') => '～',
+            (Script::Japanese, '－') => '−',
+            (Script::Japanese, '◯') => '○',
+            (_, c) => c,
+        };
+        let cells = 0x8000 + FIRST_CELL..0x8000 + FIRST_CELL + CELL_CHARS.len() as u16;
+        (0..=0x5C)
+            .chain(0x4001..=0x4003)
+            .chain(cells)
+            .find(|&w| self.show(w) == Some(ch))
+    }
 }
 
 /// `n` big-endian u32s at `pos` as a Vec, or None when they run past the data.
@@ -227,6 +290,16 @@ pub fn is_bank0(strings: &[Vec<u16>]) -> bool {
         && s1.len() == 11
 }
 
+/// [`is_bank0`] for the Japanese release, which has the same things in other places: string 1
+/// holds the digits, and strings 4 and 5 the cells before and after the narrow ones.
+pub fn is_japanese_bank0(strings: &[Vec<u16>]) -> bool {
+    matches!(strings, [_, digits, _, _, first, last, ..]
+        if digits.len() == 11
+            && digits[0] == 0x804C
+            && first.as_slice() == [0x8000 | FIRST_CELL]
+            && last.as_slice() == [0x808A])
+}
+
 /// Bank 0's glyph remap table: string 7 up to its first line-break word,
 /// which is where initTextRendering stops copying.
 pub fn remap_table(strings: &[Vec<u16>]) -> Result<&[u16]> {
@@ -247,20 +320,21 @@ fn flush(buf: &mut String, out: &mut Vec<Token>) {
 
 /// (kind, text) pairs: "t" text, "c" a control word by name, "g" a glyph
 /// given as a font cell (0x80xx), "?" a code nothing explains.
-pub fn tokens(codes: &[u16]) -> Vec<Token> {
+pub fn tokens(codes: &[u16], script: Script) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::new();
     let mut buf = String::new();
     for &c in codes {
-        if c & 0x4000 != 0 {
+        if let Some(ch) = script.show(c) {
+            buf.push(ch);
+        } else if c & 0x4000 != 0 {
             let name = control_text(c);
+            // the words with bit 15 too, which `show` leaves out
             if name == "\n" || name == " " || name == "  " {
                 buf.push_str(&name);
             } else {
                 flush(&mut buf, &mut out);
                 out.push(("c", name));
             }
-        } else if let Some(ch) = glyph(c) {
-            buf.push(ch);
         } else if c & 0x8000 != 0 {
             flush(&mut buf, &mut out);
             out.push(("g", format!("cell {:#x}", c & 0x7FFF)));
@@ -275,9 +349,9 @@ pub fn tokens(codes: &[u16]) -> Vec<Token> {
 
 /// The readable text alone: glyphs, spaces and line breaks; control words
 /// in angle brackets so nothing is silently lost.
-pub fn plain(codes: &[u16]) -> String {
+pub fn plain(codes: &[u16], script: Script) -> String {
     let mut s = String::new();
-    for (k, t) in tokens(codes) {
+    for (k, t) in tokens(codes, script) {
         if k == "t" {
             s.push_str(&t);
         } else {
@@ -289,14 +363,14 @@ pub fn plain(codes: &[u16]) -> String {
     s
 }
 
-pub fn strings(data: &[u8]) -> Result<Vec<TextString>> {
+pub fn strings(data: &[u8], script: Script) -> Result<Vec<TextString>> {
     Ok(codes_of(data)?
         .iter()
         .enumerate()
         .map(|(n, c)| TextString {
             n,
-            text: plain(c),
-            tokens: tokens(c),
+            text: plain(c, script),
+            tokens: tokens(c, script),
             codes: c.len(),
         })
         .collect())
@@ -331,19 +405,15 @@ fn word_of(tag: &str) -> Option<u16> {
 
 /// A string as text to edit: like `plain`, but every word can be told apart, so `encode`
 /// gives the same words back.
-pub fn editable(codes: &[u16]) -> String {
+pub fn editable(codes: &[u16], script: Script) -> String {
     let mut s = String::new();
     for &c in codes {
-        match c {
-            0x4001 => s.push('\n'),
-            0x4002 => s.push(' '),
-            _ => match glyph(c).filter(|&ch| ch != '<') {
-                Some(ch) => s.push(ch),
-                None => {
-                    let tag = if c == 0x1B { "lt".into() } else { tag_of(c) };
-                    let _ = write!(s, "<{tag}>");
-                }
-            },
+        match script.show(c).filter(|&ch| ch != '<') {
+            Some(ch) => s.push(ch),
+            None => {
+                let tag = if c == 0x1B { "lt".into() } else { tag_of(c) };
+                let _ = write!(s, "<{tag}>");
+            }
         }
     }
     s
@@ -351,7 +421,7 @@ pub fn editable(codes: &[u16]) -> String {
 
 /// The words of an edited string, without the end word. The inverse of `editable`.
 /// An error says what the game can't show, in words for the person who typed it.
-pub fn encode(s: &str) -> Result<Vec<u16>> {
+pub fn encode(s: &str, script: Script) -> Result<Vec<u16>> {
     let mut out = Vec::new();
     let mut rest = s;
     while let Some(ch) = rest.chars().next() {
@@ -376,18 +446,10 @@ pub fn encode(s: &str) -> Result<Vec<u16>> {
             continue;
         }
         rest = &rest[ch.len_utf8()..];
-        // the quotes phones and word processors type
-        let ch = match ch {
-            '\u{2018}' | '\u{2019}' => '\'',
-            '\u{201C}' | '\u{201D}' => '"',
-            c => c,
-        };
         match ch {
-            '\n' => out.push(0x4001),
             '\r' => {}
-            ' ' => out.push(0x4002),
             '\t' => return edit_error("the game's font has no tab"),
-            c => match code_of(c) {
+            c => match script.word(c) {
                 Some(w) => out.push(w),
                 None => return edit_error(format!("the game's font has no {c}")),
             },
@@ -400,13 +462,19 @@ pub fn encode(s: &str) -> Result<Vec<u16>> {
 pub fn engine_strings(strings: &[Vec<u16>]) -> &'static [usize] {
     if is_bank0(strings) {
         &[1, 2, 5, 6, 7]
+    } else if is_japanese_bank0(strings) {
+        &[1, 2, 4, 5]
     } else {
         &[]
     }
 }
 
 /// The table with some strings rewritten. The other strings keep their bytes.
-pub fn with_strings(data: &[u8], changes: &BTreeMap<usize, String>) -> Result<Vec<u8>> {
+pub fn with_strings(
+    data: &[u8],
+    changes: &BTreeMap<usize, String>,
+    script: Script,
+) -> Result<Vec<u8>> {
     if !is_table(data) {
         return edit_error("this file is not a text table");
     }
@@ -430,7 +498,7 @@ pub fn with_strings(data: &[u8], changes: &BTreeMap<usize, String>) -> Result<Ve
         let end = offs.get(i + 1).map_or(data.len(), |&e| e as usize);
         match changes.get(&i) {
             Some(s) => {
-                let new = encode(s).or_else(|e| edit_error(format!("string {i}: {e}")))?;
+                let new = encode(s, script).or_else(|e| edit_error(format!("string {i}: {e}")))?;
                 for w in new.iter().chain(&[0x4000]) {
                     body.extend(w.to_be_bytes());
                 }
@@ -446,16 +514,17 @@ pub fn with_strings(data: &[u8], changes: &BTreeMap<usize, String>) -> Result<Ve
 }
 
 /// The table as numbered lines for a .txt export (line breaks shown as |).
-pub fn as_text(data: &[u8]) -> Result<String> {
+pub fn as_text(data: &[u8], script: Script) -> Result<String> {
     let mut out = String::new();
     for (i, c) in codes_of(data)?.iter().enumerate() {
-        let _ = writeln!(out, "{i}\t{}", plain(c).replace('\n', "|"));
+        let _ = writeln!(out, "{i}\t{}", plain(c, script).replace('\n', "|"));
     }
     Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::Script::{Japanese, Latin};
     use super::*;
 
     fn enc(s: &str) -> Vec<u16> {
@@ -502,7 +571,7 @@ mod tests {
         mario.extend([0x4005, 0x80BD, 0x402E, 0x4043, 0x404C, 0x4000]);
         let data = table(&[enc("Hit 5 home runs!"), mario, vec![0x4000]]);
         assert!(is_table(&data));
-        let s = strings(&data).unwrap();
+        let s = strings(&data, Latin).unwrap();
         assert_eq!(s[0].text, "Hit 5 home runs!");
         assert_eq!(
             s[1].text,
@@ -511,7 +580,7 @@ mod tests {
         assert_eq!(s[1].tokens[0], ("c", "grid font".to_string()));
         assert_eq!(s[2].text, "");
         assert_eq!(
-            as_text(&data).unwrap().lines().next().unwrap(),
+            as_text(&data, Latin).unwrap().lines().next().unwrap(),
             "0\tHit 5 home runs!"
         );
     }
@@ -521,16 +590,57 @@ mod tests {
         let words: Vec<u16> = (0..=0xFFFF)
             .filter(|w| w & 0x4000 == 0 || w & 0x3FFF != 0)
             .collect();
-        assert_eq!(encode(&editable(&words)).unwrap(), words);
+        assert_eq!(encode(&editable(&words, Latin), Latin).unwrap(), words);
         assert_eq!(
-            encode("<red>Hi</colour>\n<A>\u{2019}s <lt>3").unwrap(),
+            encode("<red>Hi</colour>\n<A>\u{2019}s <lt>3", Latin).unwrap(),
             [0x4008, 0x27, 0x46, 0x4005, 0x4001, 0x402E, 6, 0x50, 0x4002, 0x1B, 0x12]
         );
         for bad in [
             "a_b", "é", "\t", "<nope>", "<red", "<4000>", "<end>", "<c000>",
         ] {
-            assert!(encode(bad).is_err(), "{bad:?}");
+            assert!(encode(bad, Latin).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn japanese_text_comes_back_too() {
+        let words: Vec<u16> = (0..=0xFFFF)
+            .filter(|w| w & 0x4000 == 0 || w & 0x3FFF != 0)
+            .collect();
+        let shown = editable(&words, Japanese);
+        assert_eq!(encode(&shown, Japanese).unwrap(), words);
+        // full-width characters are cells, plain ones the half-width letters
+        assert_eq!(
+            encode("Ａあア塁\u{3000}Aa･ <A>\n〜", Japanese).unwrap(),
+            [
+                0x8056, 0x808B, 0x80DC, 0x8195, 0x4003, 0x20, 0x3A, 0x59, 0x4002, 0x402E, 0x4001,
+                0x8039
+            ]
+        );
+        assert_eq!(plain(&[0x808B, 0x4008, 0x8195], Japanese), "あ<red>塁");
+        for bad in ["龍", "é", "[", "<grid"] {
+            assert!(encode(bad, Japanese).is_err(), "{bad:?}");
+        }
+        let mut chars: Vec<char> = CELLS.chars().collect();
+        assert_eq!(chars.len(), 0x196 - 0x2F);
+        chars.sort();
+        chars.dedup();
+        assert_eq!(chars.len(), 0x196 - 0x2F, "a character is there twice");
+    }
+
+    #[test]
+    fn knows_the_japanese_engine_strings() {
+        let bank: Vec<Vec<u16>> = vec![
+            vec![0x4001],
+            (0..11).map(|i| 0x804C + i).collect(),
+            vec![0x0F],
+            vec![0x8056],
+            vec![0x802F],
+            vec![0x808A],
+        ];
+        assert!(is_japanese_bank0(&bank) && !is_bank0(&bank));
+        assert_eq!(engine_strings(&bank), [1, 2, 4, 5]);
+        assert!(!is_japanese_bank0(&bank[..5]));
     }
 
     #[test]
@@ -538,19 +648,23 @@ mod tests {
         let mut data = table(&[enc("One"), enc("Two"), enc("Three")]);
         data.extend([0, 0]); // padding after the last string
         let same = BTreeMap::from([(0, "One".to_string()), (2, "Three".to_string())]);
-        assert_eq!(with_strings(&data, &same).unwrap(), data);
-        assert_eq!(with_strings(&data, &BTreeMap::new()).unwrap(), data);
+        assert_eq!(with_strings(&data, &same, Latin).unwrap(), data);
+        assert_eq!(with_strings(&data, &BTreeMap::new(), Latin).unwrap(), data);
 
-        let new = with_strings(&data, &BTreeMap::from([(1, "Longer <A>".into())])).unwrap();
+        let new = with_strings(&data, &BTreeMap::from([(1, "Longer <A>".into())]), Latin).unwrap();
         assert!(is_table(&new));
-        let texts: Vec<String> = strings(&new).unwrap().into_iter().map(|s| s.text).collect();
+        let texts: Vec<String> = strings(&new, Latin)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.text)
+            .collect();
         assert_eq!(texts, ["One", "Longer <A>", "Three"]);
         assert_eq!(&new[..4], &data[..4]);
-        let empty = with_strings(&new, &BTreeMap::from([(1, String::new())])).unwrap();
+        let empty = with_strings(&new, &BTreeMap::from([(1, String::new())]), Latin).unwrap();
         assert_eq!(codes_of(&empty).unwrap()[1], Vec::<u16>::new());
 
-        assert!(with_strings(&data, &BTreeMap::from([(3, "x".into())])).is_err());
-        let err = with_strings(&data, &BTreeMap::from([(1, "é".into())])).unwrap_err();
+        assert!(with_strings(&data, &BTreeMap::from([(3, "x".into())]), Latin).is_err());
+        let err = with_strings(&data, &BTreeMap::from([(1, "é".into())]), Latin).unwrap_err();
         assert_eq!(err.to_string(), "string 1: the game's font has no é");
     }
 

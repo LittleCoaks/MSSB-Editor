@@ -3,7 +3,7 @@
 //! What *Build* means depends on the game that is open (see [`Game`]):
 //!
 //! - a decomp folder (a project) is compiled by its own build and packed by
-//!   [`crate::decomp`], which writes `build/GYQE01/mssb.iso`. A folder with a
+//!   [`crate::decomp`], which writes `build/<ID>/mssb.iso`. A folder with a
 //!   `build.py` of its own does all of that itself, and the editor runs it.
 //! - a disc (an image or an extracted folder) has no build yet.
 //!
@@ -30,20 +30,23 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::config;
+use crate::decomp::{has_own_build, Release};
 use crate::game::Game;
 
-/// Where a decomp folder's build puts its ISO, relative to the root: the usual place,
-/// then the one older build scripts use.
-const PROJECT_ISOS: [&str; 2] = ["build/GYQE01/mssb.iso", "build/mssb-mod.iso"];
+/// Where a folder with a build of its own can put its ISO instead, relative to the root.
+const OWN_ISO: &str = "build/mssb-mod.iso";
 
-/// The built ISO of the decomp folder at `root`: the newest when there are two, or the
-/// place it belongs when there is none.
-fn project_iso(root: &Path) -> PathBuf {
-    let built = PROJECT_ISOS.iter().map(|p| root.join(p));
-    let newest = built
+/// The ISO built from the decomp folder at `root` as `release`: the newest when there are
+/// two, or the place it belongs when there is none.
+fn project_iso(root: &Path, release: &Release) -> PathBuf {
+    let usual = root.join("build").join(release.key).join("mssb.iso");
+    let own = has_own_build(root).then(|| root.join(OWN_ISO));
+    let newest = [Some(usual.clone()), own]
+        .into_iter()
+        .flatten()
         .filter(|p| p.is_file())
         .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok());
-    newest.unwrap_or_else(|| root.join(PROJECT_ISOS[0]))
+    newest.unwrap_or(usual)
 }
 
 /// What a build job keeps of its output (used by the UI's log).
@@ -250,7 +253,7 @@ pub fn play_target(game: &Game) -> Result<PathBuf> {
         let Some(root) = game.project_root() else {
             bail!("this decomp folder has no folder");
         };
-        let iso = project_iso(root);
+        let iso = project_iso(root, game.release);
         if !iso.is_file() {
             bail!("this decomp folder hasn't been built yet: press Build first");
         }
@@ -391,8 +394,8 @@ pub fn build_project(game: &Game, mut log: impl FnMut(&str)) -> Result<Built> {
     let Some(root) = game.project_root() else {
         bail!("this decomp folder has no folder");
     };
-    if !crate::decomp::has_own_build(root) {
-        return crate::decomp::build(root, &mut log);
+    if !has_own_build(root) {
+        return crate::decomp::build(root, game.release, &mut log);
     }
     let py = python_command()?;
     let mut command = Command::new(&py.program);
@@ -401,7 +404,7 @@ pub fn build_project(game: &Game, mut log: impl FnMut(&str)) -> Result<Built> {
     if code != 0 {
         bail!("the build failed (exit code {code}); its output says why");
     }
-    let iso = project_iso(root);
+    let iso = project_iso(root, game.release);
     let size = fs::metadata(&iso)
         .ok()
         .filter(|m| m.is_file())
@@ -482,6 +485,7 @@ mod tests {
             sys_dir: None,
             problem: String::new(),
             version: None,
+            release: &crate::decomp::RELEASES[0],
         }
     }
 
@@ -502,6 +506,7 @@ mod tests {
             sys_dir: None,
             problem: String::new(),
             version: None,
+            release: &crate::decomp::RELEASES[0],
         }
     }
 
@@ -524,8 +529,10 @@ mod tests {
         assert!(err.contains("Build first"), "{err}");
 
         // the newest of the two places a build can put it
-        let [new, old] = PROJECT_ISOS.map(|p| g.project_root().unwrap().join(p));
+        let [new, old] =
+            ["build/GYQE01/mssb.iso", OWN_ISO].map(|p| g.project_root().unwrap().join(p));
         fs::create_dir_all(new.parent().unwrap()).unwrap();
+        fs::write(base.join("decomp").join("build.py"), "").unwrap();
         fs::write(&old, b"GYQE01").unwrap();
         assert_eq!(play_target(&g).unwrap(), old);
         let written = |p: &Path, secs| {
@@ -554,6 +561,7 @@ mod tests {
             sys_dir: Some(dump.join("sys")),
             problem: String::new(),
             version: None,
+            release: &crate::decomp::RELEASES[0],
         };
         assert_eq!(play_target(&g).unwrap(), dump.join("sys").join("main.dol"));
         let _ = fs::remove_dir_all(&base);
@@ -570,6 +578,7 @@ mod tests {
             sys_dir: Some(base.join("sys")),
             problem: String::new(),
             version: None,
+            release: &crate::decomp::RELEASES[0],
         };
         let err = play_target(&g).unwrap_err().to_string();
         assert!(err.contains("Dolphin can't start this folder"), "{err}");
@@ -656,7 +665,10 @@ mod tests {
         let built = build_project(&g, |l| lines.push(l.to_string())).unwrap();
         assert_eq!(lines, vec!["[1/2] compiling".to_string()]);
         assert_eq!(built.size, Some(8));
-        assert_eq!(built.iso, g.project_root().unwrap().join(PROJECT_ISOS[0]));
+        assert_eq!(
+            built.iso,
+            g.project_root().unwrap().join("build/GYQE01/mssb.iso")
+        );
         let _ = fs::remove_dir_all(&base);
     }
 

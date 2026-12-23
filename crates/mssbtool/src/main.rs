@@ -78,15 +78,22 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum DecompCmd {
-    /// Put the files the build needs in orig/ and the assets in assets/. Edited assets are kept.
+    /// Put the files the build needs in orig/ and the assets in assets/ (assets_GYQJ01/ for the
+    /// Japanese release). Edited assets are kept.
     Extract {
+        /// The release to work on: GYQE01 (American) or GYQJ01 (Japanese)
+        #[arg(long, default_value = "GYQE01", value_name = "ID")]
+        version: String,
         /// The decomp folder
         folder: PathBuf,
         /// Your disc image, or an extracted folder
         disc: PathBuf,
     },
-    /// Compile the code and write build/GYQE01/mssb.iso with it and the edited assets.
+    /// Compile the code and write build/<ID>/mssb.iso with it and the edited assets.
     Build {
+        /// The release to work on: GYQE01 (American) or GYQJ01 (Japanese)
+        #[arg(long, default_value = "GYQE01", value_name = "ID")]
+        version: String,
         /// The decomp folder
         folder: PathBuf,
     },
@@ -191,12 +198,15 @@ fn main() -> Result<()> {
             hashes,
             out,
         }) => assets::pack(&disc, &manifest, &dir, &hashes, &out),
-        Cmd::Decomp(DecompCmd::Extract { folder, disc }) => {
-            decomp::extract(&folder, &disc, &mut |l| println!("{l}"))
-        }
-        Cmd::Decomp(DecompCmd::Build { folder }) => {
-            decomp::build(&folder, &mut |l| println!("{l}")).map(|_| ())
-        }
+        Cmd::Decomp(DecompCmd::Extract {
+            version,
+            folder,
+            disc,
+        }) => decomp::release(&version)
+            .and_then(|r| decomp::extract(&folder, r, &disc, &mut |l| println!("{l}"))),
+        Cmd::Decomp(DecompCmd::Build { version, folder }) => decomp::release(&version)
+            .and_then(|r| decomp::build(&folder, r, &mut |l| println!("{l}")))
+            .map(|_| ()),
         Cmd::Editor(cmd) => editor::run(cmd),
     }
 }

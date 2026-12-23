@@ -10,9 +10,11 @@ config.json
 # indexes built for other versions of the game on this machine
 /index/*.json
 !/index/GYQE01.json
+!/index/GYQJ01.json
 !/index/known_names.json
 !/index/editor_names.json
 !/index/symbol_names.json
 !/index/source_GYQE01.json
+!/index/source_GYQJ01.json
 /target/
 crates/mssb-editor/gen/

@@ -180,7 +180,7 @@ fn text_hash(data: &[u8]) -> String {
     p.list(codes.len());
     for c in &codes {
         p.list(2);
-        p.str(&text::plain(c));
+        p.str(&text::plain(c, text::Script::Latin));
         p.list(c.len());
         for &x in c.iter() {
             p.int(i64::from(x));

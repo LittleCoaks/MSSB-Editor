@@ -21,6 +21,7 @@ use anyhow::{bail, Result};
 use sha1::{Digest, Sha1};
 
 use crate::config;
+use crate::decomp;
 use crate::formats::{FileInfo, Texture};
 use crate::game::Game;
 use crate::gx;
@@ -54,13 +55,18 @@ pub trait ThumbStore {
     fn forget_memory(&self, e: &Self::Entry);
 }
 
-/// The 12-hex-digit key of a game: the first six bytes of SHA-1 of its setting path.
+/// The 12-hex-digit key of a game: the first six bytes of SHA-1 of its setting path, and the
+/// release for a decomp folder that isn't open as the American one.
 pub fn game_key(game: &Game) -> String {
-    let setting = game
+    let mut setting = game
         .setting
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "None".to_string());
+    if game.project() && game.release != &decomp::RELEASES[0] {
+        setting.push('\0');
+        setting.push_str(game.release.key);
+    }
     Sha1::digest(setting.as_bytes())
         .iter()
         .take(6)

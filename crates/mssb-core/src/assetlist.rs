@@ -6,13 +6,12 @@
 //! such as `stadium/mario_stadium.dat` or `aram/char/mario/model.dat`, and the C
 //! source refers to the file by a macro made from that path. A decomp folder extracts
 //! the files into an `assets/` folder under the same paths. The editor ships a
-//! copy (`index/assets_GYQE01.txt`; refresh it with `python
-//! tools/update_asset_list.py`) and shows the same tree.
+//! copy for each release a decomp folder can be opened as (`index/assets_<ID>.txt`; refresh
+//! them with `mssbtool editor update-asset-list`) and shows the same tree.
 //!
 //! Each line: `path offset disc_size flags_size lookback repeat slot rel
-//! [original]`, numbers in hex where prefixed 0x. Only the American build
-//! (GYQE01) has a list; the other builds borrow its names through
-//! `names.asset_paths`.
+//! [original]`, numbers in hex where prefixed 0x. A build without a list borrows the
+//! American one's names through `names::asset_paths`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -22,7 +21,7 @@ use anyhow::{anyhow, Context, Result};
 
 use crate::config::index_dir;
 
-/// The build the shipped list belongs to.
+/// The build whose names the ones without a list borrow.
 pub const LIST_VERSION: &str = "GYQE01";
 
 /// One line of the list: a file ZZZZ.dat holds, with its record.

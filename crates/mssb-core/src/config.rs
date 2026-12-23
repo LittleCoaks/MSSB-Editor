@@ -37,6 +37,8 @@ pub const CONFIG_FILE: &str = "config.json";
 pub const KEY_GAME: &str = "game";
 /// The config key for the extracted folder paired with an image.
 pub const KEY_FILES: &str = "files";
+/// The release each decomp folder is open as: `{folder: ID}`.
+pub const KEY_RELEASES: &str = "releases";
 
 /// The file that marks a folder as the shipped data folder.
 const INDEX_MARKER: &str = "index/GYQE01.json";
@@ -278,6 +280,22 @@ pub fn set_game_setting(cfg: &mut Map<String, Value>, game: &Path, files: Option
         None => {
             cfg.remove(KEY_FILES);
         }
+    }
+}
+
+/// The release the decomp folder was last open as.
+pub fn release_setting<'a>(cfg: &'a Map<String, Value>, folder: &Path) -> Option<&'a str> {
+    let all = cfg.get(KEY_RELEASES)?.as_object()?;
+    all.get(folder.to_string_lossy().as_ref())?.as_str()
+}
+
+pub fn set_release_setting(cfg: &mut Map<String, Value>, folder: &Path, key: &str) {
+    let all = cfg.entry(KEY_RELEASES).or_insert_with(|| Map::new().into());
+    if !all.is_object() {
+        *all = Map::new().into();
+    }
+    if let Some(m) = all.as_object_mut() {
+        m.insert(folder.to_string_lossy().into_owned(), key.into());
     }
 }
 

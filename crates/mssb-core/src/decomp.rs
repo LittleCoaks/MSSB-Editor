@@ -5,8 +5,12 @@
 //! ([`extract`]), runs that build and packs the ISO ([`build`]). A decomp folder
 //! with a `build.py` of its own does both itself, and `playtest` runs that.
 //!
-//! Everything written here is in folders mssb-dtk's git ignores: `orig/`,
-//! `assets/` and `build/`.
+//! One copy can build several releases of the game ([`RELEASES`]). Each keeps its own
+//! files: `orig/<ID>`, `build/<ID>`, and `assets/` for the American release or
+//! `assets_<ID>/` for another.
+//!
+//! Everything written here is in folders mssb-dtk's git ignores: `orig/`, the assets
+//! folders and `build/`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,12 +21,74 @@ use anyhow::{bail, Context, Result};
 use sha1::{Digest, Sha1};
 
 use crate::assets::ArchiveReader;
-use crate::game::GAME_ID;
 use crate::playtest::{find_on_path, python_command, run_logged, Built};
-use crate::{assets, builddisc, disc, modtoml, pack};
+use crate::{assets, builddisc, cver, disc, modtoml, pack};
 
-/// The SHA-1 of the unmodified disc's assets, as [`assets_sha1`] works it out.
-const ASSETS_SHA1: &str = "375f4a05af4f6e035f8628184a2a376e6addf45b";
+/// A release of the game that a decomp folder can be opened as.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Release {
+    /// Its game ID, which is also its name in mssb-dtk.
+    pub key: &'static str,
+    /// "American".
+    pub word: &'static str,
+    /// The SHA-1 of the unmodified disc's assets, as [`assets_sha1`] works it out.
+    assets_sha1: &'static str,
+}
+
+/// The releases the editor can build, the usual one first.
+pub static RELEASES: [Release; 2] = [
+    Release {
+        key: "GYQE01",
+        word: "American",
+        assets_sha1: "375f4a05af4f6e035f8628184a2a376e6addf45b",
+    },
+    Release {
+        key: "GYQJ01",
+        word: "Japanese",
+        assets_sha1: "2f0b97bc298b817613c6df0f3a1727981b7c95d4",
+    },
+];
+
+/// The release with this ID.
+pub fn release(key: &str) -> Result<&'static Release> {
+    RELEASES.iter().find(|r| r.key == key).with_context(|| {
+        let known: Vec<_> = RELEASES.iter().map(|r| r.key).collect();
+        format!(
+            "{key} can't be built from here: choose {}",
+            known.join(" or ")
+        )
+    })
+}
+
+/// The releases the folder at `root` has what it takes to build.
+pub fn releases(root: &Path) -> Vec<&'static Release> {
+    // a build.py of the folder's own makes one ISO, the American release's
+    let n = if has_own_build(root) {
+        1
+    } else {
+        RELEASES.len()
+    };
+    let config = root.join("config");
+    RELEASES[..n]
+        .iter()
+        .filter(|r| config.join(r.key).join("assets.txt").is_file())
+        .collect()
+}
+
+/// Whether the release's disc has been extracted into the folder.
+pub fn extracted(root: &Path, r: &Release) -> bool {
+    let hashes = root.join("orig").join(r.key).join("assets.sha1");
+    hashes.is_file() && root.join(assets_dir(r)).is_dir()
+}
+
+/// The folder a release's assets are in.
+pub fn assets_dir(r: &Release) -> String {
+    if r.key == RELEASES[0].key {
+        "assets".to_string()
+    } else {
+        format!("assets_{}", r.key)
+    }
+}
 
 const RELS: [&str; 3] = ["menus", "game", "debug"];
 
@@ -43,16 +109,16 @@ struct Paths {
 }
 
 impl Paths {
-    fn new(root: &Path) -> Paths {
-        let config = root.join("config").join(GAME_ID);
-        let orig = root.join("orig").join(GAME_ID);
+    fn new(root: &Path, r: &Release) -> Paths {
+        let config = root.join("config").join(r.key);
+        let orig = root.join("orig").join(r.key);
         Paths {
             manifest: config.join("assets.txt"),
             sha1s: config.join("build.sha1"),
-            assets: root.join("assets"),
+            assets: root.join(assets_dir(r)),
             asset_hashes: orig.join("assets.sha1"),
             disc_path: orig.join("disc_path.txt"),
-            out: root.join("build").join(GAME_ID),
+            out: root.join("build").join(r.key),
             orig,
         }
     }
@@ -136,11 +202,11 @@ fn assets_sha1(image: &Path) -> Result<String> {
     Ok(sha.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Puts the game's files into the decomp folder at `root`: what the build reads
-/// in `orig/`, and the assets in `assets/`. Files already changed in `assets/`
-/// are kept. The disc has to be an unmodified copy of the version the folder builds.
-pub fn extract(root: &Path, image: &Path, log: &mut dyn FnMut(&str)) -> Result<()> {
-    let p = Paths::new(root);
+/// Puts a release's files into the decomp folder at `root`: what the build reads
+/// in `orig/`, and the assets in its assets folder. Files already changed there
+/// are kept. The disc has to be an unmodified copy of that release.
+pub fn extract(root: &Path, r: &Release, image: &Path, log: &mut dyn FnMut(&str)) -> Result<()> {
+    let p = Paths::new(root, r);
     let want = p.original_sha1s()?;
     if !image.exists() {
         bail!("{} does not exist", image.display());
@@ -155,25 +221,30 @@ pub fn extract(root: &Path, image: &Path, log: &mut dyn FnMut(&str)) -> Result<(
     let copied = (|| {
         disc::extract(&image, &scratch, true)
             .with_context(|| format!("{} is not a copy of the game", image.display()))?;
+        let not_it = |why: &str| {
+            anyhow::anyhow!(
+                "{} is not an unmodified copy of the {} release ({}): {why}",
+                image.display(),
+                r.word,
+                r.key
+            )
+        };
+        let boot = fs::read(scratch.join("sys/boot.bin"))?;
+        let id = String::from_utf8_lossy(boot.get(..6).unwrap_or_default()).into_owned();
+        if let Some(b) = cver::build(&id).filter(|b| b.key != r.key) {
+            return Err(not_it(&format!("it is the {} release ({id})", b.word)));
+        }
         for (name, sha) in &want {
             let f = scratch.join(place_on_disc(name));
             if sha1_of(&f)? != *sha {
-                bail!(
-                    "{} is not an unmodified copy of the American release ({GAME_ID}): \
-                     its {name} is different",
-                    image.display()
-                );
+                return Err(not_it(&format!("its {name} is different")));
             }
         }
         log("Checking the assets");
         // what is extracted is what Restore goes back to, so it has to be the original
         let sha = assets_sha1(&image)?;
-        if sha != ASSETS_SHA1 {
-            bail!(
-                "{} is not an unmodified copy of the American release ({GAME_ID}): \
-                 its assets are different ({sha})",
-                image.display()
-            );
+        if sha != r.assets_sha1 {
+            return Err(not_it(&format!("its assets are different ({sha})")));
         }
         disc::copy_tree(&scratch, &p.orig)
     })();
@@ -202,12 +273,12 @@ fn ninja_command(python: &dyn Fn() -> Command) -> Result<Command> {
     Ok(c)
 }
 
-/// Compiles the code in `root`, packs it with the changed assets, and writes the ISO.
-pub fn build(root: &Path, log: &mut dyn FnMut(&str)) -> Result<Built> {
-    let p = Paths::new(root);
+/// Compiles a release's code in `root`, packs it with the changed assets, and writes the ISO.
+pub fn build(root: &Path, r: &Release, log: &mut dyn FnMut(&str)) -> Result<Built> {
+    let p = Paths::new(root, r);
     let want = p.original_sha1s()?;
     let image = p.disc()?;
-    let header = modtoml::read(root, GAME_ID)?;
+    let header = modtoml::read(root, r.key)?;
     let configure =
         fs::read_to_string(root.join("configure.py")).context("reading configure.py")?;
     if !configure.contains("--build-file") {
@@ -225,9 +296,9 @@ pub fn build(root: &Path, log: &mut dyn FnMut(&str)) -> Result<Built> {
 
     // A ninja file of its own, so a plain `ninja` still checks the build
     // against the original. configure.py runs every time: it finds new files.
-    let ninja_file = format!("build/{GAME_ID}/mod.ninja");
+    let ninja_file = format!("build/{}/mod.ninja", r.key);
     let mut c = python();
-    c.args(["configure.py", "--version", GAME_ID, "--non-matching"]);
+    c.args(["configure.py", "--version", r.key, "--non-matching"]);
     c.args(["--build-file", &ninja_file]);
     let code = run_logged(c, log)?;
     if code != 0 {
@@ -282,6 +353,13 @@ pub fn build(root: &Path, log: &mut dyn FnMut(&str)) -> Result<Built> {
         Some(h) => format!("Writing the ISO with the game ID {}", h.game_id),
         None => "Writing the ISO".to_string(),
     });
+    if header.is_none() && r != &RELEASES[0] && root.join(modtoml::FILE).is_file() {
+        log(&format!(
+            "{} has no game ID for this release in a [{}] table, so the ISO keeps the original one.",
+            modtoml::FILE,
+            r.key
+        ));
+    }
     let iso = p.out.join("mssb.iso");
     // renamed when it is whole, so a failed build leaves the last ISO
     let tmp = p.out.join("mssb.tmp.iso");
@@ -327,6 +405,8 @@ pub fn build(root: &Path, log: &mut dyn FnMut(&str)) -> Result<Built> {
 mod tests {
     use super::*;
 
+    const GAME_ID: &str = RELEASES[0].key;
+
     fn folder(name: &str) -> PathBuf {
         let root =
             std::env::temp_dir().join(format!("mssb-decomp-test-{}-{name}", std::process::id()));
@@ -352,7 +432,7 @@ mod tests {
         let root = folder("wrong");
         let bad = root.join("not-a-disc.iso");
         fs::write(&bad, b"nothing").unwrap();
-        assert!(extract(&root, &bad, &mut |_| {}).is_err());
+        assert!(extract(&root, &RELEASES[0], &bad, &mut |_| {}).is_err());
         assert!(!root.join("orig").exists());
         assert!(!root.join("assets").exists());
         assert!(!root.join("build").join(GAME_ID).join("disc").exists());
@@ -362,7 +442,7 @@ mod tests {
     #[test]
     fn building_says_what_is_missing() {
         let root = folder("missing");
-        let err = |r: &Path| build(r, &mut |_| {}).unwrap_err().to_string();
+        let err = |p: &Path| build(p, &RELEASES[0], &mut |_| {}).unwrap_err().to_string();
         assert!(err(&root).contains("choose your disc image"));
         let orig = root.join("orig").join(GAME_ID);
         fs::create_dir_all(&orig).unwrap();
@@ -371,7 +451,7 @@ mod tests {
         fs::write(orig.join("gone.iso"), b"").unwrap();
         assert!(err(&root).contains("too old"));
         fs::write(root.join("mod.toml"), "game_id = \"mine\"\n").unwrap();
-        let e = format!("{:#}", build(&root, &mut |_| {}).unwrap_err());
+        let e = format!("{:#}", build(&root, &RELEASES[0], &mut |_| {}).unwrap_err());
         assert!(
             e.contains("mod.toml") && e.contains("six characters"),
             "{e}"
@@ -388,6 +468,41 @@ mod tests {
         // another game's decomp has a configure.py too
         fs::remove_file(root.join("config").join(GAME_ID).join("assets.txt")).unwrap();
         assert!(!Game::detect(Some(&root), None).project());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn each_release_has_files_of_its_own() {
+        use crate::game::Game;
+        let root = folder("releases");
+        let keys = |r: &Path| releases(r).iter().map(|r| r.key).collect::<Vec<_>>();
+        assert_eq!(keys(&root), ["GYQE01"]);
+        for v in ["GYQJ01", "GYQP01"] {
+            fs::create_dir_all(root.join("config").join(v)).unwrap();
+            fs::write(root.join("config").join(v).join("assets.txt"), "").unwrap();
+        }
+        assert_eq!(keys(&root), ["GYQE01", "GYQJ01"]);
+        assert!(release("GYQP01").is_err());
+
+        let jp = release("GYQJ01").unwrap();
+        let (a, b) = (Paths::new(&root, &RELEASES[0]), Paths::new(&root, jp));
+        assert_eq!(a.assets, root.join("assets"));
+        assert_eq!(b.assets, root.join("assets_GYQJ01"));
+        assert!(a.orig != b.orig && a.out != b.out && a.manifest != b.manifest);
+
+        fs::create_dir_all(&b.assets).unwrap();
+        fs::create_dir_all(&b.orig).unwrap();
+        fs::write(&b.asset_hashes, "").unwrap();
+        assert!(extracted(&root, jp) && !extracted(&root, &RELEASES[0]));
+        let g = Game::detect_as(Some(&root), None, Some("GYQJ01"));
+        assert_eq!(g.release.key, "GYQJ01");
+        assert_eq!(g.files_dir, Some(b.assets));
+        // a release the folder doesn't have falls back to the usual one
+        let g = Game::detect_as(Some(&root), None, Some("GYQP01"));
+        assert_eq!(g.release.key, "GYQE01");
+        // a folder with a build of its own makes the American release
+        fs::write(root.join("build.py"), "").unwrap();
+        assert_eq!(keys(&root), ["GYQE01"]);
         let _ = fs::remove_dir_all(&root);
     }
 }

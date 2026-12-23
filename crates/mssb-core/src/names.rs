@@ -26,7 +26,7 @@
 //! or index is an empty map, as in Python.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
@@ -35,7 +35,7 @@ use crate::catalog;
 use crate::chars;
 use crate::config;
 use crate::game::ARCHIVE_NAME;
-use crate::index::{load_index, Entry};
+use crate::index::{load_index, load_meta, Entry};
 use crate::layout;
 
 const ITEM_ROLES: [&str; 7] = [
@@ -286,20 +286,29 @@ pub fn editor_paths(entries: &[Entry]) -> BTreeMap<u64, String> {
     out
 }
 
-/// {editor name: mssb-dtk's name}, from the shipped American index, whose
-/// offsets are the list's. Empty when the list or the index is missing.
-fn list_names() -> Result<BTreeMap<String, String>> {
-    static CACHE: OnceLock<BTreeMap<String, String>> = OnceLock::new();
-    if let Some(v) = CACHE.get() {
+type ListNames = Arc<BTreeMap<String, String>>;
+
+/// {editor name: mssb-dtk's name} for the build being read, or the American one's when the
+/// build has no list. Empty when there is no list or index at all.
+fn list_names() -> Result<ListNames> {
+    static CACHE: Mutex<BTreeMap<String, ListNames>> = Mutex::new(BTreeMap::new());
+    let key = layout::current().key.clone();
+    if let Some(v) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return Ok(v.clone());
     }
-    let v = compute_list_names()?;
-    Ok(CACHE.get_or_init(|| v).clone())
+    let mut names = compute_list_names(&key)?;
+    if names.is_empty() {
+        names = compute_list_names(assetlist::LIST_VERSION)?;
+    }
+    let names = Arc::new(names);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(cache.entry(key).or_insert(names).clone())
 }
 
-fn compute_list_names() -> Result<BTreeMap<String, String>> {
-    let files = assetlist::by_offset(assetlist::LIST_VERSION)?;
-    let index = config::index_dir().join(format!("{}.json", assetlist::LIST_VERSION));
+/// From the shipped index of the build `key`, whose offsets are the list's.
+fn compute_list_names(key: &str) -> Result<BTreeMap<String, String>> {
+    let files = assetlist::by_offset(key)?;
+    let index = config::index_dir().join(format!("{key}.json"));
     if files.is_empty() || !index.exists() {
         return Ok(BTreeMap::new());
     }
@@ -311,9 +320,13 @@ fn compute_list_names() -> Result<BTreeMap<String, String>> {
             e.category = cat;
         }
     }
-    // the editor's names read the American tables
+    // the editor's names read the build's own tables
+    let own_tables = load_meta(&index)
+        .get("layout")
+        .and_then(|v| serde_json::from_value::<layout::Layout>(v.clone()).ok())
+        .unwrap_or_else(layout::Layout::us);
     let previous = layout::current();
-    layout::use_layout(&layout::Layout::us());
+    layout::use_layout(&own_tables);
     let own = editor_paths(&us);
     layout::use_layout(&previous);
     let mut out = BTreeMap::new();

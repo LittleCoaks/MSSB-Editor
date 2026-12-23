@@ -1,7 +1,7 @@
 //! Port of zzzzdat/project.py: editing a decomp folder, where edits are files in its assets/ folder.
 //!
 //! A decomp folder (the decomp's C source, rebuilt into an ISO) extracts the game's
-//! data from the user's disc into `assets/`: the files of ZZZZ.dat decompressed
+//! data from the user's disc into `assets/` (`assets_<ID>/` for another release): the files of ZZZZ.dat decompressed
 //! under mssb-dtk's names (`stadium/mario_stadium.dat`), and the disc's other
 //! files. Its build packs whatever differs from the original back into ZZZZ.dat
 //! and rewrites the records that point at it. So in a checkout the editor never
@@ -9,10 +9,10 @@
 //! contents to `assets/<path>`, and that is the whole edit. The next
 //! build puts it in the ISO.
 //!
-//! What the original is comes from the folder itself: `orig/GYQE01/assets.sha1`
+//! What the original is comes from the folder itself: `orig/<ID>/assets.sha1`
 //! holds the SHA-1 of every extracted file as it came off the disc. A file whose
 //! hash differs is modified. Before the first replacement of an untouched file
-//! the editor copies it to `orig/GYQE01/editor_backup/` (ignored by git, like
+//! the editor copies it to `orig/<ID>/editor_backup/` (ignored by git, like
 //! the rest of orig/), which is what *Restore* puts back.
 //!
 //! `editor_for` takes the game and the entry-id-to-path map (`names::asset_paths`
@@ -31,15 +31,15 @@ use sha1::{Digest, Sha1};
 
 use crate::assetlist::{self, ListedFile};
 use crate::edit::{Editor, ReplaceResult};
-use crate::game::{Game, GAME_ID};
+use crate::game::Game;
 use crate::index::Entry;
-use crate::{aram, lzss};
+use crate::{aram, decomp, lzss};
 
 /// The folder under `orig/<build>/` that holds the original copies.
 pub const BACKUP_DIRNAME: &str = "editor_backup";
 /// The game DMAs from ZZZZ.dat in 32-byte units; the build pads packed files so.
 const ALIGN: u64 = 32;
-const SAVED_NOTE: &str = "Saved to the decomp folder's assets/. Build puts it in the ISO.";
+const SAVED_NOTE: &str = "Saved to the decomp folder. Build puts it in the ISO.";
 
 /// What Python raises as `ProjectError`: a message for the user. It is an `EditError` in Python too.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +121,8 @@ pub struct ProjectReplace {
 pub struct Project {
     pub root: PathBuf,
     pub assets: PathBuf,
+    /// The assets folder's name.
+    pub folder: String,
     pub orig: PathBuf,
     pub backup_dir: PathBuf,
     pub paths: BTreeMap<u64, String>,
@@ -137,12 +139,14 @@ impl Project {
             Some(r) if game.project() => r.to_path_buf(),
             _ => return project_error("not a decomp folder"),
         };
-        let assets = root.join("assets");
-        let orig = root.join("orig").join(GAME_ID);
+        let release = game.release;
+        let folder = decomp::assets_dir(release);
+        let assets = root.join(&folder);
+        let orig = root.join("orig").join(release.key);
         let backup_dir = orig.join(BACKUP_DIRNAME);
         let original = load_hashes(&orig.join("assets.sha1"))?;
         // the checkout's own list: it is what its build packs by
-        let own = root.join("config").join(GAME_ID).join("assets.txt");
+        let own = root.join("config").join(release.key).join("assets.txt");
         let text =
             fs::read_to_string(&own).with_context(|| format!("reading {}", own.display()))?;
         let slots = assetlist::parse(&text)?
@@ -152,6 +156,7 @@ impl Project {
         Ok(Project {
             root,
             assets,
+            folder,
             orig,
             backup_dir,
             paths,
@@ -219,7 +224,7 @@ impl Project {
         e.size = data.len() as u64;
         Ok(ProjectReplace {
             ok: true,
-            path: format!("assets/{path}"),
+            path: format!("{}/{path}", self.folder),
             size: data.len() as u64,
             note: SAVED_NOTE.to_string(),
         })
@@ -238,8 +243,9 @@ impl Project {
         };
         if !kept {
             return project_error(format!(
-                "no original copy of {path} was kept. Delete assets/{path} and extract \
-                 your disc image into the decomp folder again"
+                "no original copy of {path} was kept. Delete {}/{path} and extract \
+                 your disc image into the decomp folder again",
+                self.folder
             ));
         }
         let tmp = tmp_beside(&dst);
@@ -341,7 +347,7 @@ fn load_hashes(p: &Path) -> Result<BTreeMap<String, String>> {
 
 /// What `editor_for` returns: the checkout's project, or the disc editor.
 pub enum Editing {
-    Project(Project),
+    Project(Box<Project>),
     Disc(Box<Editor>),
 }
 
@@ -384,7 +390,7 @@ impl Editing {
 /// (`names::asset_paths`); the disc editor does not use it.
 pub fn editor_for(game: &Game, paths: BTreeMap<u64, String>) -> Result<Editing> {
     if game.project() {
-        return Ok(Editing::Project(Project::new(game, paths)?));
+        return Ok(Editing::Project(Box::new(Project::new(game, paths)?)));
     }
     Ok(Editing::Disc(Box::new(Editor::new(game)?)))
 }
@@ -392,7 +398,7 @@ pub fn editor_for(game: &Game, paths: BTreeMap<u64, String>) -> Result<Editing> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::Game;
+    use crate::game::{Game, GAME_ID};
     use std::path::PathBuf;
 
     const STADIUM: &[u8] = b"stadiumstadiumstadiumstadiumstadiumstadiumstadiumstadium";

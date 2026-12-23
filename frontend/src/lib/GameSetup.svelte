@@ -92,6 +92,14 @@
     const p = await n.pick_iso()
     if (p) extractDisc(p)
   }
+  // which release a decomp folder is open as
+  let relMsg = $state('')
+  let relBusy = $state(false)
+  async function setRelease(key: string) {
+    relBusy = true; relMsg = ''
+    try { await api.setRelease(key); discJob = null; await app.refresh() } catch (e: any) { relMsg = e.message } finally { relBusy = false }
+  }
+  const release = $derived(g?.releases?.find(r => r.key === g.release))
   // the emulator Play starts
   let emu = $state<EmulatorState | null>(null)
   let emuPath = $state('')
@@ -149,7 +157,7 @@
           different version. Rebuild it to be sure of what is where.
           <button onclick={buildIndex}>Rebuild</button>
         </div>
-      {:else if g.version && g.version !== 'GYQE01'}
+      {:else if g.version && g.version !== 'GYQE01' && !g.project}
         <div class="dim">Index built {g.index_built} · community asset names are only known for the American disc.</div>
       {/if}
       {#if g.project}
@@ -189,9 +197,21 @@
     {:else}
       <div class="warn">{g?.problem || g?.error || 'No game selected yet.'}</div>
     {/if}
+    {#if g?.project && (g.releases?.length ?? 0) > 1}
+      <div class="disc">
+        <div class="row">
+          <span>Release</span>
+          {#each g.releases ?? [] as r}
+            <button class:primary={r.key === g.release} aria-pressed={r.key === g.release} disabled={relBusy || discJob?.state === 'running'} onclick={() => r.key !== g.release && setRelease(r.key)}>{r.word} ({r.key}){r.extracted ? '' : ' · needs its disc'}</button>
+          {/each}
+        </div>
+        <div class="dim" style="margin-top:6px">Each release has its own files and its own ISO. They share the C source, so a change there can reach both.</div>
+        {#if relMsg}<div class="warn">{relMsg}</div>{/if}
+      </div>
+    {/if}
     {#if g?.takes_disc}
       <div class="disc">
-        <div class="dim">{g.ok ? 'Extract the disc again, if the image moved or the folder was updated. Your edits are kept.' : 'It has to be an unmodified copy of the American release. This takes about 500 MB in the folder, and git ignores it.'}</div>
+        <div class="dim">{g.ok ? 'Extract the disc again, if the image moved or the folder was updated. Your edits are kept.' : `It has to be an unmodified copy of the ${release?.word ?? 'American'} release. This takes about 500 MB in the folder, and git ignores it.`}</div>
         <div class="row" style="margin-top:8px">
           <button class:primary={!g.ok} disabled={discJob?.state === 'running'} onclick={pickDisc}>Choose disc image…</button>
           <input type="text" bind:value={discPath} placeholder="…or paste its path" style="flex:1" onkeydown={e => e.key === 'Enter' && extractDisc(discPath)}>

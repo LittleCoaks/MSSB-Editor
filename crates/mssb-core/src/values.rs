@@ -21,17 +21,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::chars;
-use crate::ctable::{self, Cell};
+use crate::ctable::{self, Cell, Literal};
 use crate::ctext;
+use crate::cver;
+use crate::decomp;
 use crate::edit::{self, edit_error, Editor, Ref};
 use crate::game::Game;
 use crate::index::{self, Binary};
 use crate::layout::Layout;
 use crate::srcindex::{self, SourceIndex, Symbol, Use};
 use crate::stadiums;
-
-/// The only build whose data the source index describes.
-const VERSION: &str = "GYQE01";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
@@ -286,6 +285,9 @@ pub struct Table {
     pub locked: Vec<usize>,
     pub editable: bool,
     pub why_not: Option<String>,
+    /// The other releases that a change here changes too, and how many of the values they share.
+    pub shared: Vec<&'static str>,
+    pub shared_count: usize,
     pub by: Vec<Use>,
     pub by_total: usize,
 }
@@ -431,12 +433,20 @@ fn spec(sym: &Symbol) -> Option<Spec<'_>> {
     let curated = CURATED
         .iter()
         .find(|c| c.name == sym.name && c.module == sym.module);
-    let ty = curated
-        .and_then(|c| c.ty.as_deref())
-        .or(sym.ty.as_deref())?;
-    let mut dims = curated
-        .and_then(|c| c.dims.clone())
-        .unwrap_or_else(|| sym.dims.clone());
+    let ty = curated.and_then(|c| c.ty.as_deref());
+    let dims = curated.and_then(|c| c.dims.clone());
+    // the shape written by hand is the American table's; another release's can be smaller
+    shaped(sym, curated, ty, dims).or_else(|| shaped(sym, curated, None, None))
+}
+
+fn shaped<'a>(
+    sym: &'a Symbol,
+    curated: Option<&'static Curated>,
+    ty: Option<&'static str>,
+    dims: Option<Vec<usize>>,
+) -> Option<Spec<'a>> {
+    let ty: &'a str = ty.or(sym.ty.as_deref())?;
+    let mut dims = dims.unwrap_or_else(|| sym.dims.clone());
     let (kind, ty) = match (ty, dims.last()) {
         ("char", Some(&n)) if n > 0 => {
             dims.pop();
@@ -516,24 +526,25 @@ struct Source {
 }
 
 type Stamp = (Option<SystemTime>, u64);
-type SourceCache = HashMap<PathBuf, (Stamp, Arc<Source>)>;
+type SourceCache = HashMap<(PathBuf, i64), (Stamp, Arc<Source>)>;
 
 static SOURCES: LazyLock<Mutex<SourceCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn source(path: &Path) -> Result<Arc<Source>> {
+fn source(path: &Path, version: i64) -> Result<Arc<Source>> {
     let m = fs::metadata(path)?;
     let stamp = (m.modified().ok(), m.len());
     let mut cache = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((s, src)) = cache.get(path) {
+    let key = (path.to_path_buf(), version);
+    if let Some((s, src)) = cache.get(&key) {
         if *s == stamp {
             return Ok(src.clone());
         }
     }
     let src = Arc::new(Source {
         path: path.to_path_buf(),
-        text: ctable::Source::new(fs::read_to_string(path)?),
+        text: ctable::Source::new(fs::read_to_string(path)?, version),
     });
-    cache.insert(path.to_path_buf(), (stamp, src.clone()));
+    cache.insert(key, (stamp, src.clone()));
     Ok(src)
 }
 
@@ -544,12 +555,12 @@ struct Tree {
 }
 
 impl Tree {
-    fn open(root: &Path) -> Tree {
+    fn open(root: &Path, version: i64) -> Tree {
         let mut files = Vec::new();
         walk(&root.join("src"), &mut files);
         let mut by_name: HashMap<String, Vec<Arc<Source>>> = HashMap::new();
         // a file that isn't UTF-8 can't be edited safely, so its tables count as not there
-        for src in files.iter().filter_map(|f| source(f).ok()) {
+        for src in files.iter().filter_map(|f| source(f, version).ok()) {
             for name in src.text.names() {
                 by_name
                     .entry(name.to_string())
@@ -603,6 +614,8 @@ struct Cells {
     locked: Vec<usize>,
     /// Why none can.
     why_not: Option<String>,
+    /// How many of the elements each other release is built with too.
+    shared: BTreeMap<&'static str, usize>,
 }
 
 /// The game's tables of values.
@@ -619,15 +632,16 @@ pub struct Values<'a> {
 
 impl<'a> Values<'a> {
     pub fn open(game: &'a Game, layout: &'a Layout) -> Result<Values<'a>> {
-        let us = game.version.as_ref().is_some_and(|v| v.key == VERSION);
-        let ix = srcindex::load(VERSION)?;
+        // no index is an empty one
+        let key = game.version.as_ref().map_or("", |v| v.key.as_str());
+        let ix = srcindex::load(key)?;
         let mut out = Values {
             game,
             layout,
             bins: Vec::new(),
             tree: None,
             originals: BTreeMap::new(),
-            ok: us && !ix.symbols.is_empty(),
+            ok: !ix.symbols.is_empty(),
             ix,
         };
         if out.ok {
@@ -636,7 +650,10 @@ impl<'a> Values<'a> {
         }
         if out.ok {
             match game.project_root().filter(|_| game.project()) {
-                Some(root) => out.tree = Some(Tree::open(root)),
+                Some(root) => {
+                    let version = cver::build(key).map_or(0, |b| b.version);
+                    out.tree = Some(Tree::open(root, version));
+                }
                 None => out.originals = journal_values(game)?,
             }
         }
@@ -702,6 +719,7 @@ impl<'a> Values<'a> {
                 original,
                 locked: Vec::new(),
                 why_not,
+                shared: BTreeMap::new(),
             });
         };
         // the disc's executables hold the original; the source holds what will be built
@@ -710,6 +728,7 @@ impl<'a> Values<'a> {
             original: now,
             locked: Vec::new(),
             why_not: None,
+            shared: BTreeMap::new(),
         };
         let Some(src) = tree.find(s.sym) else {
             out.why_not = Some(
@@ -752,6 +771,11 @@ impl<'a> Values<'a> {
             return Ok(out);
         }
         for (i, c) in cells.iter().enumerate() {
+            if let Cell::Number(Literal { at, .. }) | Cell::Text(at, _) = c {
+                for word in src.text.shared(at.start) {
+                    *out.shared.entry(word).or_default() += 1;
+                }
+            }
             let mut b = vec![0; s.kind.size()];
             match (s.kind, c) {
                 (Kind::Num(n), Cell::Number(l)) => {
@@ -818,10 +842,24 @@ impl<'a> Values<'a> {
             .collect()
     }
 
+    /// Whether to say what a change does to the other releases: always in a folder open as
+    /// the Japanese one, and in one open as the American release when it has another's files.
+    fn tell_shared(&self) -> bool {
+        let Some(root) = self.game.project_root() else {
+            return false;
+        };
+        let here = self.game.release.key;
+        here != decomp::RELEASES[0].key
+            || decomp::RELEASES
+                .iter()
+                .any(|r| r.key != here && decomp::extracted(root, r))
+    }
+
     fn check(&self) -> Result<()> {
         if !self.ok {
             return edit_error(
-                "game values can only be shown for an American copy whose code is the original",
+                "game values can only be shown for an American or Japanese copy whose code is \
+                 the original",
             );
         }
         Ok(())
@@ -839,6 +877,11 @@ impl<'a> Values<'a> {
         };
         let (rows, cols) = s.labels();
         let c = s.curated;
+        let shared = if n.why_not.is_none() && self.tell_shared() {
+            n.shared
+        } else {
+            BTreeMap::new()
+        };
         Ok(Table {
             table: s.info(changed),
             rows,
@@ -851,6 +894,8 @@ impl<'a> Values<'a> {
             locked: n.locked,
             editable: n.why_not.is_none(),
             why_not: n.why_not,
+            shared_count: shared.values().copied().max().unwrap_or(0),
+            shared: shared.into_keys().collect(),
             by: s.sym.uses.clone(),
             by_total: s.sym.uses_total,
         })
@@ -1043,20 +1088,28 @@ mod tests {
 
     #[test]
     fn labelled_tables_match_the_source_index() {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../index/source_GYQE01.json");
-        let ix: SourceIndex = serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap();
-        for c in CURATED.iter() {
-            let sym = ix
-                .symbols
-                .iter()
-                .find(|s| s.name == c.name && s.module == c.module)
-                .unwrap_or_else(|| panic!("{} is not in the index", c.name));
-            let s = spec(sym).unwrap_or_else(|| panic!("{} has no type", c.name));
-            let (rows, cols) = s.labels();
-            assert_eq!(rows.len() * cols.len(), s.count(), "{}", c.name);
-            for (l, n) in [(&c.rows, rows.len()), (&c.cols, cols.len())] {
-                if let Labels::List(v) = l {
-                    assert_eq!(v.len(), n, "{}", c.name);
+        for key in srcindex::VERSIONS {
+            let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../index/source_{key}.json"));
+            let ix: SourceIndex = serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap();
+            for c in CURATED.iter() {
+                let sym = ix
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == c.name && s.module == c.module)
+                    .unwrap_or_else(|| panic!("{} is not in the {key} index", c.name));
+                let s = spec(sym).unwrap_or_else(|| panic!("{} has no type", c.name));
+                let (rows, cols) = s.labels();
+                assert_eq!(rows.len() * cols.len(), s.count(), "{}", c.name);
+                // the headings are written for the American tables' shapes
+                for (l, n) in [(&c.rows, rows.len()), (&c.cols, cols.len())] {
+                    if let Labels::List(v) = l {
+                        assert!(
+                            v.len() == n || (key != "GYQE01" && n < v.len()),
+                            "{}",
+                            c.name
+                        );
+                    }
                 }
             }
         }

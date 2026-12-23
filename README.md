@@ -75,7 +75,7 @@ What is still to do is kept in [TODO.md](TODO.md).
 **Game values** (`crates/mssb-core/src/values.rs`) lists the constant number
 tables of the game's code: ball bounce per stadium, character sizes, timings
 and about 2,000 more. Where a table is and what its numbers are comes from
-mssb-dtk's source and symbols, kept in `index/source_GYQE01.json`; the numbers
+mssb-dtk's source and symbols, kept in `index/source_<ID>.json`; the numbers
 are read from the open game. `game_values.json` gives the best understood
 tables a title, a sentence of help and row and column names. Any table
 downloads as CSV.
@@ -91,8 +91,15 @@ the original bytes are kept for Restore. In a decomp folder the numbers are
 rewritten in the C source, leaving the rest of the file alone; a table whose
 source holds macros or `#if` lines is shown but not editable. Japanese text is
 written there as byte escapes. A disc
-image is view only. The tables are known for the US release only, and only
-while the executables keep the original layout.
+image is view only. The tables are known for the American and Japanese
+releases, and only while the executables keep the original layout.
+
+The C source is shared by every release. `#if VERSION` and macros such as
+`US_JP(a, b)` give a release its own numbers, and the editor reads and writes
+the ones of the release that is open (`crates/mssb-core/src/cver.rs`). A number
+the source writes once for several releases changes in all of them. The page
+says so above the table when the folder is open as the Japanese release, or when
+another release has been extracted into it too.
 
 To refresh the index from a decomp checkout, run
 `mssbtool editor update-source-index`.
@@ -152,8 +159,7 @@ mssbtool editor tables
 
 to see what it found for the game you have selected.
 
-Only the American disc ships with an index, because it is the one the index
-in this repository was built from; point the editor at any other build and the
+The American and Japanese discs ship with an index. Point the editor at any other build and the
 page offers to build that build's index once (a few minutes; the demos
 take about two). It is kept in the data folder as `index/<key>.json` and
 reused from then on.
@@ -164,9 +170,9 @@ Two things are American-only, and degrade quietly elsewhere:
   the US `ZZZZ.dat`, which mean nothing in another build, so those entries are
   named from their contents instead (embedded `.gpc` model names, the
   character tables) rather than "First Found Mario".
-- **Decomp symbol names.** The decomp is of the US build, so on the others
-  entries are grouped by the descriptor table they sit in rather than by
-  symbol.
+- **Decomp symbol names.** The index takes its symbols from the decomp's US
+  build, so on the others entries are grouped by the descriptor table they sit
+  in rather than by symbol.
 
 ## Usage
 
@@ -238,7 +244,7 @@ the game's C source. Mods that change the game's code start here:
 1. Fork mssb-dtk and clone your fork. Building needs
    [Python](https://www.python.org/) and ninja (`pip install ninja`).
 2. Open the folder in the editor, and choose your disc image when it asks. It has
-   to be an unmodified copy of the American release (any image format).
+   to be an unmodified copy of the American or Japanese release (any image format).
 3. Change what you like: assets and game values in the editor, code in `src/`.
 4. Press **Build**, then **Play**.
 
@@ -255,12 +261,35 @@ mssbtool decomp extract <folder> <disc image>
 mssbtool decomp build <folder>
 ```
 
+mssb-dtk builds the Japanese release (GYQJ01) from the same source. Choose it
+under **Release** in the settings, then its disc image, or add
+`--version GYQJ01` to the two commands. One folder can hold both releases. Each
+has its own files:
+
+| | American | Japanese |
+| --- | --- | --- |
+| assets | `assets/` | `assets_GYQJ01/` |
+| what the build reads, and the originals for *Restore* | `orig/GYQE01/` | `orig/GYQJ01/` |
+| the built ISO | `build/GYQE01/mssb.iso` | `build/GYQJ01/mssb.iso` |
+
+The C source is shared, so a change there can reach both. The rest of this
+section names the American folders.
+
 By default the ISO keeps the original's game ID. To give a mod its own, put a
 `mod.toml` in the folder's root and commit it:
 
 ```toml
 game_id = "GYQE77"   # six characters, A to Z and 0 to 9
 title = "My mod"     # optional: the name in the disc header, up to 63 plain characters
+```
+
+These keys are for the American release. Another release needs an ID of its own,
+in a table named after it, and keeps the original's without one:
+
+```toml
+[GYQJ01]
+game_id = "GYQJ77"
+title = "My mod (Japan)"
 ```
 
 The ID can't be another release's. A mistake in the file stops the build with a
@@ -667,14 +696,14 @@ they come from:
 ### Names: tables and paths
 
 The names shown are mssb-dtk's. The decompilation decides what each asset file
-is called: its `config/GYQE01/assets.txt` gives every file the game loads by a
+is called: its `config/<ID>/assets.txt` gives every file the game loads by a
 record a path such as `aram/char/mario/model.dat` or
 `stadium/mario_stadium.dat`, the decomp's C source names the file by a macro
 made from it, and a decomp folder extracts the files into an `assets/` folder under
-the same paths. The editor ships a copy (`index/assets_GYQE01.txt`; refresh
-it with `mssbtool editor update-asset-list`, or pass a mssb-dtk checkout) and
+the same paths. The editor ships a copy for the American and Japanese releases
+(`index/assets_<ID>.txt`; refresh them with `mssbtool editor update-asset-list`, or pass a mssb-dtk checkout) and
 *All files* shows those paths as a folder tree. The streamed music keeps
-its disc path (`snd/my_snd_h/...`). The other builds of the game borrow the
+its disc path (`snd/my_snd_h/...`). The European release and the demos borrow the
 American names wherever a file sits in the same table slot. What follows is
 the editor's own naming, still used for what the list leaves out (the
 unreferenced files) and to match the list to every build.
@@ -967,8 +996,12 @@ a preview in the game's font. A string can be any length: the table is written
 again around it, and the game gives each table the memory its size asks for.
 Many strings are stored twice, so an edit offers to change the same text in the
 other places too. The strings the engine reads its own numbers from are locked.
-The Japanese version and the demos can't be edited, since they write with cell
-numbers and not letters.
+
+The Japanese version writes each full-width character as a cell number of its
+font page. The editor shows and takes the characters themselves: the kana,
+full-width letters, digits and signs, and the kanji the page has. A plain letter or
+digit is a half-width one. A character the page lacks is refused with a message.
+The kiosk demos' text can't be edited yet.
 
 Inserted values draw as 0 and
 inserted strings are left out, since a menu supplies those at run time.
@@ -1089,7 +1122,7 @@ crates/
   mssb-editor/    the Tauri app: the window, the `mssb` scheme and the /api routes
   mssbtool/       the command line: `mssbtool editor <cmd>` and the build tools a decomp folder runs
 frontend/         the Svelte + TypeScript UI (npm; builds into frontend/dist)
-index/            GYQE01.json (the US build's index), symbol names, the asset list, the source index
+index/            the American and Japanese indexes, asset lists and source indexes, symbol names
 tests/reference/    GYQE01.json, the reference hashes
 extracted/        output folder (ignored)
 
@@ -1130,6 +1163,7 @@ crates/mssb-core/src/
   values.rs       tables of numbers in the game's code: read, save, restore
   ctable.rs       finds and rewrites the numbers and strings of a table in C source
   ctext.rs        text in `char` arrays: Shift-JIS and C string literals
+  cver.rs         the source as one release sees it: #if VERSION and US_JP() macros
   srcindex.rs     reads the tables and their callers out of mssb-dtk's source
   music/          the custom music installer
   config.rs       shipped vs per-user locations

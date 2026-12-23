@@ -53,14 +53,14 @@ fn text_vectors() {
             continue;
         }
         let want = read_json(&json_path);
-        let got = text::strings(&data).expect("strings");
+        let got = text::strings(&data, text::Script::Latin).expect("strings");
         assert_eq!(
             serde_json::to_value(&got).unwrap(),
             want["strings"],
             "strings of entry {id}"
         );
         assert_eq!(
-            text::as_text(&data).unwrap(),
+            text::as_text(&data, text::Script::Latin).unwrap(),
             want["as_text"].as_str().unwrap(),
             "as_text of entry {id}"
         );
