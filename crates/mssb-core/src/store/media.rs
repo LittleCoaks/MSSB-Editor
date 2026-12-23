@@ -28,7 +28,7 @@ use crate::song::{self, Song};
 use crate::text::{Extent, Script};
 use crate::textrender::{self, Font};
 use crate::values::Values;
-use crate::{catalog, lzss, musyx, sf2, text, thumbs, twins};
+use crate::{catalog, instruments, lzss, midi, musyx, sf2, text, thumbs, twins};
 
 /// Probe sizes Python passes to `verify_entries` and `scan_unreferenced`.
 const VERIFY_PROBE: u64 = 0x2000;
@@ -549,7 +549,7 @@ impl Store {
             Some(name) => name.to_string(),
             None => format!("{} song {}", stem(&self.file_name(e, None)), n + 1),
         };
-        song::to_midi(s, &name)
+        midi::write(s, &name, |c| instruments::part_name(s, c))
     }
 
     /// The MusyX song group (type 0) that sequenced songs play on, parsed once.
@@ -602,7 +602,7 @@ impl Store {
 
     /// How the game starts song `n`: `sound_playCrowdSequence` sets the volume from a table that
     /// has two numbers for each track.
-    fn song_start(&self, e: &Entry, n: usize, setup: Option<u16>) -> Start {
+    pub(crate) fn song_start(&self, e: &Entry, n: usize, setup: Option<u16>) -> Start {
         let table = self.song_use(e).and_then(|_| {
             let values = Values::open(&self.game, &self.layout).ok()?;
             values.numbers("sequenceMix")

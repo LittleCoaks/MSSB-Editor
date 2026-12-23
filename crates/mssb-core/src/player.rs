@@ -23,7 +23,7 @@ use anyhow::Result;
 
 use crate::musyx::bytes_at;
 use crate::render::{Bank, Part};
-use crate::song::{Event, EventKind, Song};
+use crate::song::{Event, EventKind, Song, TEMPO_UNIT};
 
 pub const RATE: u32 = 32000;
 /// Samples in a millisecond, and milliseconds in a frame of the sound chip.
@@ -522,7 +522,8 @@ pub fn play(song: &Song, bank: &mut Bank, start: Start) -> Result<Vec<[f32; 2]>>
         .into_iter()
         .peekable();
     let mut tempo = song.tempo.iter().peekable();
-    let mut bpm = song.bpm;
+    let beats = |t: u32| f64::from(t) / f64::from(TEMPO_UNIT);
+    let mut bpm = beats(song.tempo.first().map_or(120 * TEMPO_UNIT, |t| t.1));
     // in 1/65536 of a tick: the place in the song, and how much has been played
     let (mut at, mut played) = (0i64, 0i64);
     let mut passes = 0;
@@ -538,7 +539,7 @@ pub fn play(song: &Song, bank: &mut Bank, start: Start) -> Result<Vec<[f32; 2]>>
         for sub in 0..SUBS {
             loop {
                 while let Some(t) = tempo.next_if(|t| i64::from(t.0) <= at >> 16) {
-                    bpm = t.1;
+                    bpm = beats(t.1);
                 }
                 while let Some(e) = events.next_if(|e| e.time <= at >> 16) {
                     if e.kind == EventKind::Note {
@@ -572,7 +573,7 @@ pub fn play(song: &Song, bank: &mut Bank, start: Start) -> Result<Vec<[f32; 2]>>
             for i in 0..p.voices.len() {
                 p.update(i, sub);
             }
-            let ticks = (f64::from(bpm) * 0.0064 * 65536.0) as i64;
+            let ticks = (bpm * 0.0064 * 65536.0) as i64;
             at += ticks;
             played += ticks;
             p.now += 1;

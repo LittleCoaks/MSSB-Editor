@@ -117,6 +117,30 @@ interface Changed { ok: boolean; id: number | null }
 export const cNameOf = (name: string, stream = false) =>
   (stream ? 'ADDED_STREAM_' : 'ADDED_ASSET_') + name.split(/[^A-Za-z0-9]+/).filter(Boolean).join('_').toUpperCase()
 
+/** An instrument or drum kit that the game's songs play with. */
+export interface Instrument { number: number; drums: boolean }
+export interface SongPart { name: string; notes: number; low: number; high: number; first: number; last: number; programs: number[]; volume: boolean; pan: boolean; reverb: boolean }
+/** null: as in the file. `later` and the loop are in quarter notes. */
+export interface SongPartSettings { skip: boolean; instrument: Instrument | null; volume: number | null; pan: number | null; reverb: number | null; later: number }
+export interface SongSettings {
+  parts: SongPartSettings[]
+  tempo: 'file' | 'original' | { bpm: number }
+  repeat: 'none' | 'file' | 'original' | { at: [number, number] }
+}
+/** What MIDI files hold, and what they become in place of a song. */
+export interface SongPlan {
+  parts: SongPart[]; settings: SongSettings; instruments: (Instrument & { sound: string; drum_names: string[] })[]
+  tempo: number | null; original_tempo: number; repeat: [number, number] | null; original_repeat: [number, number] | null
+  bar: number; notes: string[]; seconds: number; original_seconds: number
+}
+
+/** An imported song as the game would play it, as WAV. */
+export async function songPreview(id: number, n: number, fd: FormData): Promise<Blob> {
+  const r = await fetch(`/api/entry/${id}/song/${n}/preview`, { method: 'POST', body: fd })
+  if (!r.ok) throw new Error((await r.json()).error)
+  return r.blob()
+}
+
 async function j<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init)
   const d = await r.json()
@@ -181,6 +205,8 @@ export const api = {
   replaceTexture: (id: number, n: number, fd: FormData, resize = false) =>
     j<ReplaceResult & { texture: ReplacedTexture }>(`/api/entry/${id}/tex/${n}/replace${resize ? '?resize=1' : ''}`, { method: 'POST', body: fd }),
   modelReplace: (id: number, sec: number) => j<{ why: string | null; stadium: boolean; skeleton: boolean; shapes: boolean }>(`/api/entry/${id}/model/${sec}/replace`),
+  songPlan: (id: number, n: number, fd: FormData) => j<SongPlan>(`/api/entry/${id}/song/${n}/plan`, { method: 'POST', body: fd }),
+  songImport: (id: number, n: number, fd: FormData) => j<ReplaceResult & { song: { notes: string[] } }>(`/api/entry/${id}/song/${n}/import`, { method: 'POST', body: fd }),
   replaceModel: (id: number, sec: number, fd: FormData) =>
     j<ReplaceResult & { model: { triangles: number; textures: number; notes: string[] } }>(`/api/entry/${id}/model/${sec}/replace`, { method: 'POST', body: fd }),
   replaceCollision: (id: number, fd: FormData) =>
@@ -224,6 +250,8 @@ export const urls = {
   audioDownload: (id: number, n: number) => `/api/entry/${id}/audio/${n}.wav?download=1`,
   audioStereo: (id: number, n: number, download = false) => `/api/entry/${id}/audio/${n}/stereo.wav${download ? '?download=1' : ''}`,
   midi: (id: number, n: number) => `/api/entry/${id}/song/${n}.mid`,
+  songKit: (id: number, n: number) => `/api/entry/${id}/song/${n}/kit.zip`,
+  instrument: (id: number, n: number, drums: boolean) => `/api/entry/${id}/instrument/${n}.wav${drums ? '?drums=1' : ''}`,
   songWav: (id: number, n: number) => `/api/entry/${id}/song/${n}.wav`,
   songMix: (id: number, ns: number[], loops = 1) => `/api/entry/${id}/song/mix.wav?songs=${ns.join(',')}&loops=${loops}`,
   movieFrame: (id: number, n: number) => `/api/entry/${id}/movie/frame/${n}.jpg`,

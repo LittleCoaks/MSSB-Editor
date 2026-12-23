@@ -18,6 +18,7 @@ pub mod native;
 pub mod newmod;
 pub mod play;
 pub mod roster;
+pub mod songs;
 pub mod sounds;
 pub mod stadiums;
 pub mod undo;
@@ -138,6 +139,23 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/entry/{id}/song/mix.wav", media::get_song_mix),
     ("GET", "/api/entry/{id}/song/{n}.wav", media::get_song_wav),
     ("GET", "/api/entry/{id}/song/{n}.mid", media::get_midi),
+    ("GET", "/api/entry/{id}/song/{n}/kit.zip", songs::get_kit),
+    ("POST", "/api/entry/{id}/song/{n}/plan", songs::post_plan),
+    (
+        "POST",
+        "/api/entry/{id}/song/{n}/preview",
+        songs::post_preview,
+    ),
+    (
+        "POST",
+        "/api/entry/{id}/song/{n}/import",
+        songs::post_import,
+    ),
+    (
+        "GET",
+        "/api/entry/{id}/instrument/{number}.wav",
+        songs::get_instrument,
+    ),
     ("GET", "/api/entry/{id}/song/{n}", media::get_midi),
     (
         "GET",
