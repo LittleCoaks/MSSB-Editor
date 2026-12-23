@@ -62,7 +62,6 @@ class AppState {
     }
   }
 
-  /** After an edit: reads what changed without closing the page the user is on. */
   /** Runs an edit of one file, which reads the changes again, and says how many others are new in them. */
   async withOthers(id: number, copies: number[], edit: () => Promise<void>): Promise<string> {
     const before = new Set([...this.modified, id, ...copies])
@@ -71,6 +70,7 @@ class AppState {
     return n ? ` ${n === 1 ? '1 other file' : `${n} other files`} changed with it: see Changes.` : ''
   }
 
+  /** After an edit: reads what changed without closing the page the user is on. */
   async edited() {
     const [idx, mod] = await Promise.all([api.index(), api.modified()])
     this.entries = new Map(idx.entries.map(e => [e.id, e]))
