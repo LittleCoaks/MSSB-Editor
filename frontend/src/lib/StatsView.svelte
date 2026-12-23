@@ -37,16 +37,22 @@
     ['running_bar', 'run', 'Running bar (menus, 0 to 10)'], ['fielding_bar', 'field', 'Fielding bar (menus, 0 to 10)'],
     ['slap_contact', 'slap ct', 'Slap hit contact size'], ['charge_contact', 'chg ct', 'Charge hit contact size'],
     ['slap_power', 'slap pw', 'Slap hit power'], ['charge_power', 'chg pw', 'Charge hit power'], ['bunting_contact', 'bunt', 'Bunting contact size'],
-    ['trajectory_push_pull', 'push', 'Hit trajectory: push or pull'], ['trajectory_high_low', 'high', 'Hit trajectory: high or low'],
+    ['trajectory_push_pull', 'push', 'Hit direction'], ['trajectory_high_low', 'high', 'Hit height'],
     ['speed', 'speed', 'Running speed'], ['throwing_arm', 'arm', 'Throwing arm strength'], ['weight', 'wt', 'Weight'],
     ['curve_ball_speed', 'curve spd', 'Curve ball speed'], ['fast_ball_speed', 'fast spd', 'Fast ball speed'],
     ['cursed_ball', 'cursed', 'Cursed ball'], ['curve', 'curve', 'Curve'], ['curve_control', 'ctrl', 'Curve control'],
-    ['batting_stance', 'bats', 'Bats (0 right, 1 left)'], ['fielding_arm', 'throws', 'Throws (0 right, 1 left)'],
+    ['batting_stance', 'bats', 'Bats'], ['fielding_arm', 'throws', 'Throws'],
     ['captain_star_hit_pitch', 'capt★', 'Captain star hit or pitch'], ['star_swing', '★swing', 'Star swing'], ['star_pitch', '★pitch', 'Star pitch'],
   ]
   const CLASSES = ['balance', 'power', 'speed', 'technique']
-  // stats that are a choice, saved as 0 or 1
-  const CHOICES: Record<string, string[]> = { captain: ['No', 'Yes'], batting_stance: ['Right', 'Left'], fielding_arm: ['Right', 'Left'] }
+  // Stats that are a choice, saved as its place in the list. The decomp's enums have the same order,
+  // except for the star pitches: their names are from what the pitching code does with 1, 2 and 3.
+  const CHOICES: Record<string, string[]> = {
+    captain: ['No', 'Yes'], batting_stance: ['Right', 'Left'], fielding_arm: ['Right', 'Left'],
+    trajectory_push_pull: ['Neutral', 'Pull', 'Push'], trajectory_high_low: ['Level', 'High', 'Low'],
+    captain_star_hit_pitch: ['None', 'Mario', 'Luigi', 'Wario', 'Waluigi', 'Donkey Kong', 'Diddy Kong', 'Bowser', 'Bowser Jr.', 'Yoshi', 'Birdo', 'Peach', 'Daisy'],
+    star_swing: ['None', 'Pop fly', 'Grounder', 'Line drive'], star_pitch: ['None', 'Breaking ball', 'Fastball', 'Change-up'],
+  }
   const BARS = new Set(['batting_bar', 'pitching_bar', 'running_bar', 'fielding_bar'])
   const apiField = (k: string) => k === 'class_name' ? 'character_class' : k
   const PLAIN: Record<string, string> = Object.fromEntries(COLS.map(([k, , p]) => [apiField(k), p]))

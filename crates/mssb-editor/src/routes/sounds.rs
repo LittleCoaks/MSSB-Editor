@@ -9,7 +9,7 @@ use mssb_core::music::dtkadpcm::resample;
 use mssb_core::soundedit::{self, Loop, RawSample};
 use mssb_core::store::sounds::FileChange;
 use mssb_core::store::Store;
-use mssb_core::{anim, chars, roster, stadiums};
+use mssb_core::{anim, chars, roster, soundnames, stadiums};
 use serde_json::{json, Value};
 
 use super::edit::{change_all, no_game, Change};
@@ -74,6 +74,11 @@ pub fn get_sounds(ctx: &Ctx, _req: &Req, _p: &Params) -> ApiResult {
             p.clone()
         } else if gtype == Some(0) {
             "Instrument bank".to_string()
+        } else if let Some(n) = gid.and_then(|id| {
+            let practice = st.paths.get(&e.id).is_some_and(|p| p.contains("practice"));
+            soundnames::group(id, practice)
+        }) {
+            n.to_string()
         } else {
             format!(
                 "Group {}",

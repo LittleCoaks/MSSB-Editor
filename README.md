@@ -1204,6 +1204,7 @@ crates/mssb-core/src/
   ctext.rs        text in `char` arrays: Shift-JIS and C string literals
   cver.rs         the source as one release sees it: #if VERSION and US_JP() macros
   srcindex.rs     reads the tables and their callers out of mssb-dtk's source
+  soundnames.rs   names for sound groups and effects, from the decomp
   music/          the custom music installer
   config.rs       shipped vs per-user locations
 

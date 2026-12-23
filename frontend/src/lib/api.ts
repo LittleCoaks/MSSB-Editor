@@ -9,7 +9,8 @@ export interface EntrySummary {
 export interface Texture { n: number; section: number | null; index: number; width: number; height: number; fmt: string; mips: number; offset: number; size: number; tlut: number; flags: string }
 export interface Section { index: number; offset: number; size: number; kind: string; magic: number; ntex: number }
 export interface AudioStream { pos: number; kind: string; rate: number; channels: number; seconds: number; samples: number; loop: boolean; label?: string; note?: number }
-export interface SfxInfo { id: number; macro: number; priority: number; streams: number[] }
+/** `name`: what the decomp says the effect is, when it does. */
+export interface SfxInfo { id: number; name: string | null; macro: number; priority: number; streams: number[] }
 export interface SongInfo { n: number; offset: number; bpm: number; tracks: number; notes: number; seconds: number; tempo: number; channels: number[] }
 export interface TextSize { width: number; lines: number }
 /** `japanese`: letters are full-width characters. `edit` is each string as text to edit, `locked` the strings that aren't text, `why_not` why none can be edited. */
