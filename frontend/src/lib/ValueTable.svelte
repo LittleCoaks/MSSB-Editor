@@ -14,10 +14,12 @@
   let drafts = $state<Record<number, string>>({})   // flat index -> text the user typed
   let showAll = $state(false)
   let busy = $state(false)
+  let filled = $state(-1)   // the cell whose list is filled in: a big table would hold thousands
+  let typing = $state<Record<number, boolean>>({})   // cells with a name that take a number instead
 
   $effect(() => {
     const k = key_
-    d = null; err = ''; drafts = {}; showAll = false
+    d = null; err = ''; drafts = {}; typing = {}; showAll = false
     api.table(k).then(r => { if (k === key_) d = r }).catch((e: any) => { if (k === key_) err = e.message })
   })
 
@@ -28,9 +30,26 @@
   // Bytes the game stores for a string: one for ASCII and half-width katakana, two for the
   // rest. Only a hint while typing; saving checks it for real.
   const bytes = (s: string) => [...s].reduce((n, c) => n + (c <= '~' || (c >= '｡' && c <= 'ﾟ') ? 1 : 2), 0)
+  // the names cell `i` can have; a draft of such a cell is a name or a number
+  const list = (i: number) => { const l = d?.choose[i]; return l == null ? null : d!.choices[l] }
+  const picked = (i: number, s: string) => list(i)?.find(c => c.name === s)
+  const plain = $derived(new Set(d?.plain))
+  // the name cell `i` has now
+  function named(i: number) {
+    if (i in drafts) return picked(i, drafts[i])
+    return plain.has(i) ? undefined : list(i)?.find(c => c.value === d!.values[i])
+  }
+  function pick(i: number, name: string) {
+    if (name === '#') { typing[i] = true; drafts[i] = fmt(parse(i, drafts[i] ?? '') ?? d!.values[i]); return }
+    delete typing[i]
+    drafts[i] = name
+  }
+
   // what the draft of cell `i` means, or null when it can't be saved
   function parse(i: number, s: string): Cell {
     if (isText(i)) return bytes(s) <= (d?.room[i] ?? 0) ? s : null
+    const c = picked(i, s)
+    if (c) return c.value
     if (s.trim() === '') return null
     const n = Number(s)
     return Number.isFinite(n) ? n : null
@@ -73,32 +92,36 @@
     if (!d || !pending.length) return true
     if (bad) { err = `${bad} ${bad === 1 ? 'edit' : 'edits'} can't be saved.`; return false }
     const changes: Record<number, number | string> = {}
-    for (const p of pending) changes[p.i] = p.n as number | string
+    for (const p of pending) changes[p.i] = picked(p.i, drafts[p.i])?.name ?? p.n as number | string
     const k = key_
     busy = true; err = ''
     try {
       const r = await api.saveTable(k, changes)
       // another table can be open by now
-      if (k === key_) { d = r; drafts = {} }
+      if (k === key_) { d = r; drafts = {}; typing = {} }
       await app.edited()
       return true
     } catch (e: any) { err = e.message; return false } finally { busy = false }
   }
 
-  function cancel() { drafts = {}; err = '' }
-  onMount(() => register({ count: () => pending.length, save, discard: () => { drafts = {} } }))
+  function cancel() { drafts = {}; typing = {}; err = '' }
+  onMount(() => register({ count: () => pending.length, save, discard: () => { drafts = {}; typing = {} } }))
 
   async function restore() {
     busy = true; err = ''
     try {
       const k = key_
       const r = await api.restoreTable(k)
-      if (k === key_) { d = r; drafts = {} }
+      if (k === key_) { d = r; drafts = {}; typing = {} }
       await app.edited()
     } catch (e: any) { err = e.message } finally { busy = false }
   }
 
-  const wasText = (t: TableData, i: number) => `was ${t.original[i] === null ? '–' : fmt(t.original[i])}`
+  function wasText(t: TableData, i: number) {
+    const v = t.original[i]
+    const name = typeof v === 'number' && list(i)?.find(c => c.value === v)
+    return `was ${name ? `${name.label} (${v})` : fmt(v)}`
+  }
 
   function csvCell(s: string) { return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s }
   function download() {
@@ -120,6 +143,12 @@
   }
 </script>
 
+{#snippet number(i: number, v: Cell, m: string)}
+  <input type="number" class="num" class:edited={m === 'edited'} class:bad={m === 'bad'}
+    value={drafts[i] ?? fmt(v)} oninput={(e) => (drafts[i] = e.currentTarget.value)}
+    disabled={busy} aria-invalid={m === 'bad'} title={m === 'bad' ? 'Type a number' : undefined} />
+{/snippet}
+
 {#snippet cell(t: TableData, i: number)}
   {@const v = t.values[i]}
   {@const m = mark(i)}
@@ -134,10 +163,27 @@
     {:else}
       <span class="keep">{fmt(v)}</span>
     {/if}
+  {:else if list(i)}
+    {@const c = typing[i] ? undefined : named(i)}
+    {#if !t.editable || t.locked.includes(i)}
+      <span class="num" title={c?.name}>{c?.label ?? fmt(v)}</span>
+    {:else}
+      {#if !c}{@render number(i, v, m)}{/if}
+      <select class:edited={c && m === 'edited'} class:more={!c} value={c?.name ?? ''} disabled={busy}
+        title={c ? `${c.name} = ${c.value}` : 'Pick a name'} aria-label={c ? undefined : 'Pick a name'}
+        onpointerenter={() => (filled = i)} onfocus={() => (filled = i)}
+        onchange={(e) => pick(i, e.currentTarget.value)}>
+        {#if !c}<option value="" disabled hidden></option>{/if}
+        {#if filled === i}
+          {#each list(i)! as o (o.name)}<option value={o.name}>{o.label} ({o.value})</option>{/each}
+          {#if c}<option value="#">Type a number…</option>{/if}
+        {:else if c}
+          <option value={c.name}>{c.label} ({c.value})</option>
+        {/if}
+      </select>
+    {/if}
   {:else if t.editable && !t.locked.includes(i)}
-    <input type="number" class="num" class:edited={m === 'edited'} class:bad={m === 'bad'}
-      value={drafts[i] ?? fmt(v)} oninput={(e) => (drafts[i] = e.currentTarget.value)}
-      disabled={busy} aria-invalid={m === 'bad'} title={m === 'bad' ? 'Type a number' : undefined} />
+    {@render number(i, v, m)}
   {:else}
     <span class="num">{fmt(v)}</span>
   {/if}
@@ -224,6 +270,9 @@
   .grid .rowh { position: sticky; left: 0; background: var(--bg); color: var(--fg); font-weight: normal; text-align: left; z-index: 1; }
   .num { width: 84px; text-align: right; font: inherit; font-variant-numeric: tabular-nums; }
   input.text { font: inherit; }
+  select { font: inherit; max-width: 260px; }
+  select.more { width: 22px; padding: 2px 0; }
+  select.edited { background: var(--sel); border-color: var(--acc); }
   .keep { white-space: pre; }
   input.num, input.text { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
   input.edited { background: var(--sel); border-color: var(--acc); }
@@ -232,5 +281,5 @@
   .one { display: grid; gap: 4px; max-width: 420px; }
   .line { display: flex; align-items: center; gap: 8px; }
   .lab { color: var(--dim); min-width: 160px; }
-  .savebar { position: sticky; bottom: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); }
+  .savebar { position: sticky; bottom: 0; z-index: 3; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); }
 </style>

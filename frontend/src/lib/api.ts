@@ -88,6 +88,9 @@ export interface TableInfo {
 export interface TableData {
   table: TableInfo; rows: string[]; cols: string[]; unit: string | null; help: string | null; values: Cell[]; original: Cell[];
   room: number[]   // the most bytes each string takes; empty for a table of numbers
+  choices: { value: number; name: string; label: string }[][]   // lists of named numbers
+  choose: (number | null)[]   // the list each value picks from; empty for a table without any
+  plain: number[]   // the values to show as a number even if their list has a name for it
  
   locked: number[]; editable: boolean; why_not: string | null;
   shared: string[]; shared_count: number   // the other releases a change reaches too, and how many of the values

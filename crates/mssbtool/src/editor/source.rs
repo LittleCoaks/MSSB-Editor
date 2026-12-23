@@ -51,7 +51,14 @@ fn write_index(index: &SourceIndex, dest: &Path) -> Result<usize> {
         let name = serde_json::to_string(name)?;
         out.push_str(&format!("{name}:{}", serde_json::to_string(s)?));
     }
-    out.push_str("\n}}\n");
+    out.push_str("\n},\"names\":[\n");
+    for (i, set) in index.names.iter().enumerate() {
+        if i > 0 {
+            out.push_str(",\n");
+        }
+        out.push_str(&serde_json::to_string(set)?);
+    }
+    out.push_str("\n]}\n");
     if let Some(dir) = dest.parent() {
         fs::create_dir_all(dir)?;
     }

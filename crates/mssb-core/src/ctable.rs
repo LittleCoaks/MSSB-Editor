@@ -16,6 +16,7 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use crate::cmacro::{FileMacros, Macros, Unrolled};
+use crate::cnames::Names;
 use crate::cstruct::Shape;
 use crate::{ctext, cver, srcindex};
 use anyhow::{bail, Result};
@@ -45,6 +46,10 @@ impl Literal {
     }
 }
 
+/// A cell's new number: the cell, the value, whether it is an f32 and whether it is a float,
+/// and the name to write for it if it has one.
+pub type NewNumber = (usize, f64, (bool, bool), Option<String>);
+
 /// What stands at an element's place.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cell {
@@ -53,6 +58,8 @@ pub enum Cell {
     /// Something other than a plain number.
     Other,
     Number(Literal),
+    /// A name for a number.
+    Name(Literal),
     /// String literals, with the bytes they stand for.
     Text(Range<usize>, Vec<u8>),
 }
@@ -215,23 +222,8 @@ fn number(t: &str) -> Option<f64> {
     Some(if neg { -v } else { v })
 }
 
-fn cell(src: &str, r: &Range<usize>) -> Cell {
-    let text = &src[r.clone()];
-    match number(text) {
-        Some(value) => Cell::Number(Literal {
-            at: r.clone(),
-            value,
-            text: text.to_string(),
-        }),
-        None => match ctext::from_c(text) {
-            Some(b) => Cell::Text(r.clone(), b),
-            None => Cell::Other,
-        },
-    }
-}
-
 /// Puts `items` into `out` (the elements of an array with `dims`), the way C fills an aggregate.
-fn fill(src: &str, items: &[Node], dims: &[usize], out: &mut [Cell]) -> Result<()> {
+fn fill(src: &Source, items: &[Node], dims: &[usize], out: &mut [Cell]) -> Result<()> {
     let step: usize = dims.iter().skip(1).product();
     let mut at = 0;
     for n in items {
@@ -240,7 +232,7 @@ fn fill(src: &str, items: &[Node], dims: &[usize], out: &mut [Cell]) -> Result<(
         }
         match n {
             Node::Leaf(r) => {
-                out[at] = cell(src, r);
+                out[at] = src.cell(r);
                 at += 1;
             }
             Node::List(inner) if dims.len() > 1 => {
@@ -253,7 +245,7 @@ fn fill(src: &str, items: &[Node], dims: &[usize], out: &mut [Cell]) -> Result<(
             }
             Node::List(inner) => match inner.as_slice() {
                 [Node::Leaf(r)] => {
-                    out[at] = cell(src, r);
+                    out[at] = src.cell(r);
                     at += 1;
                 }
                 _ => bail!("the table has more levels than expected"),
@@ -284,16 +276,16 @@ struct Filling<'a> {
 /// Fills one value or list of a struct from the items of a list. As in C, a member that is a
 /// struct or an array itself can have its braces left out. Every value of `shape` adds one
 /// cell to `out`.
-fn fill_shape(src: &str, shape: &Shape, from: &mut Filling, out: &mut Vec<Cell>) -> Result<()> {
+fn fill_shape(src: &Source, shape: &Shape, from: &mut Filling, out: &mut Vec<Cell>) -> Result<()> {
     match (from.items.get(from.at), shape) {
         (None, Shape::Value { .. }) => {
             from.short = true;
             out.push(Cell::Missing);
         }
         (Some(Node::Leaf(r)), Shape::Value { .. }) => {
-            let c = cell(src, r);
+            let c = src.cell(r);
             if c == Cell::Other {
-                if matches!(src.as_bytes().get(r.start), Some(b'.' | b'[')) {
+                if matches!(src.text.as_bytes().get(r.start), Some(b'.' | b'[')) {
                     bail!("the table names the fields it sets");
                 }
                 from.unclear.get_or_insert(out.len());
@@ -304,7 +296,7 @@ fn fill_shape(src: &str, shape: &Shape, from: &mut Filling, out: &mut Vec<Cell>)
         (Some(Node::List(inner)), Shape::Value { .. }) => {
             out.push(match inner.as_slice() {
                 [] => Cell::Missing,
-                [Node::Leaf(r)] => cell(src, r),
+                [Node::Leaf(r)] => src.cell(r),
                 // a string written as its characters
                 _ => Cell::Other,
             });
@@ -323,7 +315,7 @@ fn fill_shape(src: &str, shape: &Shape, from: &mut Filling, out: &mut Vec<Cell>)
     Ok(())
 }
 
-fn fill_list(src: &str, parts: &[Shape], items: &[Node], out: &mut Vec<Cell>) -> Result<()> {
+fn fill_list(src: &Source, parts: &[Shape], items: &[Node], out: &mut Vec<Cell>) -> Result<()> {
     let mut from = Filling {
         items,
         at: 0,
@@ -335,7 +327,7 @@ fn fill_list(src: &str, parts: &[Shape], items: &[Node], out: &mut Vec<Cell>) ->
     let whole = items.len() == parts.len();
     for p in parts {
         match (items.get(from.at), p) {
-            (Some(Node::Leaf(r)), Shape::List(_)) if whole && cell(src, r) == Cell::Other => {
+            (Some(Node::Leaf(r)), Shape::List(_)) if whole && src.cell(r) == Cell::Other => {
                 out.extend(std::iter::repeat_n(Cell::Other, count(p)));
                 from.at += 1;
             }
@@ -366,6 +358,7 @@ pub struct Source {
     text: String,
     /// The file as it is, and how to get back to it, when it has such macros.
     unrolled: Option<(String, Unrolled)>,
+    names: Arc<Names>,
     version: i64,
     code: Vec<u8>,
     defs: HashMap<String, Place>,
@@ -374,9 +367,14 @@ pub struct Source {
 }
 
 impl Source {
-    /// `version` is the release to read it as (`cver::Build`), and `macros` are those of the
-    /// headers.
-    pub fn new(mut text: String, version: i64, macros: &Arc<FileMacros>) -> Source {
+    /// `version` is the release to read it as (`cver::Build`), `macros` are those of the
+    /// headers, and `names` the numbers that have one.
+    pub fn new(
+        mut text: String,
+        version: i64,
+        macros: &Arc<FileMacros>,
+        names: &Arc<Names>,
+    ) -> Source {
         let active = cver::active(&text, version);
         let mut code = blank(&active);
         let macros = Macros::new(macros.clone(), FileMacros::scan(&active));
@@ -390,10 +388,32 @@ impl Source {
         Source {
             text,
             unrolled,
+            names: names.clone(),
             version,
             code,
             defs,
             others: OnceLock::new(),
+        }
+    }
+
+    /// What is written at a place.
+    fn cell(&self, r: &Range<usize>) -> Cell {
+        let text = &self.text[r.clone()];
+        match number(text) {
+            Some(value) => Cell::Number(Literal {
+                at: r.clone(),
+                value,
+                text: text.to_string(),
+            }),
+            None => match (ctext::from_c(text), self.names.value(text)) {
+                (Some(b), _) => Cell::Text(r.clone(), b),
+                (_, Some(v)) => Cell::Name(Literal {
+                    at: r.clone(),
+                    value: v as f64,
+                    text: text.to_string(),
+                }),
+                _ => Cell::Other,
+            },
         }
     }
 
@@ -447,8 +467,8 @@ impl Source {
             }
         }
         match &root {
-            Node::Leaf(r) => out[0] = cell(&self.text, r),
-            Node::List(v) => fill(&self.text, v, &shape, &mut out)?,
+            Node::Leaf(r) => out[0] = self.cell(r),
+            Node::List(v) => fill(self, v, &shape, &mut out)?,
         }
         Ok(out)
     }
@@ -480,23 +500,25 @@ impl Source {
             unclear: None,
             short: false,
         };
-        fill_shape(&self.text, &whole, &mut from, &mut out)?;
+        fill_shape(self, &whole, &mut from, &mut out)?;
         Ok(out)
     }
 
-    /// The text with the given cells changed: numbers as `(cell, value, kind)`, where `kind`
-    /// is (an f32, a float), and strings as the bytes their cells are to hold.
+    /// The text with the given cells changed. Strings are the bytes their cells are to hold.
     pub fn write_cells(
         &self,
         name: &str,
         cells: &[Cell],
-        numbers: &[(usize, f64, (bool, bool))],
+        numbers: &[NewNumber],
         texts: &[(usize, Vec<u8>)],
     ) -> Result<String> {
         let mut edits = Vec::new();
-        for &(i, v, kind) in numbers {
-            match cells.get(i) {
-                Some(Cell::Number(l)) => edits.push((l.at.clone(), l.with(v, kind))),
+        for (i, v, kind, word) in numbers {
+            match cells.get(*i) {
+                Some(Cell::Number(l) | Cell::Name(l)) => {
+                    let new = word.clone().unwrap_or_else(|| l.with(*v, *kind));
+                    edits.push((l.at.clone(), new));
+                }
                 _ => bail!("value {} of {name} isn't written as a plain number", i + 1),
             }
         }
@@ -555,7 +577,12 @@ mod tests {
     use super::*;
 
     fn source(text: &str, version: i64) -> Source {
-        Source::new(text.into(), version, &Default::default())
+        Source::new(
+            text.into(),
+            version,
+            &Default::default(),
+            &Default::default(),
+        )
     }
 
     impl Source {
@@ -566,7 +593,7 @@ mod tests {
             kind: (bool, bool),
             changes: &[(usize, f64)],
         ) -> Result<String> {
-            let v: Vec<_> = changes.iter().map(|&(i, v)| (i, v, kind)).collect();
+            let v: Vec<_> = changes.iter().map(|&(i, v)| (i, v, kind, None)).collect();
             self.write_cells(name, &self.read(name, dims)?, &v, &[])
         }
 
@@ -606,7 +633,7 @@ mod tests {
             Ok(cells
                 .iter()
                 .map(|c| match c {
-                    Cell::Number(l) => l.text.clone(),
+                    Cell::Number(l) | Cell::Name(l) => l.text.clone(),
                     Cell::Text(_, b) => String::from_utf8_lossy(b).into(),
                     Cell::Missing => "-".into(),
                     Cell::Other => "?".into(),
@@ -633,7 +660,7 @@ mod tests {
             .write_cells(
                 "rows",
                 &cells,
-                &[(6, 7.5, (true, true))],
+                &[(6, 7.5, (true, true), None)],
                 &[(3, b"xy\0".to_vec())],
             )
             .unwrap();
@@ -812,7 +839,7 @@ char letters[2] = {'a', 'b'};
             value(),
             value(),
         ]);
-        let src = Source::new(text.into(), 3, &macros);
+        let src = Source::new(text.into(), 3, &macros, &Default::default());
         let cells = src.read_records("a", &[2], &shape).unwrap();
         let shown: Vec<_> = cells
             .iter()
@@ -828,7 +855,10 @@ char letters[2] = {'a', 'b'};
         assert_eq!(shown[5], (Some(6.0), all));
         assert_eq!(shown[9].0, None);
 
-        let write = |v: &[(usize, f64, (bool, bool))]| src.write_cells("a", &cells, v, &[]);
+        let write = |v: &[(usize, f64, (bool, bool))]| {
+            let v: Vec<_> = v.iter().map(|&(i, v, kind)| (i, v, kind, None)).collect();
+            src.write_cells("a", &cells, &v, &[])
+        };
         assert_eq!(
             write(&[(0, 9.0, (false, false))]).unwrap(),
             text.replace("US_JP(5, 3)", "US_JP(9, 3)")
@@ -838,5 +868,32 @@ char letters[2] = {'a', 'b'};
             write(&[(1, 1.5, (true, true)), (4, 8.0, (false, false))]).unwrap(),
             text.replace("AT(US_JP(5, 3), 7)", "{US_JP(5, 3), {1.5f, 0.0f}, 0xFF, 8}")
         );
+    }
+
+    #[test]
+    fn names_for_numbers_are_values() {
+        let names = crate::cnames::Constants::scan("enum { RED, GREEN = 7, BLUE };\n").names();
+        let text = "s16 a[4] = { GREEN, 3, PURPLE, RED };\n";
+        let src = Source::new(text.into(), 3, &Default::default(), &names.into());
+        let cells = src.read("a", &[4]).unwrap();
+        let shown = |c: &Cell| match c {
+            Cell::Name(l) => format!("{}={}", l.text, l.value),
+            Cell::Number(l) => l.text.clone(),
+            _ => "?".into(),
+        };
+        let all: Vec<_> = cells.iter().map(shown).collect();
+        assert_eq!(all, ["GREEN=7", "3", "?", "RED=0"]);
+        let int = (false, false);
+        let new = [
+            (0, 8.0, int, Some("BLUE".to_string())),
+            (1, 7.0, int, Some("GREEN".to_string())),
+            (3, 12.0, int, None),
+        ];
+        assert_eq!(
+            src.write_cells("a", &cells, &new, &[]).unwrap(),
+            "s16 a[4] = { BLUE, GREEN, PURPLE, 12 };\n"
+        );
+        let unknown = [(2, 1.0, int, None)];
+        assert!(src.write_cells("a", &cells, &unknown, &[]).is_err());
     }
 }

@@ -89,8 +89,15 @@ place is filled with zeros.
 A table of C structs has a row for each struct and a column for each of its
 fields, such as `pos.x` or `bonus[1]`. `cstruct.rs` works out where the fields
 are from the decomp's declarations. Pointers are left out. A field the source
-sets with a name or a macro is shown and can't be changed. In a folder that
+sets with a macro or a sum is shown and can't be changed. In a folder that
 declares the struct in another way than the index, the whole table can't be.
+
+A number the source writes as a name, such as `CHAR_ID_MARIO`, is picked from a
+list. The list holds the enum or the block of `#define`s that the column's names
+come from (`crates/mssb-core/src/cnames.rs`), and any number can still be typed.
+A decomp folder gets the name in its source. The index keeps the lists, so they
+work on an extracted game too. A value the source writes as a plain number shows
+as a number, even when a name in the list has the same value.
 
 On an extracted game a saved table is written into `main.dol` or its REL, and
 the original bytes are kept for Restore. In a decomp folder the numbers are

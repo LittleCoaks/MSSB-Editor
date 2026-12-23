@@ -297,6 +297,20 @@ fn every_kind_of_edit_can_be_undone() {
     let t = post(&key, &json!({"changes": {"0": old + 1.0}}));
     assert_eq!(t["values"][0].as_f64(), Some(old + 1.0), "{key}");
 
+    // one picked by its name
+    let named = tables
+        .iter()
+        .find(|t| t["name"] == "recordsCharacterToCharID")
+        .expect("a table of characters");
+    let named = format!("/api/table?key={}", named["key"].as_str().unwrap());
+    let t = post(&named, &json!({"changes": {"0": "CHAR_ID_LUIGI"}}));
+    assert_eq!(
+        (&t["values"][0], &t["original"][0]),
+        (&json!(1.0), &json!(0.0))
+    );
+    let t = post(&named.replace("table?", "table/restore?"), &json!({}));
+    assert_eq!(t["values"], t["original"]);
+
     // a sound effect and a music track
     let group = 30;
     let was = get(&format!("/api/entry/{group}/audio/0.wav"));
