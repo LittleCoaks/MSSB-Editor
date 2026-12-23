@@ -165,6 +165,7 @@ type MaterialKey = (
     u32,
     Option<(usize, usize)>,
     Option<OverlayKey>,
+    (usize, usize),
 );
 
 /// The glTF buffer, views, accessors, images, textures, materials and samplers
@@ -178,6 +179,8 @@ struct Writer<'a> {
     samplers: Vec<Value>,
     materials: Vec<Value>,
     mat_for: HashMap<MaterialKey, usize>,
+    /// how many materials have the same first part of their name
+    names: HashMap<String, usize>,
     tex_index: HashMap<(usize, u32), usize>,
     image_index: HashMap<usize, usize>,
     sampler_index: HashMap<u32, usize>,
@@ -202,6 +205,7 @@ impl<'a> Writer<'a> {
             samplers: Vec::new(),
             materials: Vec::new(),
             mat_for: HashMap::new(),
+            names: HashMap::new(),
             tex_index: HashMap::new(),
             image_index: HashMap::new(),
             sampler_index: HashMap::new(),
@@ -285,6 +289,9 @@ impl<'a> Writer<'a> {
     /// would throw away. `masked` is the mask and the picture of a draw whose `tex` is the two
     /// in one, each as a glTF texture: a viewer that knows them can draw the picture at its
     /// own size. `over` is the same for what the draw lays over that (`extras.overlay`).
+    /// Draws with another `look` (`Draw::look` and their pass, see `passes`) get a material of
+    /// their own, and every material has a name of its own: an import finds the console's
+    /// settings and the drawing order by it.
     #[allow(clippy::too_many_arguments)]
     fn material(
         &mut self,
@@ -295,8 +302,9 @@ impl<'a> Writer<'a> {
         wrap: u32,
         masked: Option<(usize, usize)>,
         over: Option<OverlayKey>,
+        look: (usize, usize),
     ) -> usize {
-        let key = (tex, decal, see_through, glow, wrap, masked, over);
+        let key = (tex, decal, see_through, glow, wrap, masked, over, look);
         if let Some(&i) = self.mat_for.get(&key) {
             return i;
         }
@@ -314,6 +322,11 @@ impl<'a> Writer<'a> {
         }
         if see_through {
             name.push_str("_fade");
+        }
+        let same = self.names.entry(name.clone()).or_insert(0);
+        *same += 1;
+        if *same > 1 {
+            name.push_str(&format!("_{same}"));
         }
         let mut mat = json!({
             "name": name,
@@ -625,6 +638,57 @@ fn overlay<'a>(w: &mut Writer, m: &Mesh, d: &'a Draw) -> Option<(&'a Overlay, Ov
     Some((o, key))
 }
 
+/// Which pass each draw of a mesh belongs to, among those that look the same.
+///
+/// A 3D program puts all that has one material together, and the console draws in order: what
+/// lies in a surface, or lets it shine through, has to come after it. So a draw can only join
+/// an earlier one with its look when nothing that touches it comes in between. Otherwise it
+/// starts a new pass, which gets a material of its own.
+fn passes(m: &Mesh, levels: &[usize], clear: &[bool]) -> Vec<usize> {
+    let boxes: Vec<[[f64; 2]; 3]> = m
+        .draws
+        .iter()
+        .map(|d| {
+            let points = || {
+                d.tris
+                    .iter()
+                    .flatten()
+                    .filter_map(|k| m.positions.get(k.0?))
+            };
+            [0, 1, 2].map(|axis| {
+                let on = || points().map(|p| p[axis]);
+                [on().fold(f64::MAX, f64::min), on().fold(f64::MIN, f64::max)]
+            })
+        })
+        .collect();
+    let touch = |a: usize, b: usize| {
+        let near = |a: &[f64; 2], b: &[f64; 2]| a[0] <= b[1] + 0.01 && b[0] <= a[1] + 0.01;
+        let ordered = |i: usize| clear[i] || levels[i] > 0;
+        (ordered(a) || ordered(b)) && boxes[a].iter().zip(&boxes[b]).all(|(a, b)| near(a, b))
+    };
+    // the draws of each pass, in the order the passes begin
+    let mut all: Vec<(usize, usize, Vec<usize>)> = Vec::new();
+    let mut out = Vec::with_capacity(m.draws.len());
+    for (i, d) in m.draws.iter().enumerate() {
+        let after = all.iter().rposition(|p| p.2.iter().any(|&j| touch(i, j)));
+        // a pass that begins no earlier than the last one this draw touches
+        let from = after.unwrap_or(0);
+        let known = all[from..].iter_mut().find(|p| p.0 == d.look);
+        match known {
+            Some(p) => {
+                p.2.push(i);
+                out.push(p.1);
+            }
+            None => {
+                let pass = all.iter().filter(|p| p.0 == d.look).count();
+                all.push((d.look, pass, vec![i]));
+                out.push(pass);
+            }
+        }
+    }
+    out
+}
+
 /// The primitives of one mesh, in c3.py's order: per draw, its vertex
 /// accessors, then the index accessor, then the material.
 fn mesh_primitives(
@@ -684,6 +748,12 @@ fn mesh_primitives(
         })
         .collect();
 
+    let clear: Vec<bool> = m
+        .draws
+        .iter()
+        .map(|d| mode(d.texture).is_some_and(|k| k != "opaque") || !solid(d))
+        .collect();
+    let passes = passes(m, &levels, &clear);
     for (di, d) in m.draws.iter().enumerate() {
         let layer = masked(w, m, d);
         let over = overlay(w, m, d);
@@ -879,6 +949,7 @@ fn mesh_primitives(
             d.wrap,
             layer.map(|l| l.1),
             over.map(|o| o.1),
+            (d.look, passes[di]),
         );
         prims.push(json!({
             "attributes": Value::Object(attrs),
@@ -952,11 +1023,19 @@ pub fn to_glb(
     let mut nodes: Vec<Value> = Vec::new();
     let mut meshes: Vec<Value> = Vec::new();
     let mut mesh_node_of: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut names: HashMap<&str, usize> = HashMap::new();
     for (mi, m) in model.meshes.iter().enumerate() {
         let prims = mesh_primitives(&mut w, m, mi, skinned, &skin);
         if !prims.is_empty() {
-            meshes.push(json!({"name": m.name, "primitives": prims}));
-            nodes.push(json!({"mesh": meshes.len() - 1, "name": m.name}));
+            // two parts of a model can have the same name; an import tells them apart by it
+            let same = names.entry(&m.name).or_insert(0);
+            *same += 1;
+            let name = match *same {
+                1 => m.name.clone(),
+                n => format!("{}_{n}", m.name),
+            };
+            meshes.push(json!({"name": name, "primitives": prims}));
+            nodes.push(json!({"mesh": meshes.len() - 1, "name": name}));
             mesh_node_of.insert(mi, nodes.len() - 1);
         }
     }
@@ -1124,6 +1203,22 @@ mod tests {
             ));
         }
         Mesh::new("m", positions, vec![], vec![], draws)
+    }
+
+    #[test]
+    fn a_draw_stays_behind_what_it_lies_on() {
+        // grass, an edge of grass on dirt that is drawn before and after it, and far away the
+        // same edge again
+        let mut m = flat_mesh(&[0.0, 0.0, 0.0, 50.0]);
+        for (d, look) in m.draws.iter_mut().zip([1, 0, 1, 1]) {
+            d.look = look;
+        }
+        assert_eq!(
+            passes(&m, &[0, 1, 2, 0], &[true, false, true, true]),
+            [0, 0, 1, 0]
+        );
+        // nothing to keep in order where nothing is laid over another or seen through
+        assert_eq!(passes(&m, &[0; 4], &[false; 4]), [0, 0, 0, 0]);
     }
 
     #[test]
