@@ -60,6 +60,7 @@ pub mod park_collision;
 pub mod park_size;
 pub mod placement;
 pub mod places;
+pub mod player;
 pub mod playtest;
 pub mod presets;
 pub mod project;

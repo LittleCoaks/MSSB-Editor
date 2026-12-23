@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use mssb_core::game::Game;
+use mssb_core::player::KNOWN;
 use mssb_core::song::{parse_songs, EventKind};
 use mssb_core::store::Store;
 
@@ -27,13 +28,16 @@ fn every_note_has_an_instrument() {
                 let c = usize::from(ev.channel);
                 match ev.kind {
                     EventKind::Program => program[c] = Some(ev.a),
-                    EventKind::Control => {}
+                    EventKind::Control | EventKind::Bend | EventKind::Modulation => {}
                     EventKind::Note => {
                         let p = program[c].expect("a note before its instrument");
-                        let voices = bank.voices(p, ev.a, c == 9).unwrap();
-                        if voices.is_empty() {
+                        let commands = bank.commands(p, ev.a, c == 9).unwrap();
+                        if commands.is_empty() {
                             silent.push((*name, ev.channel, p, ev.a));
                         }
+                        // the player carries out everything that the instruments ask for
+                        let odd: Vec<_> = commands.iter().filter(|c| !KNOWN.contains(c)).collect();
+                        assert!(odd.is_empty(), "{name}: {odd:x?}");
                     }
                 }
             }

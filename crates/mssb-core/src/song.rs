@@ -5,8 +5,7 @@
 //! The game's sequenced music lives in two files referenced from game.rel: a
 //! container whose sections are 19 song arrangements, and a one-song container.
 //! `sndSeqPlayEx` plays them on the instrument bank (MusyX group 31). The
-//! arrangement layout is the one `seqStartPlay` in the decomp's seq.c parses,
-//! an older MusyX version without the loop-point table:
+//! arrangement layout is the one `seqStartPlay` in the decomp's seq.c parses:
 //!
 //! ```text
 //!     ARR     0x00 u32 tTab      track table: 64 x u32 offset of a TENTRY list (0 = unused)
@@ -14,10 +13,11 @@
 //!             0x08 u32 tmTab     MIDI channel per track (u8 x 64, 0xFF = none)
 //!             0x0C u32 mTrack    tempo track: {u32 time, u32 bpm} until time 0xFFFFFFFF (0 = constant)
 //!             0x10 u32 info      bits 0..27 bpm (<<10 when bit 30 set), bit 31 = track sections used
-//!             0x14 u32 tsTab
+//!             0x14 u32 loopPoint the time that a song with looping tracks goes back to
 //!     TENTRY  (0xC) u32 time, u8 prgChange (0xFF none), u8 velocity (0xFF none), u8 res[2],
-//!             u16 pattern (0xFFFF ends the track, 0xFFFE loops), s8 transpose, s8 velocityAdd
-//!     pattern u32 pitchBendStream, u32 modulationStream, then events:
+//!             u16 pattern (0xFFFF ends the track, 0xFFFE loops: the last u16 is then the entry
+//!             to go on with), s8 transpose, s8 velocityAdd
+//!     pattern u32 8, u32 pitchBendStream, u32 modulationStream (0 = none), then events:
 //!             u16 dt, u8 key, u8 velocity            (4 bytes) when key & 0x80:
 //!                 velocity 0    -> program change key & 0x7F
 //!                 velocity 1    -> controller 0x82 (MusyX)
@@ -25,8 +25,10 @@
 //!             u16 dt, u8 0, u8 0                     (4 bytes) rest
 //!             u16 dt, u8 key, u8 velocity, u16 len   (6 bytes) note
 //!             key 0xFF, velocity 0xFF ends the pattern
-//!     Times are ticks (384 per quarter note, judging by the note lengths);
-//!     each event's time is a delta from the previous event in the pattern.
+//!     stream  pairs of (delta time, change of the value) until the bytes 80 00. Each is one byte
+//!             with 7 bits, or two with 15 when the first has 0x80; changes are signed.
+//!     Times are ticks (384 per quarter note). Each event's time is a delta from the previous
+//!     event in the pattern or stream.
 //! ```
 //!
 //! All offsets are relative to the arrangement start.
@@ -90,6 +92,10 @@ pub enum EventKind {
     Note,
     Program,
     Control,
+    /// Pitch bend: 14 bits in `a` (high) and `b` (low), 0x2000 is the middle.
+    Bend,
+    /// The modulation wheel, in 14 bits like the pitch bend.
+    Modulation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +103,7 @@ pub struct Event {
     /// absolute ticks
     pub time: i64,
     pub kind: EventKind,
+    pub track: u8,
     pub channel: u8,
     /// key / program / controller
     pub a: u8,
@@ -104,6 +111,15 @@ pub struct Event {
     pub b: u8,
     /// note length in ticks
     pub length: u16,
+}
+
+/// The part that a song plays again and again: from `end` it goes back to `start`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Repeat {
+    pub start: i64,
+    pub end: i64,
+    /// A bit for each track that plays again. The others end for good.
+    pub tracks: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,8 +130,10 @@ pub struct Song {
     pub tempo: Vec<(u32, u32)>,
     /// per track, 0xFF = none
     pub channels: Vec<u8>,
+    /// By time, and for the same time by track, in the order that the track has them.
     pub events: Vec<Event>,
     pub track_count: usize,
+    pub repeat: Option<Repeat>,
 }
 
 impl Song {
@@ -250,7 +268,7 @@ pub fn song_offsets(data: &[u8]) -> Result<Vec<usize>> {
 }
 
 pub fn parse_song(data: &[u8], base: usize) -> Result<Song> {
-    let [t, p, tm, mt, info, _ts] = be_u32s::<6>(data, base)
+    let [t, p, tm, mt, info, back] = be_u32s::<6>(data, base)
         .ok_or_else(|| anyhow!("song header at {base:#x} runs past the data"))?;
     let mut bpm = info & 0x0FFF_FFFF;
     if info & 0x4000_0000 != 0 {
@@ -284,7 +302,9 @@ pub fn parse_song(data: &[u8], base: usize) -> Result<Song> {
         channels,
         events: Vec::new(),
         track_count: 0,
+        repeat: None,
     };
+    let (mut looping, mut last) = (0u64, 0i64);
     let tabs = be_u32s::<64>(data, at(base, t))
         .ok_or_else(|| anyhow!("song track table runs past the data"))?;
     let ptab_base = at(base, p);
@@ -310,12 +330,18 @@ pub fn parse_song(data: &[u8], base: usize) -> Result<Song> {
             let veladd = rec[11] as i8;
             pos += 12;
             if pat == 0xFFFF || pat == 0xFFFE {
+                last = last.max(i64::from(time));
+                if pat == 0xFFFE {
+                    looping |= 1 << tr;
+                }
                 break;
             }
+            let track = tr as u8;
             if prg != 0xFF {
                 song.events.push(Event {
                     time: i64::from(time),
                     kind: EventKind::Program,
+                    track,
                     channel: chan,
                     a: prg,
                     b: 0,
@@ -326,6 +352,7 @@ pub fn parse_song(data: &[u8], base: usize) -> Result<Song> {
                 song.events.push(Event {
                     time: i64::from(time),
                     kind: EventKind::Control,
+                    track,
                     channel: chan,
                     a: 7,
                     b: vel,
@@ -338,61 +365,119 @@ pub fn parse_song(data: &[u8], base: usize) -> Result<Song> {
             } else {
                 0
             };
-            if poff == 0 || at(base, poff).saturating_add(8) > data.len() {
+            if poff == 0 || at(base, poff).saturating_add(12) > data.len() {
                 continue;
             }
-            decode_pattern(
-                data,
-                at(base, poff) + 8,
-                i64::from(time),
-                chan,
-                transpose,
-                veladd,
-                &mut song.events,
-            );
+            let mut events = Vec::new();
+            let [_, bend, modulation] = be_u32s::<3>(data, at(base, poff)).unwrap_or_default();
+            for (off, from, kind) in [
+                (modulation, 0, EventKind::Modulation),
+                (bend, 0x2000, EventKind::Bend),
+            ] {
+                if off != 0 {
+                    decode_stream(data, at(base, off), from, kind, &mut events);
+                }
+            }
+            let start = at(base, poff) + 12;
+            let end = decode_pattern(data, start, transpose, veladd, &mut events);
+            // the wheels stop with the pattern
+            events.retain(|e| e.time <= end);
+            // the sequencer moves the wheels before it starts a note of the same time
+            events.sort_by_key(|e| e.time);
+            song.events.extend(events.into_iter().map(|e| Event {
+                time: e.time + i64::from(time),
+                track,
+                channel: chan,
+                ..e
+            }));
         }
     }
-    // Python sorts by (time, kind != program, kind != control): program changes
-    // first, then controllers, then notes, all stable within those groups.
-    song.events.sort_by_key(|e| {
-        let rank = match e.kind {
-            EventKind::Program => 0,
-            EventKind::Control => 1,
-            EventKind::Note => 2,
-        };
-        (e.time, rank)
-    });
+    // stable, so each track keeps its order
+    song.events.sort_by_key(|e| e.time);
+    if looping != 0 {
+        song.repeat = Some(Repeat {
+            start: i64::from(back),
+            end: last,
+            tracks: looping,
+        });
+    }
     Ok(song)
 }
 
+/// `GetStreamValue`: a delta time and a change, or None at the end of the stream.
+fn stream_value(data: &[u8], pos: &mut usize) -> Option<(i64, i64)> {
+    let first = bytes_at(data, *pos, 2)?;
+    if first == [0x80, 0] {
+        return None;
+    }
+    let mut next = |bits: u32| {
+        let b = *data.get(*pos)?;
+        *pos += 1;
+        let (mut v, mut bits) = (i64::from(b & 0x7F), bits);
+        if b & 0x80 != 0 {
+            v = v << 8 | i64::from(*data.get(*pos)?);
+            *pos += 1;
+            bits += 8;
+        }
+        Some((v, bits))
+    };
+    let (dt, _) = next(7)?;
+    let (v, bits) = next(7)?;
+    let signed = if v >> (bits - 1) & 1 == 1 {
+        v - (1 << bits)
+    } else {
+        v
+    };
+    Some((dt, signed))
+}
+
+/// A pattern's pitch bend or modulation. Times are from the pattern's start.
+fn decode_stream(data: &[u8], start: usize, from: i64, kind: EventKind, out: &mut Vec<Event>) {
+    let (mut pos, mut time, mut value) = (start, 0, from);
+    while let Some((dt, change)) = stream_value(data, &mut pos) {
+        time += dt;
+        value = (value + change).clamp(0, 0x3FFF);
+        out.push(Event {
+            time,
+            kind,
+            track: 0,
+            channel: 0,
+            a: (value >> 7) as u8,
+            b: (value & 0x7F) as u8,
+            length: 0,
+        });
+    }
+}
+
+/// A pattern's events, and when it ends. Times are from its start, and the caller fills in the
+/// track.
 fn decode_pattern(
     data: &[u8],
     start: usize,
-    base_time: i64,
-    chan: u8,
     transpose: i8,
     veladd: i8,
     out: &mut Vec<Event>,
-) {
-    let mut t = base_time;
+) -> i64 {
+    let mut t = 0;
     let mut pos = start;
     for _ in 0..(1 << 16) {
         let Some(h) = bytes_at(data, pos, 4) else {
-            return;
+            return t;
         };
         let dt = u16::from_be_bytes([h[0], h[1]]);
         let (key, vel) = (h[2], h[3]);
-        if key == 0xFF && vel == 0xFF {
-            return;
-        }
         t += i64::from(dt);
+        if key == 0xFF && vel == 0xFF {
+            return t;
+        }
         if key & 0x80 != 0 {
             pos += 4;
             if vel == 0 {
                 out.push(Event {
                     time: t,
                     kind: EventKind::Program,
-                    channel: chan,
+                    track: 0,
+                    channel: 0,
                     a: key & 0x7F,
                     b: 0,
                     length: 0,
@@ -400,12 +485,13 @@ fn decode_pattern(
             } else if vel & 0x80 != 0 {
                 // the MusyX controller form; (vel & 0x7F) < 0x80 always holds
                 let ctl = vel & 0x7F;
-                // channel-mode messages (0x78+) and MusyX specials are skipped
-                if ctl < 120 {
+                // reset and "all notes off" are the only channel messages that MusyX knows
+                if ctl < 120 || ctl == 121 || ctl == 123 {
                     out.push(Event {
                         time: t,
                         kind: EventKind::Control,
-                        channel: chan,
+                        track: 0,
+                        channel: 0,
                         a: ctl,
                         b: key & 0x7F,
                         length: 0,
@@ -419,7 +505,7 @@ fn decode_pattern(
             continue;
         }
         let Some(rest) = bytes_at(data, pos, 6) else {
-            return;
+            return t;
         };
         let length = u16::from_be_bytes([rest[4], rest[5]]);
         pos += 6;
@@ -428,12 +514,14 @@ fn decode_pattern(
         out.push(Event {
             time: t,
             kind: EventKind::Note,
-            channel: chan,
+            track: 0,
+            channel: 0,
             a: k,
             b: v,
             length,
         });
     }
+    t
 }
 
 pub fn parse_songs(data: &[u8]) -> Result<Vec<Song>> {
@@ -486,6 +574,10 @@ pub fn to_midi(song: &Song, name: &str) -> Result<Vec<u8>> {
             EventKind::Program => lst.push((e.time, 0, vec![0xC0 | e.channel, e.a & 0x7F])),
             EventKind::Control => {
                 lst.push((e.time, 0, vec![0xB0 | e.channel, e.a & 0x7F, e.b & 0x7F]))
+            }
+            EventKind::Bend => lst.push((e.time, 0, vec![0xE0 | e.channel, e.b, e.a])),
+            EventKind::Modulation => {
+                lst.push((e.time, 0, vec![0xB0 | e.channel, 1, e.a, 0, 33, e.b]))
             }
         }
     }
@@ -586,7 +678,7 @@ mod tests {
         for v in [0u32, bpm, 0xFFFF_FFFF, 0xFFFF_FFFF] {
             out.extend(v.to_be_bytes());
         }
-        out.extend([0u8; 8]); // pitch bend and modulation streams
+        out.extend([0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0]); // no pitch bend or modulation
         out.extend(events);
         out
     }
@@ -640,6 +732,35 @@ mod tests {
         assert_eq!(&mid[12..14], &(PPQ as u16).to_be_bytes());
         assert_eq!(mid.windows(4).filter(|w| *w == b"MTrk").count(), 2);
         assert!(mid.windows(3).any(|w| w == [0xFF, 0x51, 0x03]));
+    }
+
+    #[test]
+    fn streams_hold_changes() {
+        // 5 ticks: +1, 0x100 ticks: -2, 3 ticks: +0x1000, end
+        let bytes = [5, 1, 0x81, 0x00, 0x7E, 3, 0x90, 0x00, 0x80, 0x00];
+        let mut out = Vec::new();
+        decode_stream(&bytes, 0, 0x2000, EventKind::Bend, &mut out);
+        let got: Vec<(i64, i64)> = out
+            .iter()
+            .map(|e| (e.time, i64::from(e.a) << 7 | i64::from(e.b)))
+            .collect();
+        assert_eq!(got, [(5, 0x2001), (0x105, 0x1FFF), (0x108, 0x2FFF)]);
+    }
+
+    #[test]
+    fn a_looping_track_goes_back() {
+        let mut data = arrangement(120);
+        data[0x14..0x18].copy_from_slice(&96u32.to_be_bytes());
+        let end = 0x18 + 256 + 12;
+        data[end..end + 4].copy_from_slice(&768u32.to_be_bytes());
+        data[end + 8..end + 10].copy_from_slice(&0xFFFEu16.to_be_bytes());
+        let song = parse_song(&data, 0).unwrap();
+        let repeat = Repeat {
+            start: 96,
+            end: 768,
+            tracks: 1,
+        };
+        assert_eq!(song.repeat, Some(repeat));
     }
 
     #[test]
