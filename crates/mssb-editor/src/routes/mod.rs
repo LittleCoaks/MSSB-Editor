@@ -95,6 +95,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("GET", "/api/added", added::get_added),
     ("POST", "/api/added", added::post_added),
     ("POST", "/api/added/copy", added::post_copy),
+    ("POST", "/api/added/refresh", added::post_refresh),
     ("GET", "/api/added/{id}", added::get_one),
     ("POST", "/api/added/{id}/rename", added::post_rename),
     ("POST", "/api/added/{id}/remove", added::post_remove),

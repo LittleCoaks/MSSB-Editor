@@ -133,7 +133,7 @@ class AppState {
   /** Whether files can be replaced in the open game as it is now. */
   get canEdit() { return !!this.game?.edit_ready }
   /** The same for one file: an added copy holds what the disc has. */
-  canEditFile(id: number) { return this.canEdit && !['added:copy', 'added:pictures'].includes(this.entries.get(id)?.tag ?? '') }
+  canEditFile(id: number) { return this.canEdit && !['added:copy', 'added:pictures', 'added:built'].includes(this.entries.get(id)?.tag ?? '') }
 }
 
 export const app = new AppState()

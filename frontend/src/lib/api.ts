@@ -109,6 +109,7 @@ export interface AddedFile {
   sounds: { group: string; names: string[]; files: string[]; memory: number; free: number; scene: string } | null
   copy: string | null; copy_id: number | null
   pictures: [number, string][]      // of a copy: the textures with a PNG of the mod's own
+  made_by_build: { path: string; there: boolean } | null
   files: string[]; used_in: string[]; built: number | null
 }
 interface Changed { ok: boolean; id: number | null }
@@ -182,6 +183,7 @@ export const api = {
   added: (id: number) => j<AddedFile>(`/api/added/${id}`),
   addFile: (fd: FormData) => j<Changed>('/api/added', { method: 'POST', body: fd }),
   copyFile: (of: number, name: string) => j<Changed>('/api/added/copy', { method: 'POST', body: JSON.stringify({ of, name }) }),
+  refreshAdded: () => j<Changed>('/api/added/refresh', { method: 'POST' }),
   renameAdded: (id: number, name: string) => j<Changed>(`/api/added/${id}/rename`, { method: 'POST', body: JSON.stringify({ name }) }),
   restorePicture: (id: number, n: number) => j<Changed>(`/api/added/${id}/pictures/${n}/restore`, { method: 'POST' }),
   addSound: (id: number, fd: FormData) => j<Changed>(`/api/added/${id}/sounds`, { method: 'POST', body: fd }),

@@ -40,6 +40,10 @@ file = "my_logo.dat"                 # beside the description, already in the ga
 ```
 
 ```toml
+built = "my_font.dat"                # the same, made by your own build step; see below
+```
+
+```toml
 copy = "stadium/mario_stadium.dat"   # one of the game's files, by its path in assets/
 
 [pictures]                           # only if you change any
@@ -58,12 +62,42 @@ copy = "stadium/mario_stadium.dat"   # one of the game's files, by its path in a
   same as one of them.
 - Names have letters, digits, `_` and `-`, with `/` between folders. Two names
   that would be the same in C, such as `my-logo` and `my_logo`, are refused.
-- `compress = false` under `file` or `pictures` stores it uncompressed, for code that streams
+- `compress = false` under `file`, `built` or `pictures` stores it uncompressed, for code that streams
   it from the disc.
 - Both releases of the game use the same lines. A table such as `[GYQJ01]` holds
   different ones for that release.
 - Git doesn't keep empty folders. If your code always includes the header below,
   put a README in `added/` so the folder, and with it the header, is always there.
+
+### A file your build makes
+
+`built` is for a file that a script of yours makes, such as one cut from the game's own
+art, which you can't commit. The path starts in the release's build folder, so
+`built = "my_font.dat"` is `build/GYQE01/my_font.dat`, or `build/GYQJ01/my_font.dat`
+for the Japanese release. It has to be in the game's format.
+
+Make it with a ninja step in `configure.py`, which lists the script and everything it
+reads as inputs:
+
+```python
+config.custom_build_rules = [
+    {"name": "my_font", "command": "$python tools/my_font.py $out", "description": "FONT $out"},
+]
+config.custom_build_steps = {
+    "pre-compile": [
+        {
+            "rule": "my_font",
+            "outputs": config.build_dir / config.version / "my_font.dat",
+            "implicit": ["tools/my_font.py"],
+        },
+    ],
+}
+```
+
+Build runs the step when one of its inputs is newer than the file, and packs what it made.
+It stops if no step makes the file, or if the step ran and the file isn't there.
+Its C name is there from the first build on, because it doesn't depend on the contents.
+In the editor, its page shows what is in it once a build has made it.
 
 ## Use it in C
 
@@ -213,6 +247,9 @@ mssbtool decomp header <folder>
 
 There is no header when the folder has no `added/`. If the header is there and C
 still can't find it, your copy of mssb-dtk is too old: update it.
+
+**no step of the build makes build/....** A `built` line names a file that no ninja step
+has as an output. Add the step to `configure.py`, or remove the description.
 
 **undefined identifier 'ADDED_ASSET_...'.** The file isn't in `added/`, or has
 another name.
