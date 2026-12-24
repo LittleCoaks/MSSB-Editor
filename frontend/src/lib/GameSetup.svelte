@@ -250,33 +250,31 @@
           {@render indexing()}
         </div>
       {:else if g.version && g.version !== 'GYQE01' && !g.project}
-        <div class="dim">Index built {g.index_built} · community asset names are only known for the American disc.</div>
+        <div class="dim">Fewer files have names here than on the American disc.</div>
       {/if}
       {#if g.project}
-        <div class="ok">Editing enabled. Replaced files are saved in {g.files_dir}.
+        <div class="ok">Ready to edit. Replaced files are saved in {g.files_dir}.
           Build (top right) compiles the code and puts everything in an ISO.</div>
         <div class="dim">Changes to the game's code (character clones, tables) are made in the decomp folder's C source.</div>
       {:else if g.writable}
-        <div class="ok">Editing enabled — changes go to {g.files_dir}</div>
+        <div class="ok">{g.edit_ready ? 'Ready to edit.' : 'Music can be changed.'} Changes go to {g.files_dir}{g.iso ? ', not to your disc image' : ''}.</div>
         {#if !g.edit_ready && g.iso}
-          <div class="row" style="margin-top:8px"><span class="dim">Music editing works now. Replacing textures/models/other files also needs ZZZZ.dat and aaaa.dat in the folder (~452 MB):</span>
+          <div class="row" style="margin-top:8px"><span class="dim">To change everything else too, the editor copies the game's other files (450 MB):</span>
             <button onclick={() => extract('ZZZZ.dat,aaaa.dat')}>Prepare for editing</button></div>
           {#if dump}
             <div class="row" style="margin-top:8px">
               {#if dump.state === 'running'}<span class="bar"><i style="width:{Math.round(dump.progress * 100)}%"></i></span> {Math.round(dump.progress * 100)}% <StopJob job={dump} />
               {:else if dump.state === 'stopped'}<span class="dim">Stopped. The files copied so far are kept, and starting again goes on from there.</span>
               {:else if dump.state === 'error'}<span class="warn">{dump.error}</span>
-              {:else}<span class="ok">Done. File replacement is now enabled.</span>{/if}
+              {:else}<span class="ok">Done. Everything can be changed now.</span>{/if}
             </div>
           {/if}
-        {:else if g.edit_ready}
-          <div class="ok">File replacement enabled (ZZZZ.dat, aaaa.dat and main.dol are in the folder).</div>
         {/if}
       {:else}
-        <div class="warn">View only. To change music or assets, extract the image to a folder:</div>
+        <div class="warn">View only. To change the game, copy it out of the disc image into a folder. The image stays as it is.</div>
         <div class="row" style="margin-top:8px">
-          <button onclick={() => extract('snd/')}>Extract just what music editing needs (~180 MB)</button>
-          <button onclick={() => extract('')}>Extract the whole game (600 MB)</button>
+          <button class="primary" onclick={() => extract('')}>Extract the whole game (600 MB)</button>
+          <button onclick={() => extract('snd/')}>Only the music (180 MB)</button>
           <span class="dim">→ {g.default_dump}</span>
         </div>
         {#if dump}
@@ -299,7 +297,7 @@
             <button class:primary={r.key === g.release} aria-pressed={r.key === g.release} disabled={relBusy || discJob?.state === 'running'} onclick={() => r.key !== g.release && setRelease(r.key)}>{r.word} ({r.key}){r.extracted ? '' : ' · needs its disc'}</button>
           {/each}
         </div>
-        <div class="dim" style="margin-top:6px">Each release has its own files and its own ISO. They share the C source, so a change there can reach both.</div>
+        <div class="dim" style="margin-top:6px">Each release has its own files and its own ISO. They share the C source, so a change there can reach the others.</div>
         {#if relMsg}<div class="warn">{relMsg}</div>{/if}
       </div>
     {/if}

@@ -15,7 +15,7 @@ button:hover, .btn:hover { border-color: var(--acc); }
 button.primary { background: var(--acc); border-color: var(--acc); color: #0b1a2e; font-weight: 600; }
 button.danger { border-color: var(--warn); color: var(--warn); }
 button:disabled { opacity: .5; cursor: default; }
-input:not([type]), input[type=text], input[type=search], select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); padding: 6px 8px; border-radius: 6px; font: inherit; }
+input:not([type]), input[type=text], input[type=search], input[type=number], select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); padding: 6px 8px; border-radius: 6px; font: inherit; }
 code { background: #0f1115; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
 pre { background: #0f1115; padding: 10px; border-radius: 6px; overflow: auto; font: 12px/1.4 ui-monospace, Consolas, monospace; margin: 0; }
 .dim { color: var(--dim); }

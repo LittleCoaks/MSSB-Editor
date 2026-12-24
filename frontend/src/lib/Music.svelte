@@ -159,6 +159,7 @@
         <button onclick={saveAll} disabled={!info}>Save all as WAV</button>
       {/if}
     </div>
+    {#if songs.length}<div class="dim small" style="margin-bottom:6px">The short tunes at the start of a game, a home run and so on are made of notes: {#each songs as e, i (e.id)}{i ? ', ' : ''}<a href={to('file', e.id)}>{app.nameOf(e)}</a>{/each}. Play them, or bring your own as MIDI.</div>{/if}
     {#if !saving && saveMsg}<div class="dim small" style="margin-bottom:6px">{saveMsg}</div>{/if}
     {#if noWav}<div class="dim small" style="margin-bottom:6px">{noWav} {noWav === 1 ? 'track is' : 'tracks are'} not on disc, so {noWav === 1 ? 'it is' : 'they are'} left out of Save all.</div>{/if}
     <table class="tracks">
@@ -177,19 +178,6 @@
       </tbody>
     </table>
   </section>
-
-  <section class="block">
-    <h2>Sequenced songs</h2>
-    {#if songs.length}
-      <ul class="songs">
-        {#each songs as e (e.id)}
-          <li><a href={to('file', e.id)}>{app.nameOf(e)}</a> <span class="dim small mono">{e.path}</span></li>
-        {/each}
-      </ul>
-    {:else}
-      <p class="dim">No sequenced songs found.</p>
-    {/if}
-  </section>
 </div>
 
 <style>
@@ -200,8 +188,5 @@
   .head { margin-bottom: 8px; }
   .head h2 { margin: 0; }
   .tracks { width: 100%; }
-  .songs { list-style: none; margin: 0; padding: 0; }
-  .songs li { padding: 6px 0; border-bottom: 1px solid var(--line); }
-  .mono { font-family: ui-monospace, Consolas, monospace; }
   @media (max-width: 1000px) { .steps { grid-template-columns: 1fr; } }
 </style>

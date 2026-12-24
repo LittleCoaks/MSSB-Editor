@@ -200,7 +200,7 @@
         <button class="danger" onclick={restore} disabled={busy}>Restore original</button>
       {/if}
       {#if d.archive === 'ZZZZ.dat' && !app.canEdit}
-        <span class="dim small">This game is view only. <a href={to('settings')}>Prepare it for editing</a> to replace files.</span>
+        <span class="dim small">{app.game?.writable ? 'Only music can be changed so far.' : 'This game is view only.'} <a href={to('settings')}>Prepare it for editing</a> to replace files.</span>
       {:else if d.archive === 'disc'}
         <span class="dim small">Music is replaced on the <a href={to('music')}>Music page</a>.</span>
       {/if}
