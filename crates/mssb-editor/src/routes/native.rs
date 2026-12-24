@@ -6,8 +6,10 @@
 //! `POST /api/native/unsaved?on=1|0`. While it does, the window asks the page
 //! first, and the page closes the window with `POST /api/native/close`.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use mssb_core::config::extract_dir;
 use serde_json::json;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
@@ -24,6 +26,32 @@ static ASKED: AtomicBool = AtomicBool::new(false);
 /// time is stuck, and must not keep the window open.
 pub fn hold_close() -> bool {
     UNSAVED.load(Ordering::SeqCst) && !ASKED.swap(true, Ordering::SeqCst)
+}
+
+/// Where a file called `name` is saved: the user's Downloads folder, or the folder for
+/// extracted files when there is no window (the dev server and the tests).
+pub fn save_path(name: &str) -> anyhow::Result<PathBuf> {
+    let dir = match crate::app_handle() {
+        Some(app) => app.path().download_dir()?,
+        None => extract_dir(),
+    };
+    std::fs::create_dir_all(&dir)?;
+    Ok(free_path(&dir, name))
+}
+
+/// `name` in `dir`, with a number after it when that file is already there.
+fn free_path(dir: &Path, name: &str) -> PathBuf {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) => (s, format!(".{e}")),
+        None => (name, String::new()),
+    };
+    let mut p = dir.join(name);
+    let mut n = 1;
+    while p.exists() {
+        p = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    p
 }
 
 pub fn post_pick(_ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {

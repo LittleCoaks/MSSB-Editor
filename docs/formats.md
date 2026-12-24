@@ -12,16 +12,20 @@ cache (`crates/mssb-core/src/movie.rs`) as JPEG frames with an index, plus the a
 The Movie tab then plays it with the audio element as the clock and frames drawn on a
 canvas.
 
-*Download MP4* turns the decoded movie into one file, built once into the cache and then
-served. With ffmpeg on PATH that is H.264 and AAC, which plays anywhere. The frame rate goes
+*Export MP4* turns the decoded movie into one file and saves it to your Downloads folder.
+With ffmpeg installed that is H.264 and AAC, which plays anywhere. The editor looks for
+ffmpeg on PATH, and on a Mac also where Homebrew and MacPorts put it. The frame rate goes
 in as the exact ratio the decoder reported (`1000000/33333`, not a rounded 30.0), so a
-five-minute intro does not drift out of sync. The audio is resampled to 48 kHz because AAC
+three-minute intro does not drift out of sync. The audio is resampled to 48 kHz because AAC
 will not take the game's 32028 Hz.
 
 Without ffmpeg the frames are muxed as they are into a Motion JPEG MP4. Nothing is
-re-encoded, so it is lossless and quick. The file is as big as the frames, a bit over
-200 KB each, so the intro runs past a gigabyte. Only a player like VLC will open it, not a
-browser. The button says MJPEG when that is what you will get.
+re-encoded, so it is lossless and quick. The file is as big as the frames, up to
+300 KB each, so the intro is about 1.5 GB. VLC opens it, but most other players don't. The
+Movie tab says so when that is what you will get.
+
+The app writes the file itself. A download through the page has to be in memory whole,
+several times over, and the intro's closed the app that way.
 
 *Export frames + WAV* still writes numbered JPEGs for a manual encode
 (`ffmpeg -framerate 30 -i frame_%05d.jpg -i audio.wav movie.mp4`) or for an editor.

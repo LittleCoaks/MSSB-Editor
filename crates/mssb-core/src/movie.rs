@@ -54,6 +54,10 @@ fn ffmpeg_name() -> &'static str {
     }
 }
 
+/// Where package managers put programs on a Mac. An app opened from the Finder or the Dock
+/// doesn't get them on its PATH.
+const MAC_BIN: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
+
 /// ffmpeg, if it is bundled beside the app or anywhere on PATH.
 pub fn ffmpeg_path() -> Option<PathBuf> {
     let exe = ffmpeg_name();
@@ -67,8 +71,10 @@ pub fn ffmpeg_path() -> Option<PathBuf> {
     if let Some(p) = bundled.into_iter().find(|p| p.is_file()) {
         return Some(p);
     }
-    let path = std::env::var_os("PATH")?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mac = MAC_BIN.iter().map(PathBuf::from);
     std::env::split_paths(&path)
+        .chain(mac.filter(|_| cfg!(target_os = "macos")))
         .map(|d| d.join(exe))
         .find(|p| p.is_file())
 }
@@ -173,9 +179,6 @@ impl Movie {
     /// The movie as one file, cached beside the frames. H.264/AAC when ffmpeg is
     /// available, otherwise the frames muxed as Motion JPEG.
     pub fn make_mp4(&self, progress: Progress) -> Result<PathBuf> {
-        if self.has_mp4() {
-            return Ok(self.mp4_path());
-        }
         let exe = ffmpeg_path();
         self.make_mp4_with(exe.as_deref(), progress)
     }
@@ -184,7 +187,9 @@ impl Movie {
     /// `.part` file and renames it into place once finished.
     pub fn make_mp4_with(&self, exe: Option<&Path>, progress: Progress) -> Result<PathBuf> {
         let dest = self.mp4_path();
-        if self.has_mp4() {
+        // one as large as the frames was made without ffmpeg, so ffmpeg makes it again
+        let size = fs::metadata(&dest).map_or(0, |m| m.len());
+        if size > 0 && (exe.is_none() || size < self.frames_size()) {
             return Ok(dest);
         }
         // Python: dest.with_suffix(".part")
@@ -215,6 +220,27 @@ impl Movie {
         }
         fs::rename(&tmp, &dest)?;
         Ok(dest)
+    }
+
+    /// `make_mp4`, with the finished file moved out of the cache. `dest` is asked for once
+    /// the file is ready. It must not exist yet.
+    ///
+    /// The app saves the file itself, because one from the built-in muxer can be over 1 GB
+    /// and a download through the page has to be in memory whole, several times over.
+    pub fn save_mp4(
+        &self,
+        dest: impl FnOnce() -> Result<PathBuf>,
+        progress: Progress,
+    ) -> Result<PathBuf> {
+        let made = self.make_mp4(progress)?;
+        let dest = dest()?;
+        move_file(&made, &dest).with_context(|| format!("saving {}", dest.display()))?;
+        Ok(dest)
+    }
+
+    /// The size of the frames, which is about the size of an MP4 made without ffmpeg.
+    pub fn frames_size(&self) -> u64 {
+        fs::metadata(self.frames_path()).map_or(0, |m| m.len())
     }
 
     /// The ffmpeg command line: H.264 and AAC, with the frame rate as the exact
@@ -343,6 +369,27 @@ impl Movie {
         out.push(wav);
         Ok(out)
     }
+}
+
+/// Moves a file, to another disk too.
+fn move_file(from: &Path, dest: &Path) -> Result<()> {
+    if fs::rename(from, dest).is_err() {
+        copy_over(from, dest)?;
+        let _ = fs::remove_file(from);
+    }
+    Ok(())
+}
+
+/// Copies a file to another disk. `dest` appears once it is complete.
+fn copy_over(from: &Path, dest: &Path) -> Result<()> {
+    let mut part = dest.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let done = fs::copy(from, &part).and_then(|_| fs::rename(&part, dest));
+    if done.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    Ok(done?)
 }
 
 /// ffmpeg output that is progress or noise, not an error to show.
@@ -726,6 +773,24 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_mp4_leaves_the_cache() {
+        let m = movie_with_seconds("save");
+        let file = m.make_mp4_with(None, None).unwrap();
+        let made = fs::read(&file).unwrap();
+        let dest = temp("save-out").join("o.mp4");
+        move_file(&file, &dest).unwrap();
+        assert!(!m.has_mp4());
+        assert_eq!(fs::read(&dest).unwrap(), made);
+
+        // to another disk
+        let other = dest.with_file_name("other.mp4");
+        copy_over(&dest, &other).unwrap();
+        assert_eq!(fs::read(&other).unwrap(), made);
+        let nowhere = dest.with_file_name("no-folder").join("o.mp4");
+        assert!(copy_over(&dest, &nowhere).is_err());
+    }
+
+    #[test]
     fn frame_and_export_return_the_stored_frames() {
         let m = movie_with_seconds("export");
         let f3 = m.frame(3).unwrap();
@@ -857,5 +922,11 @@ mod tests {
         assert!(m.has_mp4());
         m.make_mp4_with(Some(&exe), None).unwrap();
         assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+
+        // a file made before ffmpeg was installed isn't used
+        fs::remove_file(&dest).unwrap();
+        m.make_mp4_with(None, None).unwrap();
+        m.make_mp4_with(Some(&exe), None).unwrap();
+        assert_eq!(fs::read_to_string(&dest).unwrap().trim(), "via-ffmpeg");
     }
 }

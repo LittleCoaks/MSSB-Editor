@@ -188,7 +188,6 @@ const ROUTES: &[(&str, &str, Handler)] = &[
         movies::get_movie_audio,
     ),
     ("POST", "/api/entry/{id}/movie/mp4", movies::post_mp4),
-    ("GET", "/api/entry/{id}/movie.mp4", movies::get_mp4),
     ("GET", "/api/entry/{id}/movie/export", movies::get_export),
     // undo and redo
     ("GET", "/api/undo", undo::get_state),
