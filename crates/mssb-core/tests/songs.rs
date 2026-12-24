@@ -65,6 +65,36 @@ fn bare(song: &Song) -> Vec<Bare> {
         .collect()
 }
 
+/// A song of a mod's own, with a game song's instruments.
+#[test]
+fn a_song_can_be_a_file_of_its_own() {
+    let Some(st) = store() else {
+        return;
+    };
+    let path = "audio/sequenced_songs.dat";
+    let id = st.paths.iter().find(|p| p.1 == path).unwrap().0;
+    let e = st.get(&id.to_string()).unwrap();
+    let mut song = parse_songs(&st.data(e).unwrap()).unwrap()[2].clone();
+    let made = |song: &Song| {
+        let mid = midi::write(song, "", |_| String::new()).unwrap();
+        let files = songimport::read(&[("song.mid".into(), mid)]).unwrap();
+        let plan = st.song_plan(e, 2, &files, None).unwrap();
+        st.new_song(e, 2, &files, &plan.settings)
+    };
+    let why = made(&song).unwrap_err().to_string();
+    assert!(why.contains("the game's own song"), "{why}");
+    for ev in &mut song.events {
+        if ev.kind == EventKind::Note && ev.channel != 9 {
+            ev.a += 1;
+        }
+    }
+    let (data, _) = made(&song).unwrap();
+    assert_eq!(mssb_core::formats::identify(&data).unwrap().kind, "songs");
+    let back = parse_songs(&data).unwrap();
+    assert_eq!(back.len(), 1);
+    assert_eq!(bare(&back[0]).len(), bare(&song).len());
+}
+
 /// A file as a program writes it that saves one clip at a time: notes on channel 1, and no
 /// instruments, controllers or tempo.
 fn clip(song: &Song, channel: u8) -> Vec<u8> {

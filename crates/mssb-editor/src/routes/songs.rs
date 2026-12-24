@@ -88,6 +88,19 @@ pub fn post_preview(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     Ok(Resp::bytes(wav.map_err(bad)?, "audio/wav", None, true))
 }
 
+/// The song as a file of its own, for a mod's C code.
+pub fn post_add(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let n = digits_param(p, "n")?;
+    let form = req.form()?;
+    let (files, settings) = (files(&form)?, needed(&form)?);
+    let name = form.get("name").and_then(Field::text).unwrap_or("").trim();
+    super::added::change(ctx, None, "Add", |st| {
+        let e = st.get(p.str("id"))?;
+        let (data, _) = st.new_song(e, n, &files, &settings)?;
+        st.add_file(name, &data).map(Some)
+    })
+}
+
 pub fn post_import(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let n = digits_param(p, "n")?;
     let form = req.form()?;

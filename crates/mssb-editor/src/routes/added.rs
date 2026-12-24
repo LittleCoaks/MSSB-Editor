@@ -102,7 +102,7 @@ pub fn get_one(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
 
 /// Runs a change to added/ and answers with the id of the file it leaves. `of` is the added file
 /// it changes, and `what` names the change for Undo.
-fn change(
+pub(super) fn change(
     ctx: &Ctx,
     of: Option<u64>,
     what: &str,

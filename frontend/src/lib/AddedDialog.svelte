@@ -32,6 +32,10 @@
   let format = $state('RGB5A3')
   const picture = $derived(!!file && /\.png$/i.test(file.name))
 
+  // made from a page of the game, which gives the instruments or the skeleton
+  const elsewhere = $derived(!pick || !file ? ''
+    : /\.midi?$/i.test(file.name) ? 'A MIDI file needs instruments. Open Music, then Import MIDI… on the song whose instruments it should use, and press Add as a new song….'
+    : /\.(glb|gltf)$/i.test(file.name) ? 'An animation needs a skeleton. Open the file of the character or object that it moves, play one of its animations, and press Add a new animation….' : '')
   const audio = $derived(!!file && /\.(wav|mp3|flac|ogg|m4a|aac|opus|wma)$/i.test(file.name))
   let as = $state<'sound' | 'stream'>('sound')
   const song = $derived(!pick ? stream : audio ? as === 'stream' : !!file && /\.adp$/i.test(file.name))
@@ -62,6 +66,7 @@
         <label class="btn">Choose a file… <input type="file" hidden onchange={e => choose((e.target as HTMLInputElement).files?.[0] ?? null)}></label>
         <span class="small" class:dim={!file}>{file ? file.name : "A PNG picture, a sound or song (WAV, MP3, FLAC or OGG), or a file in the game's own format."}</span>
       </div>
+      {#if elsewhere}<p class="warn small">{elsewhere}</p>{/if}
       {#if picture}
         <label class="name">Stored as
           <select bind:value={format}>{#each FORMATS as [f, about]}<option value={f}>{f}: {about}</option>{/each}</select>
@@ -83,7 +88,7 @@
     </p>
     {#if error}<p class="warn small">{error}</p>{/if}
     <div class="buttons">
-      <button class="primary" type="submit" disabled={busy || !clean || (pick && !file)}>{busy && pick && song ? 'Converting…' : action}</button>
+      <button class="primary" type="submit" disabled={busy || !clean || (pick && !file) || !!elsewhere}>{busy && pick && song ? 'Converting…' : action}</button>
       <button type="button" onclick={onclose} disabled={busy}>Cancel</button>
     </div>
   </form>

@@ -171,6 +171,15 @@ pub fn encode(song: &Song) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// A file of songs with only this one, 32 bytes in.
+pub fn alone(song: &Song) -> Result<Vec<u8>> {
+    let mut out = 32u32.to_be_bytes().to_vec();
+    out.resize(32, 0);
+    out.extend(encode(song)?);
+    out.resize(out.len().next_multiple_of(32), 0);
+    Ok(out)
+}
+
 /// A file of songs with song `n` replaced. The others stay as they are.
 pub fn with_song(data: &[u8], n: usize, song: &Song) -> Result<Vec<u8>> {
     let offsets = song_offsets(data)?;

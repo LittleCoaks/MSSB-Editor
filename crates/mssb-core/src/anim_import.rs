@@ -671,14 +671,8 @@ fn numbered(label: &str, sequences: &[Sequence], name: &str) -> Result<(usize, S
     Ok((i, names[i].clone()))
 }
 
-/// The clip's length in frames, and what to say about it. `first` is the original's.
-fn length(
-    c: &Clip,
-    was: f64,
-    first: Option<f64>,
-    other: bool,
-    notes: &mut Vec<String>,
-) -> Result<f64> {
+/// The clip's length in frames, on a frame or half of one if it is that close.
+fn whole_length(c: &Clip) -> Result<f64> {
     let exact = (c.end - c.start) * FRAME_RATE;
     let half = (2.0 * exact).round() / 2.0;
     let length = if (exact - half).abs() < ON_FRAME {
@@ -687,6 +681,18 @@ fn length(
         exact
     };
     ensure!(length > 0.0, "the animation in the file has only one frame");
+    Ok(length)
+}
+
+/// The clip's length in frames, and what to say about it. `first` is the original's.
+fn length(
+    c: &Clip,
+    was: f64,
+    first: Option<f64>,
+    other: bool,
+    notes: &mut Vec<String>,
+) -> Result<f64> {
+    let length = whole_length(c)?;
     if (length - was).abs() <= ON_FRAME {
         return Ok(length);
     }
@@ -720,6 +726,175 @@ fn length(
         ));
     }
     Ok(length)
+}
+
+/// The animations in a glTF file, with their lengths in frames.
+pub fn animations_in(file: &[u8]) -> Result<Vec<(String, f64)>> {
+    let file = glb::open(file)?;
+    let mut out = Vec::new();
+    for a in file.animations() {
+        // one that moves nothing the game knows is no choice
+        if let Ok(c) = clip(&file, &a) {
+            let frames = (c.end - c.start) * FRAME_RATE;
+            if frames > ON_FRAME {
+                out.push((a.name().unwrap_or_default().to_string(), frames));
+            }
+        }
+    }
+    ensure!(
+        !out.is_empty(),
+        "the file has no animations. In Blender's export settings, tick Animation"
+    );
+    Ok(out)
+}
+
+/// Every frame of a clip, and its end when that is between two.
+fn frames_of(length: f64) -> Vec<f64> {
+    let mut frames: Vec<f64> = (0..=length.floor() as i64).map(|f| f as f64).collect();
+    if length.fract() > 0.0 {
+        frames.push(length);
+    }
+    frames
+}
+
+/// Refuses a clip that moves something the model doesn't have.
+fn check_moved(clip: &Clip, names: &[String], frames: &[f64]) -> Result<()> {
+    let known: HashSet<&str> = names.iter().map(String::as_str).collect();
+    let odd = clip.nodes.iter().filter(|(name, m)| {
+        !known.contains(name.as_str())
+            && m.animated()
+            && most(frames, |f| clip.pose(m, f), |_| m.rest.clone()) > SAME
+    });
+    let odd: Vec<&String> = odd.map(|(n, _)| n).collect();
+    ensure!(
+        odd.is_empty(),
+        "the animation moves {}, which the game has no bone for. Move only the bones that the \
+         model came with",
+        list(&odd)
+    );
+    Ok(())
+}
+
+/// An animation file with only the animation `ask.name` of the glTF file, for the skeleton of a
+/// model in `e`. `ask.bank` is one of the game's files for that model.
+pub fn new_bank(st: &Store, e: &Entry, ask: &Ask, file: &[u8]) -> Result<Imported> {
+    let place = Place::find(st, ask.bank)?;
+    let like = place.read(st, place.entry)?;
+    let bones = st.actor_for(e, ask.model)?;
+    let bones = bones.context("this model has no skeleton")?;
+    let order = bone_order(&bones);
+    let names = bone_names(&order);
+    let (_, bank) = st
+        .bank(ask.bank)?
+        .context("this is not an animation file")?;
+
+    let file = glb::open(file)?;
+    let picked = file.animations().find(|a| a.name() == Some(ask.name));
+    let picked = picked.or_else(|| file.animations().next().filter(|_| ask.name.is_empty()));
+    let picked = picked.with_context(|| format!("the file has no animation {}", ask.name))?;
+    let clip = clip(&file, &picked)?;
+    if let Some(rate) = other_rate(&clip) {
+        bail!(
+            "this file was made at {rate} frames a second, so its poses fall between the game's \
+             frames. {SET_RATE}"
+        );
+    }
+    let sizes = same_skeleton(&file, &order, &names)?;
+    let length = whole_length(&clip)?;
+    let frames = frames_of(length);
+    check_moved(&clip, &names, &frames)?;
+
+    let all = || bank.sequences.iter().flat_map(|s| &s.tracks);
+    let mut tracks = Vec::new();
+    let mut limbs: Vec<(u16, Limb)> = Vec::new();
+    let (mut sized, mut moving) = (Vec::new(), 0);
+    let mut done = HashSet::new();
+    for first in &order {
+        if !done.insert(first.id) {
+            continue;
+        }
+        // the game moves all the bones with a number together
+        let grows =
+            all().any(|t| t.bone == first.id && t.keys.first().is_some_and(|k| k.scale.is_some()));
+        let mut own = None;
+        for (b, bone) in order.iter().enumerate().filter(|(_, b)| b.id == first.id) {
+            let node = clip.nodes.get(&names[b]);
+            let node = node.with_context(|| format!("the file has no {}", names[b]))?;
+            let limb = Limb::new(&clip, node, bone, sizes[b], grows, &frames);
+            let moves = !limb.like(None, &frames);
+            if own.is_none() || moves {
+                own = Some((limb, moves, &names[b]));
+            }
+            if moves {
+                break;
+            }
+        }
+        let Some((limb, moves, name)) = own else {
+            continue;
+        };
+        moving += usize::from(moves);
+        let leaves = |i: usize| {
+            let one = [0, 1, 2].map(|k| k == i);
+            let rest = |_: f64| only(&limb.rest, one);
+            most(&frames, |f| only(&limb.at(f), one), rest) > SAME
+        };
+        if leaves(2) && !grows {
+            sized.push(name);
+            continue;
+        }
+        // a bone that the game's animations place needs a place in this one too, or it would stay
+        // where the last animation left it
+        let placed =
+            all().any(|t| t.bone == first.id && t.keys.first().is_some_and(|k| k.trans.is_some()));
+        let parts = [true, placed || leaves(1), grows];
+        let mut t = Track {
+            bone: first.id,
+            keys: frames.iter().map(|&f| only(&limb.at(f), parts)).collect(),
+            duration: length,
+            quat_mode: limb.node.mode(0),
+            trans_mode: limb.node.mode(1),
+            scale_mode: limb.node.mode(2),
+            curves: Vec::new(),
+        };
+        fewer_keys(&mut t);
+        let mut stored = like.sequences.iter().flat_map(|s| &s.tracks);
+        let stored = stored.find(|r| r.bone == first.id);
+        let any = like.sequences.iter().flat_map(|s| &s.tracks).next();
+        tracks.push(RawTrack::new(&t, stored.or(any))?);
+        limbs.push((first.id, limb));
+    }
+    ensure!(
+        sized.is_empty(),
+        "the animation changes the size of {}, which the game's animations don't do there. Leave \
+         the scale of those bones as it was",
+        list(&sized)
+    );
+    ensure!(
+        moving > 0,
+        "the animation in the file moves none of this model's bones"
+    );
+    // an export has all of the game's animations in it
+    let same = bank.sequences.iter().find(|s| {
+        let long = s.tracks.iter().map(|t| t.duration).fold(0.0, f64::max);
+        let track = |id: u16| s.tracks.iter().find(|t| t.bone == id);
+        (long - length).abs() <= ON_FRAME && limbs.iter().all(|(id, l)| l.like(track(*id), &frames))
+    });
+    if let Some(s) = same {
+        bail!(
+            "this is the game's own animation {}, which a mod shouldn't hold. Pick one that you \
+             made or changed",
+            s.name
+        );
+    }
+    let name = short(ask.name).to_string();
+    Ok(Imported {
+        id: e.id,
+        data: like.with_only(&name, tracks).write()?,
+        name,
+        bones: moving,
+        length,
+        notes: Vec::new(),
+    })
 }
 
 /// The entry's file, with the animation asked for made from the glTF file `file`. `e` is the
@@ -781,24 +956,8 @@ pub fn import(st: &Store, e: &Entry, ask: &Ask, file: &[u8]) -> Result<Imported>
 
     let at_first = original.as_ref().map(|(_, b)| own(b));
     let length = length(&clip, was, at_first, ask.other_length, &mut notes)?;
-    let mut frames: Vec<f64> = (0..=length.floor() as i64).map(|f| f as f64).collect();
-    if length.fract() > 0.0 {
-        frames.push(length);
-    }
-
-    let known: HashSet<&str> = names.iter().map(String::as_str).collect();
-    let odd = clip.nodes.iter().filter(|(name, m)| {
-        !known.contains(name.as_str())
-            && m.animated()
-            && most(&frames, |f| clip.pose(m, f), |_| m.rest.clone()) > SAME
-    });
-    let odd: Vec<&String> = odd.map(|(n, _)| n).collect();
-    ensure!(
-        odd.is_empty(),
-        "the animation moves {}, which the game has no bone for. Move only the bones that the \
-         model came with",
-        list(&odd)
-    );
+    let frames = frames_of(length);
+    check_moved(&clip, &names, &frames)?;
 
     let old = &bank.sequences[n].tracks;
     let old_raw = std::mem::take(&mut raw.sequences[n].tracks);

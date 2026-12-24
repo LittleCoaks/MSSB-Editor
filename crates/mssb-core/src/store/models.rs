@@ -834,6 +834,28 @@ impl Store {
                 });
             }
         }
+        // a mod's own animations, for the models that have all the bones they move
+        for x in self.entries.iter().filter(|x| x.kind == "anim") {
+            let Some(a) = self.added.get(&x.id) else {
+                continue;
+            };
+            let Some(b) = anim::parse_bank(&self.data(x)?, 0) else {
+                continue;
+            };
+            let tracks = b.sequences.iter().flat_map(|q| &q.tracks);
+            let ids: HashSet<u16> = tracks.map(|t| t.bone).collect();
+            let all = |g: &&usize| ids.is_subset(&bone_ids[*g]);
+            if let Some(&g) = geos.iter().find(all) {
+                out.push(BankRef {
+                    key: format!("{}:0", x.id),
+                    entry: x.id,
+                    section: 0,
+                    label: format!("added: {}", a.name),
+                    sequences: Some(b.sequences.len()),
+                    model: (geos.len() > 1).then_some(Some(g)),
+                });
+            }
+        }
         if let Some(slot) = chars::classify_entry(&e.refs)?.and_then(|c| c.slot) {
             for x in &self.entries {
                 if x.kind != "anim" || x.archive != "ZZZZ.dat" {

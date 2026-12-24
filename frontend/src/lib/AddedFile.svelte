@@ -22,6 +22,8 @@
   // myLogoFile for tex/my_logo
   const variable = $derived((a?.name.split('/').pop() ?? '').split(/[^A-Za-z0-9]+/).filter(Boolean)
     .map((w, i) => i ? w[0].toUpperCase() + w.slice(1) : w.toLowerCase()).join('').replace(/^(?=\d)/, 'file'))
+  const kind = $derived(app.entries.get(id)?.kind)
+  const guide = $derived(kind === 'songs' ? 'songs-from-midi' : kind === 'anim' ? 'animations' : '')
   const code = $derived(!a ? ''
     : a.sounds ? `#include "musyx/musyx.h"\n#include "${a.header}"\n\n` + a.sounds.names.map(n => `sndFXStart(${n}, 0x7F, SOUND_PAN_CENTER);`).join('\n')
     : a.stream ? `#include "main/sound/jukebox.h"\n#include "${a.header}"\n\nStreamDescriptor ${variable}Stream = { ${a.c_name} };`
@@ -55,6 +57,7 @@
       <pre>{code}</pre>
       <button onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
     </div>
+    {#if guide}<p class="dim small">Your code has to load the file before it can play it. <a href="https://github.com/ProjectRio/MSSB-Editor/blob/main/docs/added-assets.md#{guide}" target="_blank" rel="noreferrer">How to play it</a> has code to copy.</p>{/if}
     {#if a.sounds}
       <p class="dim small">These work once your code has loaded the group <code>{a.sounds.group}</code>. <a href="https://github.com/ProjectRio/MSSB-Editor/blob/main/docs/added-assets.md#sounds" target="_blank" rel="noreferrer">How to load it</a> has code to copy.</p>
       <p class="small" class:dim={a.sounds.memory <= a.sounds.free} class:warn={a.sounds.memory > a.sounds.free}>
@@ -78,7 +81,7 @@
     </div>
     {#if removing}
       <div class="confirm">
-        <p>This deletes {#each a.files as f, i}{i ? ' and ' : ''}<code>{f}</code>{/each} from the folder. It can't be undone here.</p>
+        <p>This deletes {#each a.files as f, i}{i ? ' and ' : ''}<code>{f}</code>{/each} from the folder. Undo brings it back.</p>
         {#if a.used_in.length}<p class="warn">The code that uses it won't compile until you change it.</p>{/if}
         <div class="row">
           <button class="danger" onclick={remove}>Delete {a.name}</button>
