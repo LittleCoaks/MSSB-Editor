@@ -250,6 +250,19 @@ fn plain(track: &Track, a: &Key, b: &Key, time: f64) -> Key {
     }
 }
 
+/// The rotation that Blender shows between two keys. It moves the four numbers on their own, which
+/// is off by a degree in the middle of a wide turn.
+fn blended(track: &Track, a: &Key, b: &Key, time: f64) -> Option<[f64; 4]> {
+    let (x, y) = a.quat.zip(b.quat)?;
+    if track.quat_mode == Mode::Hold {
+        return Some(x);
+    }
+    let t = (time - a.time) / (b.time - a.time);
+    let dot: f64 = x.iter().zip(y).map(|(p, q)| p * q).sum();
+    let y = if dot < 0.0 { y.map(|v| -v) } else { y };
+    Some(std::array::from_fn(|i| x[i] + (y[i] - x[i]) * t))
+}
+
 /// How far apart two poses are, where 1 is as much as [`ANGLE`] and [`DISTANCE`] allow.
 pub fn apart(a: &Key, b: &Key) -> f64 {
     let q = a.quat.zip(b.quat).map_or(0.0, |(x, y)| angle(x, y) / ANGLE);
@@ -303,11 +316,17 @@ impl Track {
         }
     }
 
-    /// The track with enough keys that straight steps between them show what the game does. Its
+    /// The track with enough keys that straight steps between them show what the game does, in
+    /// programs that turn evenly and in those that blend a rotation's four numbers. Its
     /// own keys stay, and others are put on whole frames between them where they are needed.
     pub fn baked(&self) -> Vec<Key> {
         let mut out: Vec<Key> = Vec::with_capacity(self.keys.len());
         for i in 0..self.keys.len() {
+            // of two keys at one time the game shows the second, and glTF allows only one
+            let time = |i: usize| self.keys.get(i).map(|k: &Key| k.time);
+            if time(i + 1) == time(i) {
+                continue;
+            }
             out.push(self.keys[i].clone());
             let Some(next) = self.keys.get(i + 1) else {
                 break;
@@ -316,6 +335,10 @@ impl Track {
             let frames: Vec<Key> = (first..next.time.ceil() as i64)
                 .map(|f| self.between(i, f as f64))
                 .collect();
+            let later = self.keys[i + 1..]
+                .iter()
+                .take_while(|k| k.time == next.time);
+            let next = later.last().unwrap_or(next);
             self.fill(&self.keys[i], next, &frames, &mut out);
         }
         out
@@ -323,7 +346,14 @@ impl Track {
 
     /// Adds the frames that a straight step from `a` to `b` misses.
     fn fill(&self, a: &Key, b: &Key, frames: &[Key], out: &mut Vec<Key>) {
-        let miss = |f: &Key| apart(f, &plain(self, a, b, f.time));
+        let miss = |f: &Key| {
+            let blended = blended(self, a, b, f.time);
+            let turn = f
+                .quat
+                .zip(blended)
+                .map_or(0.0, |(x, y)| angle(x, y) / ANGLE);
+            apart(f, &plain(self, a, b, f.time)).max(turn)
+        };
         if frames.iter().all(|f| miss(f) <= 1.0) {
             return;
         }
@@ -409,13 +439,34 @@ mod tests {
             keys: vec![turn(0.0, 0.0), turn(10.0, quarter)],
             ..Track::default()
         };
-        assert_eq!(t.baked().len(), 2);
+        // Blender's own way would be off by a degree in between
+        let short = t.baked().len();
+        assert!((3..=6).contains(&short), "{short}");
         let q = t.at(5.0).unwrap().quat.unwrap();
         assert!(angle(q, turn(0.0, quarter / 2.0).quat.unwrap()) < 1e-6);
         t.keys[1].quat = t.keys[1].quat.map(|q| q.map(|v| -v));
         let q = t.at(5.0).unwrap().quat.unwrap();
         assert!(angle(q, turn(0.0, -1.5 * quarter).quat.unwrap()) < 1e-6);
-        assert!(t.baked().len() > 2);
+        assert!(t.baked().len() > short);
+        // a small turn is the same either way
+        t.keys[1] = turn(10.0, 0.1);
+        assert_eq!(t.baked().len(), 2);
+    }
+
+    #[test]
+    fn two_keys_at_one_time_become_one() {
+        let t = Track {
+            keys: vec![key(0.0, 0.0), key(4.0, 1.0), key(4.0, 9.0), key(8.0, 9.0)],
+            ..Track::default()
+        };
+        assert_eq!(x(&t.at(4.0).unwrap()), 9.0);
+        let baked = t.baked();
+        assert!(baked.windows(2).all(|w| w[0].time < w[1].time));
+        for k in &baked {
+            assert_eq!(x(k), x(&t.at(k.time).unwrap()), "at {}", k.time);
+        }
+        // the jump is after the frame before it
+        assert_eq!(baked[baked.len() - 3].time, 3.0);
     }
 
     #[test]

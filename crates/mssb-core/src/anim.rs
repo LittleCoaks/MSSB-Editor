@@ -94,6 +94,20 @@ pub struct Sequence {
 }
 
 impl Sequence {
+    /// The bones that the sequence moves, with the track for each. The game goes by a bone's number:
+    /// every bone with that number follows the first track that has it. The bones without a number
+    /// of their own all have 65535.
+    pub fn moves<'a>(&'a self, bones: &[&'a Bone]) -> Vec<(&'a Track, &'a Bone)> {
+        let mut seen = HashSet::new();
+        let first = self.tracks.iter().filter(|t| seen.insert(t.bone));
+        let mut out = Vec::new();
+        for t in first {
+            let own = bones.iter().filter(|b| b.id == t.bone);
+            out.extend(own.map(|&b| (t, b)));
+        }
+        out
+    }
+
     /// The longest track, 0.0 when there are no tracks (Python's `max(..., default=0.0)`).
     pub fn duration(&self) -> f64 {
         let mut it = self.tracks.iter().map(|t| t.duration);
@@ -136,7 +150,12 @@ fn f32_at(data: &[u8], off: usize) -> Option<f32> {
 }
 
 /// `N` numbers as `GetData` reads them: a track's upper four bits give the type.
-fn numbers<const N: usize>(data: &[u8], off: usize, kind: u8, frac: f64) -> Option<[f64; N]> {
+pub(crate) fn numbers<const N: usize>(
+    data: &[u8],
+    off: usize,
+    kind: u8,
+    frac: f64,
+) -> Option<[f64; N]> {
     let mut out = [0.0; N];
     for (i, v) in out.iter_mut().enumerate() {
         *v = match kind {
@@ -151,7 +170,7 @@ fn numbers<const N: usize>(data: &[u8], off: usize, kind: u8, frac: f64) -> Opti
 }
 
 /// How many bytes one of those numbers takes.
-fn number_size(kind: u8) -> usize {
+pub(crate) fn number_size(kind: u8) -> usize {
     match kind {
         0 | 1 => 1,
         4 => 4,
@@ -336,6 +355,21 @@ pub fn parse_bank(data: &[u8], base: usize) -> Option<Bank> {
         sequences: seqs,
         skipped,
     })
+}
+
+/// The names that a bank's sequences have in an export. The game goes by their numbers, and gives
+/// many the same name, so the second of those is "name (2)".
+pub fn unique_names(sequences: &[Sequence]) -> Vec<String> {
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let numbered = sequences.iter().map(|s| {
+        let n = seen.entry(&s.name).or_default();
+        *n += 1;
+        match *n {
+            1 => s.name.clone(),
+            n => format!("{} ({n})", s.name),
+        }
+    });
+    numbered.collect()
 }
 
 /// A sequence that never moves, with the default tolerance (see `is_static_within`).

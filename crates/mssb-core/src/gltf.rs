@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{json, Map, Value};
 
-use crate::anim::{bone_order, is_static, Bank, FRAME_RATE};
+use crate::anim::{bone_order, is_static, unique_names, Bank, FRAME_RATE};
 use crate::anim_curve::Mode;
 use crate::c3::{
     decal_levels, invert, mtx_column_major, skinned_mesh_index, unit, Bone, Draw, Key, Layer, Mat4,
@@ -33,6 +33,17 @@ pub struct RigBank<'a> {
     pub label: String,
     pub bank: &'a Bank,
     pub key: Option<Value>,
+}
+
+/// A frame's time, never below what it should be. Blender leaves out an animation's last frame
+/// when its time is the least bit too low.
+fn seconds(frame: f64) -> f32 {
+    let time = (frame / FRAME_RATE) as f32;
+    if f64::from(time) * FRAME_RATE < frame {
+        time.next_up()
+    } else {
+        time
+    }
 }
 
 /// Python's `repr()` of a float: the shortest text that reads back as the same
@@ -517,27 +528,25 @@ fn rig(
         }
     }
 
-    let by_bone = |id: u16| by_id.get(&id).copied();
     let mut animations = Vec::new();
     for rb in banks {
-        for seq in &rb.bank.sequences {
+        let names = unique_names(&rb.bank.sequences);
+        for (seq, name) in rb.bank.sequences.iter().zip(names) {
             if is_static(seq) {
                 continue; // a placeholder that holds the rest pose: nothing to play
             }
             let mut samplers: Vec<Value> = Vec::new();
             let mut channels: Vec<Value> = Vec::new();
-            for tr in &seq.tracks {
+            for (tr, b) in seq.moves(&order) {
                 let keys = tr.baked();
-                let (Some(b), Some(first), Some(last)) =
-                    (by_bone(tr.bone), keys.first(), keys.last())
-                else {
+                let (Some(first), Some(last)) = (keys.first(), keys.last()) else {
                     continue;
                 };
                 let node = node_index(&node_of, b.offset);
                 let n = keys.len();
                 let times: Vec<u8> = keys
                     .iter()
-                    .flat_map(|k| ((k.time / FRAME_RATE) as f32).to_le_bytes())
+                    .flat_map(|k| seconds(k.time).to_le_bytes())
                     .collect();
                 let view = w.add_view(&times, None);
                 let tacc = w.add_accessor(
@@ -545,7 +554,10 @@ fn rig(
                     n,
                     FLOAT,
                     "SCALAR",
-                    Some((vec![first.time / FRAME_RATE], vec![last.time / FRAME_RATE])),
+                    Some((
+                        vec![f64::from(seconds(first.time))],
+                        vec![f64::from(seconds(last.time))],
+                    )),
                 );
                 let step = |m: Mode| if m == Mode::Hold { "STEP" } else { "LINEAR" };
                 if first.quat.is_some() {
@@ -590,9 +602,9 @@ fn rig(
             }
             if !channels.is_empty() {
                 let name = if rb.label.is_empty() {
-                    seq.name.clone()
+                    name
                 } else {
-                    format!("{} / {}", rb.label, seq.name)
+                    format!("{} / {name}", rb.label)
                 };
                 let mut anim = json!({"name": name, "samplers": samplers, "channels": channels});
                 if let Some(key) = &rb.key {
@@ -1463,7 +1475,10 @@ mod tests {
             ]
         );
         let input = a["samplers"][0]["input"].as_u64().unwrap_or(0) as usize;
-        assert_eq!(doc["accessors"][input]["max"], json!([10.0 / FRAME_RATE]));
+        assert_eq!(
+            doc["accessors"][input]["max"],
+            json!([f64::from(seconds(10.0))])
+        );
     }
 
     #[test]

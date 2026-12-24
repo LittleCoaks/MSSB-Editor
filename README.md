@@ -919,8 +919,8 @@ inside character packs) share the 0x007B7960 version word with actors.
 `crates/mssb-core/src/anim.rs` documents the layout. The important findings: keyframe
 settings hold a quaternion (4 x s16, 14 fraction bits) when `animType & 8`
 and a translation (3 x s16, fraction bits from `quantizeInfo`) when
-`animType & 1`; tracks are keyed by bone id; the animation *replaces* the
-bone's rest rotation. The skin section (`sHdr`) maps ranges of the body's
+`animType & 1`; tracks are keyed by bone id, and all the bones with an id follow the
+first track that has it; the animation *replaces* the bone's rest rotation. The skin section (`sHdr`) maps ranges of the body's
 interleaved position array to bones by their pre-order index in the actor's
 tree, with source vertices equal to the rest pose, so it exports as ordinary
 glTF skinning.
@@ -929,9 +929,10 @@ The game smooths most tracks between their keys (squad for rotations, Bezier or
 Hermite for the rest), with tangents stored beside the keys. `anim_curve.rs` is a
 port of the decomp's `animPipe.c`. Bone poses read from the game's memory during a
 play in Dolphin match it to single precision. glTF and COLLADA exports get extra
-keys on whole frames where straight steps would show something else by more than
-0.001 radians or units. An animation runs at 30 frames a second, and the game shows
-the half frames too. **Set a Blender scene to 30 frames a second before you import
+keys on whole frames where straight steps, or Blender's way of blending rotations,
+would show something else by more than 0.001 radians or units. An animation runs at 30
+frames a second, and the game shows the half frames too. The exports don't check
+those: about one track in eight is more than a degree off on one of them. **Set a Blender scene to 30 frames a second before you import
 a .glb**: at Blender's own 24, its export moves the poses and changes some lengths.
 
 The lists tile the body's vertices in runs, but the runs do not quite meet:

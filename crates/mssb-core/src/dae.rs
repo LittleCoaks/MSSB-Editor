@@ -23,7 +23,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::anim::{bone_order, is_static, FRAME_RATE};
+use crate::anim::{bone_order, is_static, unique_names, FRAME_RATE};
 use crate::anim_curve::Mode;
 use crate::c3::{invert, mul, skinned_mesh_index, Bone, Draw, Mat4, Mesh, Model};
 use crate::gltf::RigBank;
@@ -841,23 +841,20 @@ fn emit_bone(
 /// each becomes an <animation_clip> so the sequences stay apart.
 /// Returns (clip id, name, duration in seconds) per clip written.
 fn animations(d: &mut Doc, rig: &Rig, banks: &[RigBank]) -> Vec<(String, String, f64)> {
-    let by_id: HashMap<u16, &Bone> = rig.order.iter().map(|b| (b.id, *b)).collect();
     // a key's translation is a local one, so it is measured in the parent's
     // accumulated scale exactly as the rest translation is
     let pscale = parent_scale(&rig.order, &rig.sacc);
     let mut clips: Vec<(String, String, f64)> = Vec::new();
     d.add("<library_animations>");
     for rb in banks {
-        for seq in &rb.bank.sequences {
+        let names = unique_names(&rb.bank.sequences);
+        for (seq, name) in rb.bank.sequences.iter().zip(names) {
             if is_static(seq) {
                 continue; // a placeholder that holds the rest pose: nothing to play
             }
             let cid = format!("clip{}", clips.len());
             let mut body = Doc::default();
-            for tr in &seq.tracks {
-                let Some(b) = by_id.get(&tr.bone).copied() else {
-                    continue;
-                };
+            for (tr, b) in seq.moves(&rig.order) {
                 let keys = tr.baked();
                 if keys.is_empty() {
                     continue;
@@ -895,9 +892,9 @@ fn animations(d: &mut Doc, rig: &Rig, banks: &[RigBank]) -> Vec<(String, String,
                 continue;
             }
             let name = if rb.label.is_empty() {
-                seq.name.clone()
+                name
             } else {
-                format!("{} / {}", rb.label, seq.name)
+                format!("{} / {name}", rb.label)
             };
             d.add(format!(
                 "<animation id=\"{cid}-a\" name={}>",
