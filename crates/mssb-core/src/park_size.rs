@@ -303,7 +303,7 @@ pub fn check(st: &Store, new: &BTreeMap<u64, Arc<Vec<u8>>>) -> Result<()> {
         let files = Files::new(st, new)?;
         let mut largest = vec![Largest::default(); TRACKS];
         for (track, most) in largest.iter_mut().enumerate() {
-            for id in (0..SLOTS).filter_map(|slot| files.disc(slot, track)) {
+            for id in (0..SLOTS).flat_map(|slot| files.disc_at_rates(slot, track)) {
                 let size = size(id, new)?;
                 if size > most.size {
                     let path = path(&id).to_string();

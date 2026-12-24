@@ -210,7 +210,7 @@ export const api = {
   songImport: (id: number, n: number, fd: FormData) => j<ReplaceResult & { song: { notes: string[] } }>(`/api/entry/${id}/song/${n}/import`, { method: 'POST', body: fd }),
   replaceModel: (id: number, sec: number, fd: FormData) =>
     j<ReplaceResult & { model: { triangles: number; textures: number; notes: string[] } }>(`/api/entry/${id}/model/${sec}/replace`, { method: 'POST', body: fd }),
-  animation: (bank: string) => j<{ why: string | null; entry: number; copies: number[]; used: string[]; waits: string | null; characters: string[]; size: number; largest: number | null }>(`/api/entry/${bank.split(':')[0]}/animation/${bank.split(':')[1] ?? 0}`),
+  animation: (bank: string) => j<{ why: string | null; entry: number; copies: number[]; used: string[]; waits: string | null; characters: string[]; other_rate: { hz: number; other: number } | null; size: number; largest: number | null }>(`/api/entry/${bank.split(':')[0]}/animation/${bank.split(':')[1] ?? 0}`),
   replaceAnimation: (id: number, sec: number, fd: FormData) =>
     j<ReplaceResult & { animation: { entry: number; name: string; bones: number; length: number; notes: string[] } }>(`/api/entry/${id}/model/${sec}/animation`, { method: 'POST', body: fd }),
   animationsIn: (fd: FormData) => j<{ animations: { name: string; frames: number }[] }>('/api/animations', { method: 'POST', body: fd }),

@@ -26,6 +26,7 @@ use crate::index::Entry;
 use crate::park_size;
 use crate::rebase::rebuild_container;
 use crate::store::Store;
+use crate::twins;
 
 /// How far a bone may be from where it was and still count as unchanged, in `anim_curve`'s
 /// limits. The export is off by up to one.
@@ -99,6 +100,14 @@ pub struct Imported {
     pub notes: Vec<String>,
 }
 
+/// A file that stands in for another when the European game runs at the other rate.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct OtherRate {
+    /// the rate that the file asked about is for
+    pub hz: u8,
+    pub other: u64,
+}
+
 /// What to know about an animation file before changing it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct About {
@@ -113,6 +122,8 @@ pub struct About {
     pub waits: Option<&'static str>,
     /// the characters that move with it
     pub characters: Vec<&'static str>,
+    /// the European game uses this file at 50 or at 60 Hz, and that one at the other rate
+    pub other_rate: Option<OtherRate>,
     /// the file's size now
     pub size: usize,
     /// how large the game's memory lets it be, for a character's file
@@ -197,7 +208,7 @@ pub fn about(st: &Store, key: &str) -> Result<About> {
     let mut kinds = BTreeSet::new();
     let mut characters = Vec::new();
     for (slot, name) in (0..SLOTS).zip(SLOT_NAMES) {
-        let own = (2..TRACKS).filter(|&t| files.disc(slot, t).is_some_and(same));
+        let own = (2..TRACKS).filter(|&t| files.disc_at_rates(slot, t).any(same));
         let before = own.map(|t| kinds.insert(t)).count();
         if before > 0 {
             characters.push(name);
@@ -214,6 +225,14 @@ pub fn about(st: &Store, key: &str) -> Result<About> {
         used: used.filter(|n| !n.is_empty()).collect(),
         waits: kinds.iter().find_map(|&t| KINDS[t].1),
         characters,
+        other_rate: twins::at_50hz(&st.entries).find_map(|(at_60, at_50)| {
+            let (hz, other) = match p.entry.id {
+                id if id == at_60 => (60, at_50),
+                id if id == at_50 => (50, at_60),
+                _ => return None,
+            };
+            Some(OtherRate { hz, other })
+        }),
         size,
         largest: is_characters.then(|| largest(st, p.entry.id, size)),
     })
