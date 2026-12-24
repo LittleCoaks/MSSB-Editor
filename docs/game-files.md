@@ -24,7 +24,7 @@ these works:
 Viewing works from all of them. Editing needs a folder.
 
 When an image is selected, the page offers to extract it to `<iso name> (extracted)`
-beside the image. It offers the whole game (1.4 GB) or only the music in `snd/`
+beside the image. It offers the whole game (600 MB) or only the music in `snd/`
 (about 180 MB). The page pairs the two, so the image stays the read source while the
 folder takes the writes.
 
@@ -102,8 +102,21 @@ Project Rio is a Dolphin fork. Play can start:
 - an extracted folder, through its `sys/main.dol`. Dolphin boots that as the whole
   extracted game, so edits to a folder can be tried without making an ISO.
 
+For a disc image with an extracted folder, Play starts the folder once something in it was
+changed. If the folder has only part of the game, Play starts the original image and says
+so. Make an ISO to play the changes then.
+
 Rio and Dolphin are found where they usually install. Another path is set on Game and
 settings and kept in `config.json` as `"dolphin"`.
+
+## Make an ISO
+
+**Make ISO…** (top right, for an extracted folder or a disc image with one) writes the game
+with your changes to a new ISO, about 600 MB. Use it to play outside the editor. Files that
+aren't in the folder come from the disc image. The ISO can't go inside the game's folder or
+over the original image. `mssbtool editor make-iso <file>` does the same.
+
+The ISO holds the whole game, so it isn't something to post online.
 
 ## Opening a built game
 

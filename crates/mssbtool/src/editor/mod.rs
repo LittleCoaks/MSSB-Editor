@@ -159,6 +159,8 @@ pub enum EditorCmd {
         #[arg(long)]
         only: Option<String>,
     },
+    /// Write the extracted game, with your edits, as an ISO.
+    MakeIso { out: PathBuf },
     /// Custom music: list, install, restore, export tracks (from MSSB-Custom-Music).
     Music {
         /// Game folder with snd/my_snd_h, for this command only
@@ -304,6 +306,7 @@ pub fn run(cmd: EditorCmd) -> Result<()> {
         EditorCmd::Game { path } => read::game(path),
         EditorCmd::Tables => read::tables(),
         EditorCmd::Dump { out, only } => write::dump(out, only),
+        EditorCmd::MakeIso { out } => write::make_iso(&out),
         EditorCmd::Music { root, cmd } => music::run(root, cmd),
         EditorCmd::Replace { entry, file } => write::replace(&entry, &file),
         EditorCmd::ReplaceTexture {

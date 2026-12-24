@@ -229,7 +229,7 @@
       <div class="dim">{g.setting}</div>
       <div class="dim">{g.project ? 'Decomp folder' : g.layout === 'iso' ? 'Disc image' : 'Extracted folder'} · {g.entries} assets found</div>
       {#if g.indexed}
-        <div style="margin-top:8px"><a class="btn" href={to('home')}>Browse the game</a></div>
+        <div style="margin:12px 0"><a class="btn" href={to('home')}>Browse the game</a></div>
       {/if}
       {#if !g.indexed}
         <div class="warn" style="margin-top:8px">
@@ -276,7 +276,7 @@
         <div class="warn">View only. To change music or assets, extract the image to a folder:</div>
         <div class="row" style="margin-top:8px">
           <button onclick={() => extract('snd/')}>Extract just what music editing needs (~180 MB)</button>
-          <button onclick={() => extract('')}>Extract the whole game (1.4 GB)</button>
+          <button onclick={() => extract('')}>Extract the whole game (600 MB)</button>
           <span class="dim">→ {g.default_dump}</span>
         </div>
         {#if dump}
@@ -329,7 +329,7 @@
 
   <div class="card" style="margin-top:16px">
     <h2 style="margin:0 0 6px">Dolphin or Rio</h2>
-    <p class="dim" style="margin:0 0 8px">Play (top right) starts the game in this emulator: {g?.project ? "the decomp folder's built ISO" : g?.layout === 'iso' ? 'the disc image' : 'the extracted folder, through sys/main.dol'}.</p>
+    <p class="dim" style="margin:0 0 8px">Play (top right) starts the game in this emulator: {g?.project ? "the decomp folder's built ISO" : g?.layout === 'iso' ? (g.writable ? 'the disc image, or its extracted folder once you changed something there' : 'the disc image') : 'the extracted folder, through sys/main.dol'}.</p>
     {#if emu?.exists}
       <div class="ok">{emu.configured ? 'Using' : 'Found'} {emu.path}</div>
     {:else}

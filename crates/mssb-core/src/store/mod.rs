@@ -592,6 +592,15 @@ impl Store {
         Ok(out)
     }
 
+    /// Whether anything in the game is different from the original.
+    pub fn changed(&self) -> Result<bool> {
+        Ok(!self.modified_ids()?.is_empty()
+            || !crate::foldiso::custom_music(&self.game).is_empty()
+            || !crate::values::Values::open(&self.game, &self.layout)?
+                .modified()
+                .is_empty())
+    }
+
     /// The disc's music files that were replaced in an extracted game.
     fn changed_music(&self) -> Result<Vec<u64>> {
         let Some(root) = self.game.files_dir.as_deref() else {

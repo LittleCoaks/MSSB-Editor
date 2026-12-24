@@ -1,5 +1,5 @@
 //! Native file dialogs (Python app.py's pywebview Api), asked for by the UI as
-//! `POST /api/native/pick_iso`, `pick_folder`, `pick_audio` and `pick_emulator`. They answer
+//! `POST /api/native/pick_iso`, `pick_folder`, `pick_audio`, `pick_emulator` and `save_iso`. They answer
 //! `{"path": "..."}` or `{"path": null}` when the dialog was cancelled.
 //!
 //! Closing the window: the page says whether it has unsaved edits with
@@ -38,6 +38,11 @@ pub fn post_pick(_ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
             .add_filter("All files", &["*"])
             .blocking_pick_file(),
         "pick_folder" => d.blocking_pick_folder(),
+        // the dialog asks before it gives the path of a file that is there
+        "save_iso" => d
+            .add_filter("GameCube ISO", &["iso"])
+            .set_file_name("Mario Superstar Baseball (edited).iso")
+            .blocking_save_file(),
         "pick_audio" => d
             .add_filter(
                 "Audio",

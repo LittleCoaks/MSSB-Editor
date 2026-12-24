@@ -26,7 +26,8 @@ pub struct Options {
     pub out: PathBuf,
     /// (disc path, host path)
     pub replacements: Vec<(String, PathBuf)>,
-    /// Files the original disc doesn't have, in new folders: (path below files/, host path).
+    /// Files the original disc doesn't have: (path below files/, host path). A new folder goes
+    /// after everything else on the disc.
     pub added: Vec<(String, PathBuf)>,
     /// (disc path, patch file from `assets pack`)
     pub patches: Vec<(String, PathBuf)>,
@@ -346,10 +347,22 @@ fn plan(o: &Options) -> Result<Plan> {
         };
         files.push((*idx, path.clone(), s));
     }
-    // at the end, so the game's own files keep their numbers
-    let new: Vec<String> = o.added.iter().map(|(p, _)| normalize(p)).collect();
-    for (idx, i) in fst::append(&mut entries, &new)? {
-        files.push((idx, new[i].clone(), host(o.added[i].1.clone(), false)?));
+    // new folders at the end, so the game's own files keep their numbers
+    let (own, new): (Vec<_>, Vec<_>) = o
+        .added
+        .iter()
+        .map(|(p, h)| (normalize(p), h.clone()))
+        .partition(|(p, _)| fst::has_folder_of(&entries, p));
+    for (path, h) in own {
+        let at = fst::insert(&mut entries, &path)?;
+        for f in files.iter_mut().filter(|f| f.0 >= at) {
+            f.0 += 1;
+        }
+        files.push((at, path, host(h, false)?));
+    }
+    let names: Vec<String> = new.iter().map(|(p, _)| p.clone()).collect();
+    for (idx, i) in fst::append(&mut entries, &names)? {
+        files.push((idx, names[i].clone(), host(new[i].1.clone(), false)?));
     }
 
     // Layout: boot, bi2, apploader, dol, fst, then files.
@@ -396,13 +409,34 @@ fn plan(o: &Options) -> Result<Plan> {
     })
 }
 
-struct IsoWriter {
-    w: BufWriter<File>,
+/// Counts what is written to a file, and stops with the job ([`cancel`]).
+struct Watched<'a> {
+    file: File,
+    done: u64,
+    total: u64,
+    progress: &'a mut dyn FnMut(u64, u64),
+}
+
+impl Write for Watched<'_> {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        cancel::check().map_err(io::Error::other)?;
+        let n = self.file.write(b)?;
+        self.done += n as u64;
+        (self.progress)(self.done, self.total);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+struct IsoWriter<'a> {
+    w: BufWriter<Watched<'a>>,
     pos: u64,
     part: Option<Box<dyn nod::PartitionBase>>,
 }
 
-impl IsoWriter {
+impl IsoWriter<'_> {
     fn pad_to(&mut self, target: u64) -> Result<()> {
         if target < self.pos {
             bail!(
@@ -426,14 +460,13 @@ impl IsoWriter {
         Ok(())
     }
     fn put_file(&mut self, at: u64, s: &Src) -> Result<()> {
-        cancel::check()?;
         self.pad_to(at)?;
         self.pos += s.copy_to(&mut self.w, &mut self.part)?;
         Ok(())
     }
 }
 
-fn write_iso(p: &Plan, out: &Path) -> Result<()> {
+fn write_iso(p: &Plan, out: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
     if let Some(d) = out.parent() {
         if !d.as_os_str().is_empty() {
             fs::create_dir_all(d)?;
@@ -441,6 +474,12 @@ fn write_iso(p: &Plan, out: &Path) -> Result<()> {
     }
     let _ = fs::remove_file(out);
     let file = File::create(out).with_context(|| format!("creating {}", out.display()))?;
+    let file = Watched {
+        file,
+        done: 0,
+        total: p.end,
+        progress,
+    };
     let mut w = IsoWriter {
         w: BufWriter::with_capacity(1 << 20, file),
         pos: 0,
@@ -456,7 +495,6 @@ fn write_iso(p: &Plan, out: &Path) -> Result<()> {
     }
     w.w.flush()?;
     debug_assert_eq!(w.pos, p.end);
-    println!("Wrote {} ({} bytes)", out.display(), w.pos);
     Ok(())
 }
 
@@ -551,13 +589,23 @@ fn abspath(p: &Path) -> Result<PathBuf> {
 }
 
 pub fn build_disc(o: &Options) -> Result<()> {
+    let mut size = 0;
+    build_disc_with(o, &mut |done, _| size = done)?;
+    if size > 0 {
+        println!("Wrote {} ({size} bytes)", o.out.display());
+    }
+    Ok(())
+}
+
+/// [`build_disc`], where `progress` gets the bytes of an ISO written so far and their total.
+pub fn build_disc_with(o: &Options, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
     let p = plan(o)?;
     let is_iso = o
         .out
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("iso"));
     if is_iso {
-        write_iso(&p, &o.out)
+        write_iso(&p, &o.out, progress)
     } else {
         write_folder(&p, o)
     }

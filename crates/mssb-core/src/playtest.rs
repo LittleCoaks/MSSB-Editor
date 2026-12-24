@@ -281,6 +281,12 @@ pub fn play_target(game: &Game) -> Result<PathBuf> {
     )
 }
 
+/// What to play for a disc image whose extracted folder was edited: the folder when it holds
+/// the whole game. `None` when it doesn't, as neither the image nor the folder has it all.
+pub fn edited_folder(game: &Game) -> Option<Game> {
+    crate::foldiso::whole(game).map(|root| Game::detect(Some(&root), None))
+}
+
 /// The emulator command that plays `game`.
 pub fn play_command(game: &Game) -> Result<PlayCommand> {
     play_command_in(game, &config::load_config(), &usual_emulators())

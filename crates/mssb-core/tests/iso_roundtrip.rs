@@ -5,7 +5,10 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use mssb_core::builddisc::{build_disc, Options};
+use mssb_core::cancel::Cancel;
+use mssb_core::foldiso;
 use mssb_core::fst::{self, Entry, Kind};
+use mssb_core::game::{Game, Layout};
 use mssb_core::modtoml::Header;
 
 fn tempdir(name: &str) -> PathBuf {
@@ -424,5 +427,114 @@ fn patched_file() {
     let got = read_iso_files(&iso, &make_tiny_dol());
     let (_, y) = got.iter().find(|(p, _)| p == "sub/deep/y.bin").unwrap();
     assert_eq!(y, &pattern(3, 0x9000));
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// An extracted game at `root`, with the image `iso` as its original.
+fn folder_game(root: &Path, iso: Option<&Path>) -> Game {
+    Game {
+        setting: Some(root.to_path_buf()),
+        layout: Layout::Dolphin,
+        iso: iso.map(Path::to_path_buf),
+        files_dir: Some(root.join("files")),
+        sys_dir: Some(root.join("sys")),
+        problem: String::new(),
+        version: None,
+        release: &mssb_core::decomp::RELEASES[0],
+    }
+}
+
+#[test]
+fn an_edited_folder_becomes_an_iso() {
+    let tmp = tempdir("folder-iso");
+    let orig = tmp.join("orig");
+    make_orig(&orig);
+    let image = tmp.join("original.iso");
+    let vanilla = folder_game(&orig, None);
+    foldiso::write(&vanilla, &image, &mut |_, _| {}).unwrap();
+    let untouched = fs::read(&image).unwrap();
+
+    // a whole folder with a longer file, and a music file the disc doesn't have
+    let whole = tmp.join("whole");
+    make_orig(&whole);
+    fs::write(whole.join("files/sub/x.bin"), pattern(40, 0x9001)).unwrap();
+    let game = folder_game(&whole, Some(&image));
+    assert_eq!(foldiso::whole(&game), Some(whole.clone()));
+    let out = tmp.join("whole.iso");
+    let mut last = (0, 1);
+    let size = foldiso::write(&game, &out, &mut |done, all| last = (done, all)).unwrap();
+    assert_eq!(last, (size, size));
+    let got = read_iso_files(&out, &make_tiny_dol());
+    let file = |got: &[(String, Vec<u8>)], p: &str| {
+        let f = got.iter().find(|(n, _)| n == p);
+        f.unwrap_or_else(|| panic!("no {p}")).1.clone()
+    };
+    assert_eq!(got.len(), FILES.len());
+    assert_eq!(file(&got, "sub/x.bin"), pattern(40, 0x9001));
+    assert_eq!(file(&got, "sub/deep/y.bin"), pattern(3, 0x9000));
+
+    // part of a folder: the rest comes from the image
+    let part = tmp.join("part");
+    fs::create_dir_all(part.join("files/sub")).unwrap();
+    fs::write(part.join("files/sub/x.bin"), pattern(41, 7)).unwrap();
+    let game = folder_game(&part, Some(&image));
+    assert_eq!(foldiso::whole(&game), None);
+    foldiso::write(&game, &out, &mut |_, _| {}).unwrap();
+    let got = read_iso_files(&out, &make_tiny_dol());
+    assert_eq!(file(&got, "sub/x.bin"), pattern(41, 7));
+    assert_eq!(file(&got, "aaaa.dat"), pattern(1, 0x1801));
+
+    // places it doesn't write to, and a folder with nothing to take the rest from
+    let kept = fs::read(&out).unwrap();
+    let to = |g: &Game, p: &Path| foldiso::write(g, p, &mut |_, _| {}).is_err();
+    assert!(to(&game, &image), "over the original");
+    assert!(to(&game, &part.join("in.iso")), "in the folder");
+    assert!(to(&game, &tmp.join("no/such/folder.iso")));
+    assert!(to(&game, &tmp.join("a.rvz")));
+    assert!(to(&folder_game(&part, None), &out));
+
+    // stopped part of the way: the ISO that was there stays
+    let stop = std::sync::Arc::new(Cancel::default());
+    let (g, o) = (game.clone(), out.clone());
+    std::thread::spawn(move || {
+        stop.attach();
+        assert!(foldiso::write(&g, &o, &mut |_, _| stop.stop()).is_err());
+    })
+    .join()
+    .unwrap();
+    assert!(fs::read(&out).unwrap() == kept);
+    assert!(fs::read(&image).unwrap() == untouched);
+    let isos = fs::read_dir(&tmp).unwrap().flatten().count();
+    assert_eq!(isos, 5, "nothing half written is left");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn custom_music_goes_on_the_disc() {
+    let tmp = tempdir("custom-music");
+    let root = tmp.join("game");
+    make_orig(&root);
+    // the disc's "sub/deep" folder is its music folder here
+    let fst_bin = root.join("sys/fst.bin");
+    let mut entries = fst::parse(&fs::read(&fst_bin).unwrap()).unwrap();
+    entries[2].name = "snd".into();
+    entries[4].name = "my_snd_h".into();
+    fs::write(&fst_bin, fst::build(&entries)).unwrap();
+    fs::rename(root.join("files/sub"), root.join("files/snd")).unwrap();
+    let music = root.join("files/snd/my_snd_h");
+    fs::rename(root.join("files/snd/deep"), &music).unwrap();
+    fs::write(music.join("custom_02_h.adp"), pattern(50, 64)).unwrap();
+    let out = tmp.join("out.iso");
+    foldiso::write(&folder_game(&root, None), &out, &mut |_, _| {}).unwrap();
+    let got = read_iso_files(&out, &make_tiny_dol());
+    let want = [
+        ("aaaa.dat", pattern(1, 0x1801)),
+        ("snd/x.bin", pattern(2, 100)),
+        ("snd/my_snd_h/y.bin", pattern(3, 0x9000)),
+        ("snd/my_snd_h/custom_02_h.adp", pattern(50, 64)),
+        ("z.txt", Vec::new()),
+    ];
+    let want: Vec<_> = want.map(|(p, b)| (p.to_string(), b)).into();
+    assert!(got == want);
     let _ = fs::remove_dir_all(&tmp);
 }

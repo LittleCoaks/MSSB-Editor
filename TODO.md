@@ -18,9 +18,6 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
 - [ ] **Added songs and animations.** A mod can add pictures, streamed music and sounds
       of its own ([docs/added-assets.md](docs/added-assets.md)). Songs from MIDI and
       animations from glTF are missing.
-- [ ] **An ISO from an extracted disc.** Play works without one. To share a mod or
-      play it outside the app, `mssbtool build-disc` can make it, but the app has no
-      button for it.
 - [ ] **Nine animation files cut short by the scan** (748, 970, 1051, 1061, 1110, 1132,
       1239, 1294, 1434). The game never refers to them. `scan_unreferenced` takes a place
       inside the compressed file for the start of another, which is listed as the unknown

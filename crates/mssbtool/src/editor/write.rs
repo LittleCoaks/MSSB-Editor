@@ -10,8 +10,9 @@ use mssb_core::change;
 use mssb_core::clone::Cloner;
 use mssb_core::config;
 use mssb_core::edit::Editor;
+use mssb_core::foldiso;
 use mssb_core::formats;
-use mssb_core::game::dump_iso;
+use mssb_core::game::{current_game, dump_iso};
 use mssb_core::index;
 use mssb_core::model_import;
 use mssb_core::park_collision;
@@ -95,6 +96,13 @@ pub fn dump(out: Option<PathBuf>, only: Option<String>) -> Result<()> {
         "dumped to {} (now paired with the ISO for editing)",
         dest.display()
     );
+    Ok(())
+}
+
+pub fn make_iso(out: &Path) -> Result<()> {
+    let out = std::path::absolute(out)?;
+    foldiso::write(&current_game(), &out, &mut |_, _| {})?;
+    println!("{} has the game with your edits", out.display());
     Ok(())
 }
 

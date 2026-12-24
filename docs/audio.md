@@ -20,7 +20,7 @@ The same from a terminal:
 ```bash
 mssbtool editor game "D:\games\Mario Superstar Baseball.iso"   # or an extracted folder
 mssbtool editor dump --only snd/      # extracts snd/ and sys/ beside the ISO (~180 MB) and pairs them
-mssbtool editor dump                  # or the whole disc (1.4 GB), the folder Dolphin can boot
+mssbtool editor dump                  # or the whole disc (600 MB), the folder Dolphin can boot
 mssbtool editor music list
 mssbtool editor music install song.mp3 --track mario_01_h.adp
 mssbtool editor music restore --track mario_01_h.adp
