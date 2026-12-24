@@ -355,7 +355,13 @@ pub fn memory_left(files: &[Use]) -> (u64, &'static str) {
 
 /// Refuses a change that could fill the audio memory. `before` and `after` are
 /// all the game's groups in the same order, `original` those of the unmodified game.
-pub fn check_memory(original: &[Use], before: &[Use], after: &[Use]) -> Result<()> {
+/// `restoring` when it puts original sounds back.
+pub fn check_memory(
+    original: &[Use],
+    before: &[Use],
+    after: &[Use],
+    restoring: bool,
+) -> Result<()> {
     for (o, a) in original.iter().zip(after) {
         if a.size > o.size + MAX_GROWTH {
             return edit_error(format!(
@@ -369,9 +375,14 @@ pub fn check_memory(original: &[Use], before: &[Use], after: &[Use]) -> Result<(
     for scene in &SCENES {
         let (was, now) = (scene_use(scene, before), scene_use(scene, after));
         if now > AUDIO_MEMORY && now > was {
+            let how = if restoring {
+                "the original takes more room than your sound, and other replaced sounds use \
+                 that room now. Restore or shorten one of those first"
+            } else {
+                "use a shorter sound or a lower rate, or restore other replaced sounds first"
+            };
             return edit_error(format!(
-                "the game's audio memory would be {} KB too small for {}: use a shorter sound \
-                 or a lower rate, or restore other replaced sounds first",
+                "the game's audio memory would be {} KB too small for {}: {how}",
                 (now - AUDIO_MEMORY).div_ceil(1024),
                 scene.name
             ));
@@ -512,16 +523,18 @@ mod tests {
             v[i].size += more as usize;
             v
         };
-        assert!(check_memory(&files, &files, &with(0, 400_000)).is_ok());
-        let e = check_memory(&files, &files, &with(0, 600_000)).unwrap_err();
+        assert!(check_memory(&files, &files, &with(0, 400_000), false).is_ok());
+        let e = check_memory(&files, &files, &with(0, 600_000), false).unwrap_err();
         assert!(e.to_string().contains("can grow"), "{e}");
         let half = with(0, 500_000);
         let mut more = half.clone();
         more[33].audio += 500_000;
         more[33].size += 500_000;
-        let e = check_memory(&files, &half, &more).unwrap_err();
+        let e = check_memory(&files, &half, &more, true).unwrap_err();
+        assert!(e.to_string().contains("Restore or shorten"), "{e}");
+        let e = check_memory(&files, &half, &more, false).unwrap_err();
         assert!(e.to_string().contains("a match"), "{e}");
         // making things smaller is always allowed
-        assert!(check_memory(&files, &more, &half).is_ok());
+        assert!(check_memory(&files, &more, &half, false).is_ok());
     }
 }

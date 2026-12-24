@@ -1005,9 +1005,13 @@ struct Dumper<'a, 'b> {
 
 impl Dumper<'_, '_> {
     /// Writes `size` bytes at `offset` to `out`, through a `.part` file. A file
-    /// already at `out` with the same size is kept.
+    /// already at `out` is whole, and is kept: it can have the user's edits.
     fn copy(&mut self, offset: u64, size: u64, out: &Path) -> Result<()> {
-        if out.exists() && fs::metadata(out)?.len() == size {
+        if let Ok(there) = fs::metadata(out) {
+            if there.len() != size {
+                let shown = out.strip_prefix(&self.dest).unwrap_or(out);
+                (self.log)(&format!("  {} was changed: kept", shown.display()));
+            }
             self.done += size;
             return Ok(());
         }
@@ -1063,7 +1067,7 @@ impl Dumper<'_, '_> {
 /// Extracts the game's files out of an image into a Dolphin-style dump:
 /// `<dest>/files/...` and `<dest>/sys/{main.dol,boot.bin,bi2.bin,apploader.img,fst.bin}`.
 ///
-/// Files already there with the right size are left alone. `only` is a comma
+/// Files already there are left alone, as they can be edited. `only` is a comma
 /// list of path prefixes (e.g. `snd/` or `ZZZZ.dat,aaaa.dat`); `sys/` is always
 /// written. For a plain image layout the dump is then paired with the image in
 /// config.json, so editing writes there.

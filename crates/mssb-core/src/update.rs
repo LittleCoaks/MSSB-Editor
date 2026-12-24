@@ -411,6 +411,11 @@ fn download_to(
         if n == 0 {
             break;
         }
+        if let Err(e) = crate::cancel::check() {
+            drop(file);
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
         file.write_all(&buf[..n]).context("writing the download")?;
         done += n as u64;
         progress(done, total);

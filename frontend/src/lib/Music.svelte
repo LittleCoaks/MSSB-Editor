@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { app } from './state.svelte'
   import { to } from './router.svelte'
+  import StopJob from './StopJob.svelte'
   import { api, urls, kb, native, onDropPaths, pollJob, type MusicInfo, type Track, type Job } from './api'
 
   let info = $state<MusicInfo | null>(null)
@@ -135,7 +136,8 @@
           <b>3. Install</b>
           <div class="row">
             <button class="primary" disabled={(!file && !filePath) || job?.state === 'running'} onclick={install}>Install</button>
-            {#if job?.state === 'running'}<span class="bar"><i style="width:{Math.round(job.progress * 100)}%"></i></span> encoding {Math.round(job.progress * 100)}%{/if}
+            {#if job?.state === 'running'}<span class="bar"><i style="width:{Math.round(job.progress * 100)}%"></i></span> encoding {Math.round(job.progress * 100)}% <StopJob {job} />{/if}
+            {#if job?.state === 'stopped'}<span class="dim">Stopped. The track is unchanged.</span>{/if}
           </div>
           {#if job?.state === 'error'}<div class="warn">{job.error}</div>{/if}
           {#if job?.state === 'done'}

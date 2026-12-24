@@ -11,6 +11,7 @@ use serde::Serialize;
 use super::audioin::{self, Probe};
 use super::dtkadpcm;
 use super::tracks;
+use crate::cancel;
 
 /// A refused install, with the message the UI shows. Functions here return it
 /// inside an `anyhow::Error`; callers can `downcast_ref::<InstallError>()`.
@@ -173,6 +174,7 @@ pub fn encode(audio_path: &Path, progress: Option<&mut dyn FnMut(usize, usize)>)
         right = dtkadpcm::resample(&right, rate, dtkadpcm::SAMPLE_RATE)?;
     }
     let data = dtkadpcm::encode_with_progress(&left, &right, progress);
+    cancel::check()?;
     if data.is_empty() {
         return refuse("Encoding produced no audio.");
     }

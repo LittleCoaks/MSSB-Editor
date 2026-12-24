@@ -24,7 +24,7 @@
     try {
       const { job } = await api.installUpdate()
       const done = await pollJob(job, api.job, j => (updJob = j))
-      updMsg = done.state === 'error' ? done.error ?? 'failed' : (done.result?.message ?? 'done')
+      updMsg = done.state === 'error' ? done.error ?? 'failed' : done.state === 'stopped' ? 'Stopped. Nothing was installed.' : (done.result?.message ?? 'done')
     } catch (e: any) { updMsg = e.message } finally { updBusy = false }
   }
   const status = $derived(app.update?.status ?? null)
@@ -372,7 +372,7 @@
           <span class="dim">no installer for this platform is attached to the release</span>
         {/if}
       </div>
-      {#if updJob && updJob.state === 'running'}<div class="bar" style="margin-top:8px"><i style="width:{Math.round(updJob.progress * 100)}%"></i></div>{/if}
+      {#if updJob && updJob.state === 'running'}<div class="row" style="margin-top:8px"><span class="bar"><i style="width:{Math.round(updJob.progress * 100)}%"></i></span> <StopJob job={updJob} /></div>{/if}
     {/if}
     {#if updMsg}<p class="dim" style="margin:8px 0 0">{updMsg}</p>{/if}
   </div>

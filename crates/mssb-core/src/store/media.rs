@@ -616,16 +616,17 @@ impl Store {
 
     /// A song rendered with the samples the game plays it with (cached).
     pub fn song_wav(&self, e: &Entry, n: usize) -> Result<Arc<Vec<u8>>> {
-        let key = (e.id, n as i64, "song".to_string());
+        let bank = self.song_bank(e)?;
+        let start = self.song_start(e, n, lock(&bank).setup());
+        // the volume is a game value, which can be changed
+        let key = (e.id, n as i64, format!("song:{}", start.volume));
         if let Some(w) = lock(&self.media.wav).get(&key) {
             return Ok(w);
         }
-        let bank = self.song_bank(e)?;
         let songs = song::parse_songs(&self.data(e)?)?;
         let s = songs
             .get(n)
             .ok_or_else(|| anyhow!("entry {} has no song {n}", e.id))?;
-        let start = self.song_start(e, n, lock(&bank).setup());
         let mut guard = lock(&bank);
         let w = Arc::new(render::render(s, &mut guard, start)?);
         drop(guard);
@@ -635,10 +636,6 @@ impl Store {
 
     /// Several of an entry's songs layered (and optionally looped).
     pub fn song_mix_wav(&self, e: &Entry, ns: &[usize], loops: i64) -> Result<Arc<Vec<u8>>> {
-        let key = (e.id, -1, format!("mix:{ns:?}:{loops}"));
-        if let Some(w) = lock(&self.media.wav).get(&key) {
-            return Ok(w);
-        }
         let bank = self.song_bank(e)?;
         let songs = song::parse_songs(&self.data(e)?)?;
         let setup = lock(&bank).setup();
@@ -647,6 +644,11 @@ impl Store {
             .filter(|&&n| n < songs.len())
             .map(|&n| (songs[n].clone(), self.song_start(e, n, setup)))
             .collect();
+        let volumes: Vec<u8> = parts.iter().map(|p| p.1.volume).collect();
+        let key = (e.id, -1, format!("mix:{ns:?}:{volumes:?}:{loops}"));
+        if let Some(w) = lock(&self.media.wav).get(&key) {
+            return Ok(w);
+        }
         let mut guard = lock(&bank);
         let w = Arc::new(render::render_layered(&parts, &mut guard, loops)?);
         drop(guard);
