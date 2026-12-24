@@ -63,6 +63,7 @@
   <p class="dim small">
     The animation is in <a href={to('file', about.entry)}>{app.nameOf(app.entries.get(about.entry)!)}</a>{about.used.length ? `, which the game uses for ${list(about.used)}` : ''}.
     {#if about.characters.length > 1}{' '}A change shows on all who share it: {list(about.characters)}.{/if}
+    {#if about.other_rate}{' '}The game uses it at {about.other_rate.hz} Hz. At {110 - about.other_rate.hz} Hz it uses <a href={to('file', about.other_rate.other)}>another file</a>, so make the change in both.{/if}
   </p>
   <details class="small">
     <summary class="dim">How to make a replacement</summary>

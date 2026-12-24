@@ -28,6 +28,7 @@ use crate::chars::{RIGS_BASE, SHARED_BASE, SLOTS, TRACKS};
 use crate::edit::{edit_error, Ref};
 use crate::layout::{self, Layout};
 use crate::store::Store;
+use crate::twins;
 
 /// `modelBaseAndVariantFiles`: each slot's model, and the textures laid over it.
 pub(crate) const MODEL_PARTS: [(usize, Option<usize>); SLOTS] = {
@@ -165,6 +166,8 @@ pub(crate) struct Files<'a> {
     st: &'a Store,
     layout: Layout,
     at: HashMap<u64, u64>,
+    /// the files the European release uses at 50 Hz, by the ones they stand in for
+    at_50hz: HashMap<u64, u64>,
     new: &'a BTreeMap<u64, Arc<Vec<u8>>>,
 }
 
@@ -182,6 +185,7 @@ impl<'a> Files<'a> {
             st,
             layout: layout::current(),
             at,
+            at_50hz: twins::at_50hz(&st.entries).collect(),
             new,
         })
     }
@@ -195,6 +199,7 @@ impl<'a> Files<'a> {
             st: self.st,
             layout: self.layout.clone(),
             at: self.at.clone(),
+            at_50hz: self.at_50hz.clone(),
             new,
         }
     }
@@ -255,6 +260,13 @@ impl<'a> Files<'a> {
     pub(crate) fn disc(&self, slot: usize, track: usize) -> Option<u64> {
         let n = (slot * TRACKS + track) as u64;
         self.at.get(&(self.layout.subfiles_va + n * 16)).copied()
+    }
+
+    /// The file at 60 Hz, and the one at 50 Hz where that is another.
+    pub(crate) fn disc_at_rates(&self, slot: usize, track: usize) -> impl Iterator<Item = u64> {
+        let usual = self.disc(slot, track);
+        let other = usual.and_then(|id| self.at_50hz.get(&id).copied());
+        usual.into_iter().chain(other)
     }
 
     fn hand(&self, slot: usize, n: usize) -> Option<u64> {
@@ -365,7 +377,14 @@ impl<'a> Files<'a> {
                 let (Some(a), Some(by)) = (self.disc(slot, file), self.disc(slot, memory)) else {
                     continue;
                 };
-                if asked(&[a, by]) {
+                // at 50 Hz, either can be another file
+                let other = |id: u64| self.at_50hz.get(&id).copied();
+                let at_50hz = (other(a).is_some() || other(by).is_some())
+                    .then(|| (6, other(a).unwrap_or(a), other(by).unwrap_or(by)));
+                for (key, a, by) in [Some((5, a, by)), at_50hz].into_iter().flatten() {
+                    if !asked(&[a, by]) {
+                        continue;
+                    }
                     let rule = Rule {
                         need: self.size(a)?,
                         room: up(self.size(by)?),
@@ -373,7 +392,7 @@ impl<'a> Files<'a> {
                         kind: Kind::File,
                         files: vec![a, by],
                     };
-                    out.insert((5, slot * LENT.len() + n), rule);
+                    out.insert((key, slot * LENT.len() + n), rule);
                 }
             }
         }

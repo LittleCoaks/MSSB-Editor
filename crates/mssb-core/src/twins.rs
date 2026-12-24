@@ -523,6 +523,12 @@ pub fn annotate(
 /// runs at 50 Hz. Its twin is that other file.
 pub const TAG_50HZ: &str = "50hz";
 
+/// The files used at 60 Hz that have another one for 50 Hz, each with that one.
+pub fn at_50hz(entries: &[Entry]) -> impl Iterator<Item = (u64, u64)> + '_ {
+    let those = entries.iter().filter(|e| e.tag == TAG_50HZ);
+    those.map(|e| (e.twin as u64, e.id))
+}
+
 /// Finds those files. main.dol lists them in a table of ten, and the ones they stand in for in
 /// a second table right after it, which are also in the characters' table.
 fn tag_50hz(entries: &mut [Entry]) {
