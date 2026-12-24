@@ -1,6 +1,6 @@
 # Adding files to the game
 
-A mod in a [decomp folder](../README.md#a-decomp-folder) can add files to the
+A mod in a [decomp folder](decomp-folders.md) can add files to the
 game. You give a file a name, your C code loads it by that name, and Build packs
 it. The game's own files keep their places.
 

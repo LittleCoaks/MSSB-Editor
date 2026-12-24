@@ -36,7 +36,7 @@
 //! The decoder is bit-exact against trkmake's own decoder over every test signal
 //! used during development. The encoder reproduces trkmake's output byte-for-byte
 //! on ~99.96% of frames; the rest are near-ties in scale/filter selection that
-//! decode to audio of equal measured SNR. See README.md.
+//! decode to audio of equal measured SNR.
 //!
 //! `resample` is a Kaiser-windowed-sinc filter built with numpy's `sinc` and
 //! `i0`. It runs the same f64 operations in the same order as the numpy code,
