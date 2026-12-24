@@ -23,10 +23,7 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
         replaced, until the page is opened again.
   - [ ] Undoing a cloned character leaves its copied files, about 3 MB, at the end of
         `ZZZZ.dat`. The game doesn't use them.
-  - [ ] Movie exports, song installs and update downloads have no Stop button.
-  - [ ] *Restore* for one sound can be refused when the audio memory is full.
-  - [ ] A song's WAV isn't made again after the `sequenceMix` table is changed.
-  - [ ] "Blank texture 1–7" in `index/editor_names.json` are emblems.
+  - [ ] Movie exports have no Stop button.
 - [ ] **A walk through the packaged app** as a new user, with a fresh settings folder:
       every page, import, undo, restore, build and play.
 - [ ] **A test checklist** for people, with what couldn't be tested by script: the file

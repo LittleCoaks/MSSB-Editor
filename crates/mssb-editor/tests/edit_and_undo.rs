@@ -574,6 +574,15 @@ fn every_kind_of_edit_can_be_undone() {
     assert_eq!(data(copy), changed);
     post("/api/redo", &json!({}));
     nothing("after pressing Redo to the end");
+
+    // extracting the disc again keeps an edited file, whatever its size, and adds a missing one
+    let music = game.join("files/snd/my_snd_h");
+    let (mine, gone) = (music.join("toy_h.adp"), music.join("result_h.adp"));
+    fs::write(&mine, b"mine").unwrap();
+    fs::remove_file(&gone).unwrap();
+    dump_iso(Some(&game), None, &mut |_| {}, None, Some(&image)).unwrap();
+    assert_eq!(fs::read(&mine).unwrap(), b"mine");
+    assert!(gone.is_file());
 }
 
 /// A song from its own MIDI file, with a loop.

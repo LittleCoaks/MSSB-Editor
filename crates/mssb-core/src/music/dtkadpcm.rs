@@ -184,7 +184,7 @@ pub fn encode(left: &[i32], right: &[i32]) -> Vec<u8> {
 
 /// [`encode`], calling `progress(done_frames, total_frames)` every 1% of the
 /// frames and once more at the end (after padding), as Python's `progress`
-/// argument does.
+/// argument does. Empty when the job is stopped ([`crate::cancel`]).
 pub fn encode_with_progress(
     left: &[i32],
     right: &[i32],
@@ -239,8 +239,11 @@ pub fn encode_with_progress(
 
             out[off + 4 + i] = (((nr & 0xF) << 4) | (nl & 0xF)) as u8;
         }
-        if let Some(p) = progress.as_mut() {
-            if f % step_ticks == 0 {
+        if f % step_ticks == 0 {
+            if crate::cancel::check().is_err() {
+                return Vec::new();
+            }
+            if let Some(p) = progress.as_mut() {
                 p(f, nframes);
             }
         }

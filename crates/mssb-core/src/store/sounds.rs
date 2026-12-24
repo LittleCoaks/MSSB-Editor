@@ -80,6 +80,14 @@ impl Store {
     /// game would have no room for them. The game takes a sample from whichever
     /// group it loads first, so all of them change.
     pub fn sound_changes(&self, new: &BTreeMap<u16, RawSample>) -> Result<Vec<(u64, FileChange)>> {
+        self.with_sounds(new, false)
+    }
+
+    fn with_sounds(
+        &self,
+        new: &BTreeMap<u16, RawSample>,
+        restoring: bool,
+    ) -> Result<Vec<(u64, FileChange)>> {
         let mut out = Vec::new();
         let (mut original, mut before, mut after) = (Vec::new(), Vec::new(), Vec::new());
         for e in self.sound_groups() {
@@ -113,7 +121,7 @@ impl Store {
                 out.push((e.id, change));
             }
         }
-        soundedit::check_memory(&original, &before, &after)?;
+        soundedit::check_memory(&original, &before, &after, restoring)?;
         Ok(out)
     }
 
@@ -124,7 +132,7 @@ impl Store {
         };
         let mut old = soundedit::samples(&original)?;
         old.retain(|id, _| ids.contains(id));
-        self.sound_changes(&old)
+        self.with_sounds(&old, true)
     }
 
     /// The bytes an entry holds now, for putting back.
