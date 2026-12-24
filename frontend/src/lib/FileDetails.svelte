@@ -16,6 +16,7 @@
     if (t[0] === 'names') return 'sequence names come from an unreferenced source bank'
     if (t[0] === 'mirror') return 'part of an earlier, unreferenced copy of the character data chunk'
     if (t[0] === 'proto') return 'prototype animation library, not referenced by the game'
+    if (t[0] === '50hz') return 'used when the game runs at 50 Hz'
     if (t[0] === 'leftover') return 'unreferenced leftover data'
     return tag
   }
@@ -53,7 +54,7 @@
       {#if d.refs.length}<tr><th>Referenced by</th><td>{#each d.refs as r}<div><code>{r}</code></div>{/each}</td></tr>{/if}
       {#if d.known}<tr><th>Known name</th><td>{d.known}</td></tr>{/if}
       {#if d.names.length}<tr><th>Embedded names</th><td>{d.names.join(', ')}</td></tr>{/if}
-      {#if d.tag}<tr><th>Analysis</th><td>{tagText(d.tag)}{#if d.twin >= 0} · <a href={to('file', d.twin)}>{d.tag.startsWith('animsrc') ? 'names the shipped bank' : 'identical to'} file {d.twin}</a>{/if}</td></tr>{/if}
+      {#if d.tag}<tr><th>Analysis</th><td>{tagText(d.tag)}{#if d.twin >= 0} · <a href={to('file', d.twin)}>{d.tag.startsWith('animsrc') ? 'names the shipped bank' : d.tag === '50hz' ? 'at 60 Hz it uses' : 'identical to'} file {d.twin}</a>{/if}</td></tr>{/if}
       {#if d.hvqm4}<tr><th>Movie</th><td>{d.hvqm4.width}×{d.hvqm4.height}, {d.hvqm4.video_frames} frames at {d.hvqm4.fps} fps, audio {d.hvqm4.audio_hz} Hz</td></tr>{/if}
       <tr><th>Export name</th><td>{d.file_name}</td></tr>
     </tbody>

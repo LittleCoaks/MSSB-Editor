@@ -73,8 +73,8 @@ copy = "stadium/mario_stadium.dat"   # one of the game's files, by its path in a
 
 `built` is for a file that a script of yours makes, such as one cut from the game's own
 art, which you can't commit. The path starts in the release's build folder, so
-`built = "my_font.dat"` is `build/GYQE01/my_font.dat`, or `build/GYQJ01/my_font.dat`
-for the Japanese release. It has to be in the game's format.
+`built = "my_font.dat"` is `build/GYQE01/my_font.dat`, and in `build/GYQP01/`
+or `build/GYQJ01/` for the European and Japanese releases. It has to be in the game's format.
 
 Make it with a ninja step in `configure.py`, which lists the script and everything it
 reads as inputs:

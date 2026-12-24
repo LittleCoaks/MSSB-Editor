@@ -16,7 +16,12 @@ fn the_source_says_what_the_disc_holds() {
         eprintln!("skipped: set MSSB_DECOMP to a decomp folder with the disc extracted");
         return;
     };
-    for release in ["GYQE01", "GYQJ01"] {
+    for release in ["GYQE01", "GYQJ01", "GYQP01"] {
+        // a folder can have the files of some releases only
+        if !root.join("orig").join(release).join("sys").is_dir() {
+            eprintln!("skipped {release}: its disc isn't extracted");
+            continue;
+        }
         let game = Game::open_project(&root, Some(release));
         let st = Store::open(None, None, Some(game)).unwrap();
         let values = Values::open(&st.game, &st.layout).unwrap();

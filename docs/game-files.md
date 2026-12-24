@@ -63,7 +63,7 @@ To see what it found for the game you have selected, run:
 mssbtool editor tables
 ```
 
-The American and Japanese discs ship with an index. Point the editor at any other
+The American, European and Japanese discs ship with an index. Point the editor at any other
 build, and the page offers to build that build's index once. A build takes a few
 minutes. The demos take about two. The index is kept in the data folder as
 `index/<key>.json` and reused from then on.

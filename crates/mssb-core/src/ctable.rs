@@ -135,6 +135,9 @@ fn definitions(code: &[u8]) -> HashMap<String, Place> {
     out.into_iter().filter_map(|(k, v)| Some((k, v?))).collect()
 }
 
+/// How the source writes an attribute of the compiler. Each has a bracket after it.
+pub(crate) const ATTRIBUTES: [&str; 2] = ["__attribute__", "ATTRIBUTE_ALIGN"];
+
 /// The name in `E(u8, CHAR_ID) name[3][2] =`: the last word before the brackets.
 fn declared(code: &[u8], line: usize, eq: usize) -> Option<(String, usize)> {
     let mut end = eq;
@@ -147,10 +150,12 @@ fn declared(code: &[u8], line: usize, eq: usize) -> Option<(String, usize)> {
         }
         end = match code[end - 1] {
             b']' => (line..end).rev().find(|&k| code[k] == b'[')?,
-            // `name[4] __attribute__((aligned(32))) =`
-            b')' => (line..end)
-                .rev()
-                .find(|&k| code[k..end].starts_with(b"__attribute__"))?,
+            // `name[4] __attribute__((aligned(32))) =` or `name[4] ATTRIBUTE_ALIGN(4) =`
+            b')' => (line..end).rev().find(|&k| {
+                ATTRIBUTES
+                    .iter()
+                    .any(|a| code[k..end].starts_with(a.as_bytes()))
+            })?,
             _ => break,
         };
     }

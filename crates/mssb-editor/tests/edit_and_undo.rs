@@ -210,7 +210,9 @@ fn every_kind_of_edit_can_be_undone() {
 
     // a picture of the same size, then a bigger one, which moves the file
     let red = [200, 30, 40, 255];
-    let hands = id_of("tex/hand_and_glove_textures_vssituations.dat");
+    // the first file: tex/hand_and_glove_textures_vssituations.dat, a name that the European
+    // version doesn't have
+    let hands = 0;
     let tex = format!("/api/entry/{hands}/tex/0");
     uploaded(
         &format!("{tex}/replace"),
@@ -315,17 +317,20 @@ fn every_kind_of_edit_can_be_undone() {
     .to_string()
     .contains(longer));
 
-    // it moves the game's code in memory, until the text is short enough again
+    // it moves the game's code in memory, until the text is short enough again. Only codes for
+    // the American version count on where that is
     let moved = get_json("/api/moved");
-    assert_eq!(moved["files"][0]["id"], json!(menus));
-    assert_eq!(moved["total"], json!(64), "{moved}");
-    let letters = moved["letters"].as_u64().unwrap() as usize;
     let text = |n: usize| json!({"changes": {"8": longer[..longer.len() - n]}});
     let size = data(menus).len();
     let path = format!("/api/entry/{menus}/text");
-    post(&path, &text(letters - 1));
-    assert_eq!(get_json("/api/moved")["letters"], json!(1));
-    post(&path, &text(letters));
+    if get_json("/api/game")["version"] == "GYQE01" {
+        assert_eq!(moved["files"][0]["id"], json!(menus));
+        assert_eq!(moved["total"], json!(64), "{moved}");
+        let letters = moved["letters"].as_u64().unwrap() as usize;
+        post(&path, &text(letters - 1));
+        assert_eq!(get_json("/api/moved")["letters"], json!(1));
+        post(&path, &text(letters));
+    }
     assert_eq!(get_json("/api/moved"), Value::Null);
     post(&path, &json!({"changes": {"8": ""}}));
     assert_eq!(get_json("/api/moved"), Value::Null);

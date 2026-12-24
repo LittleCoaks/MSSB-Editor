@@ -37,6 +37,7 @@ use crate::config;
 use crate::game::ARCHIVE_NAME;
 use crate::index::{load_index, load_meta, Entry};
 use crate::layout;
+use crate::twins;
 
 const ITEM_ROLES: [&str; 7] = [
     "hand_l",
@@ -206,6 +207,8 @@ pub fn editor_paths(entries: &[Entry]) -> BTreeMap<u64, String> {
         if e.archive == "disc" {
             // a real file on the disc keeps its real path
             p = format!("disc/{}", drop_extension(&e.name).to_lowercase());
+        } else if let (twins::TAG_50HZ, Some(t)) = (tag[0], by_id.get(&(e.twin as u64))) {
+            p = format!("{}_50hz", own_path(t));
         } else if e.refs.first().is_some_and(|r| r.starts_with("scan:")) {
             let base = if e.twin >= 0 {
                 by_id

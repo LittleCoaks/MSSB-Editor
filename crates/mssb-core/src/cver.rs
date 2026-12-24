@@ -38,6 +38,10 @@ pub fn build(key: &str) -> Option<&'static Build> {
     BUILDS.iter().find(|b| b.key == key)
 }
 
+/// Holds a value for 60 Hz and one for 50 Hz. The European release has both, the others
+/// have the first.
+const RATES: &str = "BOTH_RATES";
+
 /// Which argument a macro picks for a version.
 fn picks(name: &str, version: i64) -> Option<usize> {
     match name {
@@ -46,6 +50,7 @@ fn picks(name: &str, version: i64) -> Option<usize> {
         "DEMO_VALUE" => Some(1),
         // sounds are written with the number the releases have
         "SOUND_ID" | "SOUND_GROUP_ID" | "VOICE_ID_BASE" => Some(0),
+        RATES => Some(0),
         "EU_VALUE" => Some(usize::from(version < 4)),
         "EU_US_JP" => Some((4 - version).clamp(0, 2) as usize),
         _ => None,
@@ -111,7 +116,7 @@ fn wipe(b: &mut [u8]) {
 /// `src` as `version` sees it: the same length, with the rest as spaces.
 pub fn active(src: &str, version: i64) -> String {
     // each macro of `picks` has one of these in its name
-    let words = ["VERSION", "US_JP", "_VALUE", "SOUND_", "VOICE_ID"];
+    let words = ["VERSION", "US_JP", "_VALUE", "SOUND_", "VOICE_ID", RATES];
     if !words.iter().any(|w| src.contains(w)) {
         return src.to_string();
     }
@@ -188,10 +193,13 @@ fn pick(out: &mut [u8], code: &mut [u8], version: i64) {
             i = end;
             continue;
         };
-        let Some(&(from, to)) = args.get(n) else {
+        let Some(&(from, mut to)) = args.get(n) else {
             i = end;
             continue;
         };
+        if name == RATES && version >= 4 {
+            to = close;
+        }
         for r in [i..from, to..close + 1] {
             wipe(&mut out[r.clone()]);
             wipe(&mut code[r]);
@@ -282,6 +290,10 @@ mod tests {
         assert_eq!(seen("MY_US_JP(1, 2) US_JP")[0], "MY_US_JP(1, 2) US_JP");
         let demos = "DEMO_VALUE(1, 2) LANG_US_JP(3, 4) US_JP_DEMO(5, 6, 7) SOUND_ID(8)";
         assert_eq!(seen(demos), ["2 4 6 8", "2 3 5 8", "2 3 5 8"]);
+        assert_eq!(
+            seen("{ BOTH_RATES(60, 50) }"),
+            ["{ 60 }", "{ 60 }", "{ 60, 50 }"]
+        );
         let define = "#define SOUND_ID(id) (id)";
         assert_eq!(seen(define)[0], define);
     }

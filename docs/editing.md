@@ -160,6 +160,11 @@ With `--share`, the target's descriptors point at the source's bytes, and no fil
 The index shows the copies under the target character. `restore-character` puts every table
 and in-place byte back exactly. The code is in `crates/mssb-core/src/clone.rs`.
 
+In the European version, ten slots can't play as another character: Yoshi, Wario, both Koopa
+Troopas, both Paratroopas, the three Nokis and Petey Piranha. When the game starts, it puts
+some of these characters' own animations back, for 50 or 60 Hz. Other slots can still play as
+them.
+
 ## How the editor writes a file
 
 - The new bytes are LZSS-compressed with the entry's original settings. If the original was

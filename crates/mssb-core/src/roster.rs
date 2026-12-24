@@ -525,10 +525,17 @@ pub fn detail(store: &Store, cid: usize) -> Result<Detail> {
 
     // animation banks
     let mut banks = Vec::new();
-    for t in 2..chars::TRACKS {
-        let Some(e) = sub(&by, base, t) else {
-            continue;
-        };
+    let used = (2..chars::TRACKS).filter_map(|t| Some((t, sub(&by, base, t)?)));
+    // the European release has another file for some of them at 50 Hz
+    let at_50hz = |id: u64| {
+        let mut all = store.entries.iter();
+        all.find(|e| e.tag == twins::TAG_50HZ && e.twin == id as i64)
+    };
+    let used = used.flat_map(|(t, e)| {
+        let other = at_50hz(e.id).map(|x| (t, x, " (50 Hz)"));
+        [Some((t, e, "")), other].into_iter().flatten()
+    });
+    for (t, e, rate) in used {
         let key = format!("{}:0", e.id);
         let lb = store.bank(&key)?;
         let names: Vec<String> = lb
@@ -543,9 +550,9 @@ pub fn detail(store: &Store, cid: usize) -> Result<Detail> {
         let cat = bank_category(&names);
         let dev = chars::TRACK_FILES[t];
         let label = if cat.is_empty() {
-            dev.to_string()
+            format!("{dev}{rate}")
         } else {
-            format!("{dev} · {cat}")
+            format!("{dev} · {cat}{rate}")
         };
         // sixteen copies of "other01" are a placeholder, not names
         let distinct: HashSet<&str> = names.iter().map(String::as_str).collect();
@@ -568,7 +575,7 @@ pub fn detail(store: &Store, cid: usize) -> Result<Detail> {
         });
         files.add(
             Some(e),
-            &format!("animations {} ({dev}{suffix}", t - 1),
+            &format!("animations {} ({dev}{suffix}{rate}", t - 1),
             Some(base),
         );
     }

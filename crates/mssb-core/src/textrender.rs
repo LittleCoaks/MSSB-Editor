@@ -36,7 +36,13 @@ use crate::{gx, text};
 
 pub const ALT_COUNT: usize = 0x65; // grid-font metric rows
 pub const PROP_COUNT: usize = 0xCB; // proportional-font metric rows
-pub const COLOURS_OFF: usize = 0x980; // inside the metrics object
+/// The European release's rows: it leaves out 36 glyphs that nothing uses.
+pub const PROP_COUNT_EU: usize = 0xA7;
+
+/// Where the colours are inside the metrics object, after two tables for each font.
+const fn colours_off(rows: usize) -> usize {
+    (ALT_COUNT + rows) * 4 * 2
+}
 /// colours 1..4, the same in every build
 pub const COLOUR_SIG: [u8; 16] = [
     0xff, 0x15, 0xb1, 0x00, 0xb8, 0x90, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x99, 0x00, 0x00,
@@ -75,14 +81,17 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    /// Parse a metrics blob that starts at the metrics object. Errors when the
+    /// Parse a metrics blob that starts at the metrics object, with this many rows for the
+    /// proportional font. Errors when the
     /// blob is shorter than the colour table's end (Python's struct.unpack_from).
-    pub fn parse(blob: &[u8]) -> Result<Metrics> {
-        if blob.len() < COLOURS_OFF + 40 {
+    pub fn parse(blob: &[u8], rows: usize) -> Result<Metrics> {
+        let colours_off = colours_off(rows);
+        let (widths, half) = (ALT_COUNT * 4, colours_off / 2);
+        if blob.len() < colours_off + 40 {
             bail!(
                 "metrics blob is {} bytes, needs {}",
                 blob.len(),
-                COLOURS_OFF + 40
+                colours_off + 40
             );
         }
         let row = |off: usize, i: usize| -> [u8; 4] {
@@ -90,16 +99,16 @@ impl Metrics {
             [blob[p], blob[p + 1], blob[p + 2], blob[p + 3]]
         };
         let aw: Vec<[u8; 4]> = (0..ALT_COUNT).map(|i| row(0, i)).collect();
-        let w: Vec<[u8; 4]> = (0..PROP_COUNT).map(|i| row(0x194, i)).collect();
+        let w: Vec<[u8; 4]> = (0..rows).map(|i| row(widths, i)).collect();
         let ay: Vec<[i8; 4]> = (0..ALT_COUNT)
-            .map(|i| row(0x4C0, i).map(|v| v as i8))
+            .map(|i| row(half, i).map(|v| v as i8))
             .collect();
-        let y: Vec<[i8; 4]> = (0..PROP_COUNT)
-            .map(|i| row(0x654, i).map(|v| v as i8))
+        let y: Vec<[i8; 4]> = (0..rows)
+            .map(|i| row(half + widths, i).map(|v| v as i8))
             .collect();
         let mut colours = [0u32; 10];
         for (k, c) in colours.iter_mut().enumerate() {
-            let p = COLOURS_OFF + k * 4;
+            let p = colours_off + k * 4;
             *c = u32::from_be_bytes([blob[p], blob[p + 1], blob[p + 2], blob[p + 3]]);
         }
         Ok(Metrics {
@@ -113,16 +122,17 @@ impl Metrics {
 
     /// Find the metrics in a DOL by the colour table's bytes. `None` when the
     /// signature is absent or too close to the start for the object to fit.
-    pub fn find(dol: &[u8]) -> Result<Option<Metrics>> {
+    pub fn find(dol: &[u8], rows: usize) -> Result<Option<Metrics>> {
+        let colours_off = colours_off(rows);
         let Some(i) = dol.windows(COLOUR_SIG.len()).position(|w| w == COLOUR_SIG) else {
             return Ok(None);
         };
-        if i < 4 + COLOURS_OFF {
+        if i < 4 + colours_off {
             return Ok(None); // colour 0 precedes the signature
         }
-        let start = i - 4 - COLOURS_OFF;
-        let end = (start + COLOURS_OFF + 40).min(dol.len());
-        Metrics::parse(&dol[start..end]).map(Some)
+        let start = i - 4 - colours_off;
+        let end = (start + colours_off + 40).min(dol.len());
+        Metrics::parse(&dol[start..end], rows).map(Some)
     }
 
     /// The Japanese release's metrics: `[90][2]` widths for the two small fonts, right
@@ -287,7 +297,7 @@ impl Font {
         let (w, _) = style_size(style);
         let cell = cell.rem_euclid(0x844);
         let row2 = cell - i64::from(self.base) - 1;
-        let (gw, yo) = if (0..PROP_COUNT as i64).contains(&row2) {
+        let (gw, yo) = if (0..self.metrics.widths.len() as i64).contains(&row2) {
             let r = row2 as usize;
             let width = at(
                 self.metrics
@@ -604,7 +614,7 @@ mod tests {
     /// A DOL-shaped metrics blob: grid widths 11, proportional widths 20, y
     /// offsets 0/-1, the colour table. Returns the DOL with the blob inside.
     fn test_dol() -> Vec<u8> {
-        let mut blob = vec![0u8; COLOURS_OFF + 40];
+        let mut blob = vec![0u8; colours_off(PROP_COUNT) + 40];
         for i in 0..ALT_COUNT {
             blob[i * 4..i * 4 + 4].copy_from_slice(&[11, 9, 9, 11]);
         }
@@ -617,7 +627,8 @@ mod tests {
             0x33339900, 0,
         ];
         for (k, c) in cols.iter().enumerate() {
-            blob[COLOURS_OFF + k * 4..COLOURS_OFF + k * 4 + 4].copy_from_slice(&c.to_be_bytes());
+            blob[colours_off(PROP_COUNT) + k * 4..colours_off(PROP_COUNT) + k * 4 + 4]
+                .copy_from_slice(&c.to_be_bytes());
         }
         let mut dol = vec![0u8; 100];
         dol.extend_from_slice(&blob);
@@ -627,7 +638,7 @@ mod tests {
 
     fn test_font() -> Font {
         let dol = test_dol();
-        let metrics = Metrics::find(&dol).unwrap().unwrap();
+        let metrics = Metrics::find(&dol, PROP_COUNT).unwrap().unwrap();
         let white = [255, 255, 255, 255];
         Font {
             script: Script::Latin,
@@ -648,18 +659,31 @@ mod tests {
     #[test]
     fn metrics_found_in_dol() {
         let dol = test_dol();
-        let m = Metrics::find(&dol).unwrap().unwrap();
+        let m = Metrics::find(&dol, PROP_COUNT).unwrap().unwrap();
         assert_eq!(m.colours[3], 0xFF000000);
         assert_eq!(m.widths[0][0], 20);
         assert_eq!(m.yoffs[0][0], -1);
         assert_eq!(m.colour_css()[3], "#ff0000");
-        assert_eq!(Metrics::find(&[0u8; 64]).unwrap(), None);
+        // the European one has fewer rows: the second font's are moved up
+        let mut eu = dol.clone();
+        let half = colours_off(PROP_COUNT) / 2;
+        let at = 100;
+        let cut = (PROP_COUNT - PROP_COUNT_EU) * 4;
+        eu.drain(at + 2 * half - cut..at + 2 * half);
+        eu.drain(at + half - cut..at + half);
+        let e = Metrics::find(&eu, PROP_COUNT_EU).unwrap().unwrap();
+        assert_eq!(
+            (e.widths.len(), &e.alt_yoffs),
+            (PROP_COUNT_EU, &m.alt_yoffs)
+        );
+        assert_eq!((e.yoffs[0][0], e.colours), (-1, m.colours));
+        assert_eq!(Metrics::find(&[0u8; 64], PROP_COUNT).unwrap(), None);
         // a signature too close to the start: no room for colour 0
         let mut short = vec![0u8; 0x100];
         short[4..20].copy_from_slice(&COLOUR_SIG);
-        assert_eq!(Metrics::find(&short).unwrap(), None);
+        assert_eq!(Metrics::find(&short, PROP_COUNT).unwrap(), None);
         // a truncated blob is an error, as Python's struct.unpack_from is
-        assert!(Metrics::parse(&dol[..COLOURS_OFF]).is_err());
+        assert!(Metrics::parse(&dol[..colours_off(PROP_COUNT)], PROP_COUNT).is_err());
     }
 
     #[test]

@@ -329,6 +329,9 @@ pub const SUB_ITEM_NAMES: [&str; 7] = [
     "pitching hand-pose track",
     "catching hand-pose track",
 ];
+/// Slots with animations that the European release's code points at the file for the frame rate
+/// each time it starts (applyVideoRate in the decomp).
+pub const REPOINTED_BY_RATE: [usize; 10] = [6, 10, 12, 20, 24, 25, 26, 38, 42, 43];
 static HAND_TABLE_VA: AtomicU64 = AtomicU64::new(0x800F5D98);
 /// The address of the table in this build (the US value until `layout::use_layout`).
 pub fn hand_table_va() -> u64 {

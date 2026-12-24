@@ -32,11 +32,11 @@ its `config/<ID>/assets.txt` gives every file the game loads by a record a path 
 file by a macro made from it, and a decomp folder extracts the files into an `assets/`
 folder under the same paths.
 
-The editor ships a copy for the American and Japanese releases (`index/assets_<ID>.txt`).
+The editor ships a copy for the American, European and Japanese releases (`index/assets_<ID>.txt`).
 Refresh them with `mssbtool editor update-asset-list`, or pass a mssb-dtk checkout.
 *All files* shows those paths as a folder tree. The streamed music keeps its disc path
-(`snd/my_snd_h/...`). The European release and the demos borrow the American names
-wherever a file sits in the same table slot.
+(`snd/my_snd_h/...`). The demos borrow the American names wherever a file sits
+in the same table slot.
 
 What follows is the editor's own naming. It still covers what the list leaves out (the
 unreferenced files), and it matches the list to every build.

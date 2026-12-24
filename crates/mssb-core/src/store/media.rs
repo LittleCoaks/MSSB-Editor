@@ -236,7 +236,13 @@ impl Store {
             None
         } else {
             match self.script() {
-                Script::Latin => textrender::Metrics::find(&dol)?,
+                Script::Latin => {
+                    let rows = match self.layout.key.as_str() {
+                        "GYQP01" => textrender::PROP_COUNT_EU,
+                        _ => textrender::PROP_COUNT,
+                    };
+                    textrender::Metrics::find(&dol, rows)?
+                }
                 Script::Japanese => textrender::Metrics::find_japanese(&dol),
             }
         };

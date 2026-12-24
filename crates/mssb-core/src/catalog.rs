@@ -20,6 +20,7 @@ use crate::chars;
 use crate::formats::FileInfo;
 use crate::index::Entry;
 use crate::layout::{self, Layout};
+use crate::twins;
 
 /// The table each DOL reference names: what `ref_runs` maps an address to.
 pub type RefRuns = BTreeMap<String, String>;
@@ -275,6 +276,12 @@ pub fn display_name(e: &Entry, by_id: &HashMap<u64, &Entry>) -> String {
             }
             None => format!("prototype {}", e.kind),
         };
+    }
+    if let Some(t) = by_id
+        .get(&(e.twin as u64))
+        .filter(|_| tag[0] == twins::TAG_50HZ)
+    {
+        return format!("{} (50 Hz)", display_name(t, by_id));
     }
     if e.twin >= 0 {
         if let Some(t) = by_id.get(&(e.twin as u64)) {
