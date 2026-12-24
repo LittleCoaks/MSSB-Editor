@@ -34,12 +34,15 @@
     "resources": {
       "../../index/GYQE01.json": "index/GYQE01.json",
       "../../index/GYQJ01.json": "index/GYQJ01.json",
+      "../../index/GYQP01.json": "index/GYQP01.json",
       "../../index/known_names.json": "index/known_names.json",
       "../../index/editor_names.json": "index/editor_names.json",
       "../../index/assets_GYQE01.txt": "index/assets_GYQE01.txt",
       "../../index/assets_GYQJ01.txt": "index/assets_GYQJ01.txt",
+      "../../index/assets_GYQP01.txt": "index/assets_GYQP01.txt",
       "../../index/source_GYQE01.json": "index/source_GYQE01.json",
       "../../index/source_GYQJ01.json": "index/source_GYQJ01.json",
+      "../../index/source_GYQP01.json": "index/source_GYQP01.json",
       "../../index/sound_names.json": "index/sound_names.json",
       "../../index/symbol_names.json": "index/symbol_names.json"
     }
