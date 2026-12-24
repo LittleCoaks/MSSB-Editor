@@ -145,20 +145,14 @@ fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
-/// `longer`: ZZZZ.dat may have grown, with everything it had still in place.
-fn same_files(root: &Path, before: &BTreeMap<PathBuf, Vec<u8>>, longer: bool, when: &str) {
+fn same_files(root: &Path, before: &BTreeMap<PathBuf, Vec<u8>>, when: &str) {
     let now = files(root);
     let names = |m: &BTreeMap<PathBuf, Vec<u8>>| m.keys().cloned().collect::<Vec<_>>();
     assert_eq!(names(before), names(&now), "{when}: the files");
     for (p, old) in before {
         let new = &now[p];
-        let same = if longer && p.ends_with("ZZZZ.dat") {
-            new.starts_with(old)
-        } else {
-            new == old
-        };
         assert!(
-            same,
+            new == old,
             "{when}: {} differs ({} bytes, was {})",
             p.display(),
             new.len(),
@@ -469,7 +463,7 @@ fn every_kind_of_edit_can_be_undone() {
     assert_eq!(status, 400, "{out}");
     let (status, out) = upload(&format!("{tex}/replace"), &[], "g.png", b"not a picture");
     assert_eq!(status, 400, "{out}");
-    same_files(&game, &now, false, "after refused edits");
+    same_files(&game, &now, "after refused edits");
 
     let edited = modified()["edited"].clone();
     for id in [hands, mario, copy, menus, stats, group] {
@@ -499,7 +493,7 @@ fn every_kind_of_edit_can_be_undone() {
     let n = steps("undo");
     assert!(n > 20, "{n} steps");
     nothing("after pressing Undo");
-    same_files(&game, &before, false, "after pressing Undo");
+    same_files(&game, &before, "after pressing Undo");
     assert_eq!(steps("redo"), n);
     assert_eq!(modified()["edited"], edited);
     for (id, was) in &made {
@@ -535,7 +529,7 @@ fn every_kind_of_edit_can_be_undone() {
     restore(stats);
     restore(songs);
     nothing("after the undo");
-    same_files(&game, &before, false, "after the undo");
+    same_files(&game, &before, "after the undo");
 
     // one character in another's place
     let slots = |s: usize, t: usize| format!("/api/characters/clone?source={s}&target={t}");
@@ -543,7 +537,7 @@ fn every_kind_of_edit_can_be_undone() {
     assert_eq!(modified()["clones"].as_array().unwrap().len(), 1);
     post("/api/characters/restore?target=30", &json!({}));
     nothing("after undoing the clone");
-    same_files(&game, &before, true, "after undoing the clone");
+    same_files(&game, &before, "after undoing the clone");
 
     // the same with the buttons, with a changed file of the clone's own
     post(&slots(2, 30), &json!({}));
@@ -568,7 +562,7 @@ fn every_kind_of_edit_can_be_undone() {
     assert_ne!(data(copy), changed);
     post("/api/undo", &json!({}));
     nothing("after pressing Undo on the clone");
-    same_files(&game, &before, true, "after pressing Undo on the clone");
+    same_files(&game, &before, "after pressing Undo on the clone");
     post("/api/redo", &json!({}));
     post("/api/redo", &json!({}));
     assert_eq!(data(copy), changed);

@@ -28,9 +28,8 @@
 //! * **0x007B7960 block** - `u32 magic, u32 a, u32 count, u32 b` then `count`
 //!   fixed-stride records. As a small container section it holds an object's
 //!   transform floats and ends with its source file name (e.g. `stadium0.gpc`).
-//!   The 544 standalone files of this kind (kind "anim") are large, carry no
-//!   names, hold s16 keyframe-looking data, and are pointed at by the DOL's
-//!   per-character tables, so they are most likely animation sets. Unverified.
+//!   The standalone files of this kind (kind "anim") are animation banks, most
+//!   of them in the DOL's per-character tables.
 //! * **0x005BBC61 / 0x00184300** - geometry chunks that end with the name of the
 //!   `.tpl` texture set they use plus group names (`Group01`...).
 //!
@@ -360,9 +359,8 @@ pub fn looks_like_dsp_adpcm(data: &[u8]) -> bool {
 }
 
 // Section/file type words. 0x005BBC61 is the version word of a Nintendo
-// CharPipeline (C3) GeoPalette (see roeming/MSSB-Export-Models, helper_c3.py);
-// the others sit in the same containers and are presumably the matching
-// actor/animation/texture palettes.
+// CharPipeline (C3) GeoPalette (see roeming/MSSB-Export-Models, helper_c3.py),
+// and 0x007B7960 that of an animation bank. The others sit in the same containers.
 const SECTION_KINDS: [(u32, &str); 4] = [
     (0x005BBC61, "geopalette"),
     (0x007B7960, "c3-7b7960"),

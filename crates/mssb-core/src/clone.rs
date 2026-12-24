@@ -25,7 +25,8 @@
 //!
 //! Everything touched is backed up in the editor journal under "_clones" so
 //! `restore` puts the DOL, the glove table and any in-place ARAM bytes back
-//! exactly. Appended copies stay behind (harmless, like appended replacements).
+//! exactly. The appended copies go too when nothing was written after them; otherwise they
+//! stay behind, which is harmless, like appended replacements.
 //! Bat-swing style lives in RAM the game fills at runtime and is not part of
 //! the tables, so it is left alone.
 //!
@@ -370,6 +371,7 @@ impl<'a> Cloner<'a> {
         }
 
         // 19 sub-files
+        let length_before = fs::metadata(&self.ed.archive)?.len();
         let mut copied: Vec<Value> = Vec::new();
         let mut shared: Vec<Value> = Vec::new();
         let mut inplace: Vec<Value> = Vec::new();
@@ -523,6 +525,9 @@ impl<'a> Cloner<'a> {
             json!(format!("{slot_entry_before:04x}")),
         );
         rec.insert("menu_writes".into(), json!(menu_count));
+        // how long the archive was before and after the copies
+        let length_after = fs::metadata(&self.ed.archive)?.len();
+        rec.insert("grew".into(), json!([length_before, length_after]));
         self.ed
             .journal
             .entry("_clones".to_string())
@@ -750,7 +755,24 @@ impl<'a> Cloner<'a> {
         for bak in used {
             let _ = fs::remove_file(bak);
         }
+        self.cut_copies(&rec);
         Ok(())
+    }
+
+    /// Takes this clone's copies off the end of the archive, if nothing was written after
+    /// them. The clone alone wrote that part, and a slot that was cloned from this one has
+    /// copies of its own. The copies do no harm, so failing here is no error.
+    fn cut_copies(&self, rec: &Value) {
+        let at = |i: usize| rec["grew"][i].as_u64();
+        let (Some(before), Some(after)) = (at(0), at(1)) else {
+            return; // cloned with an older version
+        };
+        let now = fs::metadata(&self.ed.archive).map(|m| m.len());
+        if before < after && now.is_ok_and(|n| n == after) {
+            if let Ok(f) = fs::OpenOptions::new().write(true).open(&self.ed.archive) {
+                let _ = f.set_len(before);
+            }
+        }
     }
 }
 

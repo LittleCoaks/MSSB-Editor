@@ -13,9 +13,8 @@
 //! palettes at offsets relative to the table, and models refer to textures by
 //! index, so the table can be rebuilt with any texture at any size.
 //!
-//! Not covered: files whose descriptors sit in the master table's ARAM chunk,
-//! which the game loads whole and packed, so those must keep their size (the
-//! editor refuses to grow them).
+//! Files in the master table's ARAM chunk have no room to grow in place. `aram`
+//! makes the chunk longer for them.
 
 use std::collections::HashMap;
 

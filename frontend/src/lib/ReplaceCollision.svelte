@@ -43,6 +43,7 @@
       <tr><td>structure</td><td>stands, roofs and everything behind the fence. A fair fly ball that lands on it is a home run. It doesn't stop fielders in fair ground, so use a wall for that.</td></tr>
       <tr><td>foul pole</td><td>a fly ball that hits it is a home run</td></tr>
       <tr><td>pit, pit wall</td><td>a hole and its sides. A ball that rolls in is a ground-rule double, and a fair fly ball into it is a home run.</td></tr>
+      <tr><td>chain chomp hazard</td><td>stops the ball, as a wall does</td></tr>
       <tr><td>no collision</td><td>left out, so the ball goes through</td></tr>
     </tbody>
   </table>

@@ -33,6 +33,7 @@ use std::thread;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 
+use crate::cancel;
 use crate::config;
 use crate::hvqm4::{yuv_to_rgb, Audio, Hvqm4, YuvFrame};
 use crate::mp4;
@@ -195,8 +196,19 @@ impl Movie {
         // Python: dest.with_suffix(".part")
         let tmp = self.folder.join("movie.part");
         let _ = fs::remove_file(&tmp);
+        let made = self.write_mp4(exe, &tmp, progress);
+        if made.is_err() {
+            // it can be over 1 GB
+            let _ = fs::remove_file(&tmp);
+        }
+        made?;
+        fs::rename(&tmp, &dest)?;
+        Ok(dest)
+    }
+
+    fn write_mp4(&self, exe: Option<&Path>, tmp: &Path, progress: Progress) -> Result<()> {
         match exe {
-            Some(exe) => self.run_ffmpeg(exe, &tmp, progress)?,
+            Some(exe) => self.run_ffmpeg(exe, tmp, progress)?,
             None => {
                 let index: Vec<(u64, u64)> = self
                     .index
@@ -207,7 +219,7 @@ impl Movie {
                 let width = self.info_int("width")?;
                 let height = self.info_int("height")?;
                 mp4::write(
-                    &tmp,
+                    tmp,
                     &self.frames_path(),
                     &index,
                     u64::try_from(usec).context("usec_per_frame is negative")?,
@@ -218,8 +230,7 @@ impl Movie {
                 )?;
             }
         }
-        fs::rename(&tmp, &dest)?;
-        Ok(dest)
+        Ok(())
     }
 
     /// `make_mp4`, with the finished file moved out of the cache. `dest` is asked for once
@@ -307,9 +318,12 @@ impl Movie {
             // CREATE_NO_WINDOW
             command.creation_flags(0x0800_0000);
         }
+        cancel::check()?;
+        cancel::own_group(&mut command);
         let mut child = command
             .spawn()
             .with_context(|| format!("starting {}", cmd[0]))?;
+        let running = cancel::running(child.id());
 
         // Python merges stderr into stdout; both streams feed one channel here.
         let (tx, rx) = mpsc::channel::<String>();
@@ -339,9 +353,11 @@ impl Movie {
         for h in readers {
             let _ = h.join();
         }
+        drop(running);
         let status = child.wait()?;
         if !status.success() {
             let _ = fs::remove_file(dest);
+            cancel::check()?;
             let detail = if tail.is_empty() {
                 "no output".to_string()
             } else {
@@ -517,7 +533,16 @@ fn encode_worker(jobs: &Mutex<mpsc::Receiver<PlaneJob>>, done: &mpsc::Sender<Enc
 /// The picture decode is one thread, because each picture depends on the ones before it.
 /// Each picture's RGB conversion and JPEG encode run on a worker thread, and this thread
 /// writes the JPEGs in decode order.
-pub fn decode_into(d: &Path, h4m: &[u8], mut progress: Progress) -> Result<Movie> {
+pub fn decode_into(d: &Path, h4m: &[u8], progress: Progress) -> Result<Movie> {
+    let made = decode_files(d, h4m, progress);
+    if made.is_err() {
+        // half a movie is of no use, and can be over 1 GB
+        let _ = fs::remove_dir_all(d);
+    }
+    made
+}
+
+fn decode_files(d: &Path, h4m: &[u8], mut progress: Progress) -> Result<Movie> {
     if d.exists() {
         fs::remove_dir_all(d)?;
     }
@@ -597,7 +622,9 @@ pub fn decode_into(d: &Path, h4m: &[u8], mut progress: Progress) -> Result<Movie
             waiting.insert(done.seq, done);
             while let Some(item) = waiting.remove(&next) {
                 next += 1;
-                let step = item.jpeg.and_then(|jpeg| write_one(item.index, &jpeg));
+                let step = cancel::check()
+                    .and(item.jpeg)
+                    .and_then(|jpeg| write_one(item.index, &jpeg));
                 if let Err(e) = step {
                     write_result = Err(e);
                     break 'recv;
@@ -770,6 +797,53 @@ mod tests {
         // cached: a second call does not rewrite the file
         let again = m.make_mp4_with(None, None).unwrap();
         assert_eq!(again, dest);
+    }
+
+    /// Runs `f` as a job that is stopped by `stop`, which `f` can call.
+    fn stopped_job(f: impl FnOnce(&cancel::Cancel) -> Result<()> + Send) {
+        let job = Arc::new(cancel::Cancel::default());
+        let e = thread::scope(|s| {
+            let run = s.spawn(|| {
+                job.attach();
+                f(&job)
+            });
+            run.join().unwrap().unwrap_err()
+        });
+        assert_eq!(e.to_string(), "stopped");
+    }
+
+    #[test]
+    fn a_stopped_export_leaves_nothing() {
+        let folder = temp("stop");
+        let m = movie_folder(&folder, 90, 8000, 1, 3.0);
+        stopped_job(|job| {
+            let mut stop = |_, _| job.stop();
+            m.make_mp4_with(None, Some(&mut stop)).map(|_| ())
+        });
+        assert!(!folder.join("movie.part").exists());
+        assert!(!m.has_mp4());
+        m.make_mp4_with(None, None).unwrap();
+        assert!(m.has_mp4());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stopping_ends_ffmpeg() {
+        let m = movie_with_seconds("ffstop");
+        let dir = temp("ffstop-bin");
+        let body = "echo half> \"%LAST%\"\r\necho frame=3\r\nping -n 60 127.0.0.1 > nul\r\n";
+        let exe = stub(
+            &dir,
+            &format!("set \"LAST=\"\r\nfor %%x in (%*) do set \"LAST=%%~x\"\r\n{body}"),
+        );
+        let t = std::time::Instant::now();
+        stopped_job(|job| {
+            let mut stop = |_, _| job.stop();
+            m.make_mp4_with(Some(&exe), Some(&mut stop)).map(|_| ())
+        });
+        assert!(t.elapsed().as_secs() < 30);
+        assert!(!m.folder.join("movie.part").exists());
+        assert!(!m.has_mp4());
     }
 
     #[test]

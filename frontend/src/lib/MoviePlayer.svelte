@@ -2,8 +2,9 @@
   // HVQM4 movie playback: the audio element is the clock; frames are JPEGs
   // fetched by number and drawn on a canvas, a few seconds ahead.
   import { onMount } from 'svelte'
-  import { api, urls, pollJob, type MovieInfo } from './api'
+  import { api, urls, pollJob, type Job, type MovieInfo } from './api'
   import { app } from './state.svelte'
+  import StopJob from './StopJob.svelte'
 
   let { entry }: { entry: number } = $props()
   let info = $state<MovieInfo | null>(null)
@@ -11,6 +12,7 @@
   let progress = $state(0)
   let busy = $state(false)
   let encoding = $state(false)
+  let job = $state.raw<Job | null>(null)   // the decoding or export that runs now
   let canvas: HTMLCanvasElement
   let audio: HTMLAudioElement
   let frame = $state(0)
@@ -34,8 +36,8 @@
   async function watch(id: string) {
     busy = true
     try {
-      const jb = await pollJob(id, api.job, j => (progress = j.progress))
-      if (jb.state === 'error') { msg = jb.error ?? 'failed'; return }
+      const jb = await pollJob(id, api.job, j => { progress = j.progress; job = j })
+      if (jb.state !== 'done') { msg = jb.state === 'stopped' ? '' : jb.error ?? 'failed'; return }
       msg = ''; info = await api.movie(entry)
     } catch (e: any) { msg = e.message } finally { busy = false }
   }
@@ -52,8 +54,8 @@
     const of = entry
     encoding = true
     try {
-      const jb = await pollJob(id, api.job, j => { if (of === entry) progress = j.progress })
-      if (of === entry) msg = jb.state === 'error' ? jb.error ?? 'failed' : `saved ${jb.result.path}`
+      const jb = await pollJob(id, api.job, j => { if (of === entry) { progress = j.progress; job = j } })
+      if (of === entry) msg = jb.state === 'stopped' ? 'stopped' : jb.state === 'error' ? jb.error ?? 'failed' : `saved ${jb.result.path}`
     } catch (e: any) { if (of === entry) msg = e.message } finally { if (of === entry) encoding = false }
   }
   const mb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`
@@ -78,7 +80,7 @@
     }
   }
   onMount(() => { tick(); return () => { alive = false; for (const b of cache.values()) b.close() } })
-  $effect(() => { entry; for (const b of cache.values()) b.close(); cache.clear(); encoding = false; frame = -1; info = null; msg = ''; load() })
+  $effect(() => { entry; for (const b of cache.values()) b.close(); cache.clear(); encoding = false; job = null; frame = -1; info = null; msg = ''; load() })
 </script>
 
 {#if !info}
@@ -86,7 +88,7 @@
 {:else if !info.ready}
   <div class="card">
       <p class="dim" style="margin:0 0 8px">Movies are decoded once into the cache (a few seconds even for the intro), then play here.</p>
-      <div class="row"><button class="primary" onclick={prepare} disabled={busy}>{busy ? `decoding… ${Math.round(progress * 100)}%` : 'Decode movie'}</button>{#if msg}<span class="warn">{msg}</span>{/if}</div>
+      <div class="row"><button class="primary" onclick={prepare} disabled={busy}>{busy ? `decoding… ${Math.round(progress * 100)}%` : 'Decode movie'}</button>{#if busy && job}<StopJob {job} />{/if}{#if msg}<span class="warn">{msg}</span>{/if}</div>
   </div>
 {:else}
   <div class="row" style="margin-bottom:8px">
@@ -94,6 +96,7 @@
     <button onclick={saveMp4} disabled={encoding} title="Saves the movie to your Downloads folder">
       {encoding ? `${info.ffmpeg ? 'encoding' : 'writing'}… ${Math.round(progress * 100)}%` : 'Export MP4'}
     </button>
+    {#if encoding && job}<StopJob {job} />{/if}
     <button onclick={exportFrames}>Export frames + WAV</button>
     {#if msg}<span class="dim">{msg}</span>{/if}
   </div>

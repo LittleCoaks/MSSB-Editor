@@ -210,7 +210,7 @@
     {#if isAdded}
       <AddedFile {id} />
     {:else if canReplace}
-      <p class="dim small" style="margin:6px 0 0">{app.game?.project ? "Saved to the decomp folder's assets. Build puts it in the game." : 'Changes the extracted game. The original is kept, so you can restore it.'}</p>
+      <p class="dim small" style="margin:6px 0 0">{app.game?.project ? "A replacement is saved in the decomp folder's assets. Build puts it in the game." : 'Changes the extracted game. The original is kept, so you can restore it.'}</p>
     {/if}
     {#if d.copies?.length}
       <p class="dim small" style="margin:6px 0 0">The game keeps a second, identical copy of this file. Both are replaced and restored together.</p>

@@ -11,7 +11,7 @@
 //!   each page is the fixed-grid ASCII font at 11 px (9 small) per code; the
 //!   proportional font's cells are 22 px (18) wide, 46 to a row.
 //! * **Controller icons** -- the nine-texture pack right after bank 0.
-//! * **Metrics** -- `lbl_800E8F60` in main.dol (src/text/text_draw.c's
+//! * **Metrics** -- `altFontWidths` in main.dol (src/text/text_draw.c's
 //!   FontMetricsTables): per-glyph widths and y offsets for both fonts in four
 //!   styles, then the ten colours the colour words select. Found in any build
 //!   by the colour table's bytes.

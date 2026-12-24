@@ -27,6 +27,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
+use crate::cancel;
+
 // the sample tables index into mdat with file offsets, so a movie past 4 GB
 // needs the 64-bit flavour of the chunk offset box
 const U32_MAX: u64 = 0xFFFF_FFFF;
@@ -460,6 +462,7 @@ pub fn write(
     let mut audio_left = wav.data_size;
     let mut done = 0usize;
     for group in index.chunks(per_chunk) {
+        cancel::check()?;
         let offset = out.pos;
         let mut sizes = Vec::with_capacity(group.len());
         for &(off, size) in group {
