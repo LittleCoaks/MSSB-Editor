@@ -5,19 +5,22 @@ Finished items are taken off this list.
 
 ## For v1.0
 
-v1.0 is the next release: everything in the game can be edited, except movies.
+v1.0 is the next release. In it, the characters, stadiums, objects, pictures, music,
+sounds, text and numbers of the game can all be changed. What it leaves out is under
+[After v1.0](#after-v10).
 
 - [ ] **Animations from glTF.** Replace an animation with one changed in Blender. The
       import is written and is being tested in the game.
 - [ ] **Songs from a real music program.** The MIDI import works with test files. A song
       exported from Ableton Live still has to be tried in the game.
+- [ ] **The European version.** mssb-dtk builds it (GYQP01). Give it an index, its game
+      values, and decomp folders (`decomp::RELEASES`), as the Japanese version has.
 - [ ] **Added songs and animations.** A mod can add pictures, streamed music and sounds
       of its own ([docs/added-assets.md](docs/added-assets.md)). Songs from MIDI and
       animations from glTF are missing.
-- [ ] **The European version's game values.** Its tables are known only once mssb-dtk
-      builds that version. The same goes for a decomp folder of it (`decomp::RELEASES`).
-- [ ] **An ISO from an extracted disc.** Play works without one. For sharing or for a
-      console, `mssbtool build-disc` can make it, but the app has no button for it.
+- [ ] **An ISO from an extracted disc.** Play works without one. To share a mod or
+      play it outside the app, `mssbtool build-disc` can make it, but the app has no
+      button for it.
 - [ ] **Nine animation files cut short by the scan** (748, 970, 1051, 1061, 1110, 1132,
       1239, 1294, 1434). The game never refers to them. `scan_unreferenced` takes a place
       inside the compressed file for the start of another, which is listed as the unknown
