@@ -266,7 +266,7 @@
               {#if dump.state === 'running'}<span class="bar"><i style="width:{Math.round(dump.progress * 100)}%"></i></span> {Math.round(dump.progress * 100)}% <StopJob job={dump} />
               {:else if dump.state === 'stopped'}<span class="dim">Stopped. The files copied so far are kept, and starting again goes on from there.</span>
               {:else if dump.state === 'error'}<span class="warn">{dump.error}</span>
-              {:else}<span class="ok">Done. Everything can be changed now.</span>{/if}
+              {:else}<span class="ok">Done.</span>{/if}
             </div>
           {/if}
         {/if}

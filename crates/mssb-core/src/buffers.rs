@@ -247,7 +247,7 @@ impl<'a> Files<'a> {
     fn size(&self, id: u64) -> Result<usize> {
         match self.new.get(&id) {
             Some(d) => Ok(d.len()),
-            None => Ok(self.st.get(&id.to_string())?.size as usize),
+            None => self.st.size_now(self.st.get(&id.to_string())?),
         }
     }
 
