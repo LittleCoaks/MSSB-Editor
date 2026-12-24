@@ -1,6 +1,5 @@
-//! Port of zzzzdat/song.py.
-//!
-//! MusyX sequenced songs (the menu, jingle and results music) and MIDI export.
+//! MusyX sequenced songs: the game's jingles. `midi` turns them into MIDI files and `songmake`
+//! writes them.
 //!
 //! The game's sequenced music lives in two files referenced from game.rel: a
 //! container whose sections are 19 song arrangements, and a one-song container.
@@ -12,7 +11,7 @@
 //!             0x04 u32 pTab      pattern table: u32 offsets, one per pattern
 //!             0x08 u32 tmTab     MIDI channel per track (u8 x 64, 0xFF = none)
 //!             0x0C u32 mTrack    tempo track: {u32 time, u32 bpm} until time 0xFFFFFFFF (0 = constant)
-//!             0x10 u32 info      bits 0..27 bpm (<<10 when bit 30 set), bit 31 = track sections used
+//!             0x10 u32 info      bits 0..27 bpm (<<10 when bit 30 set, and then so are the tempo track's), bit 31 = track sections used
 //!             0x14 u32 loopPoint the time that a song with looping tracks goes back to
 //!     TENTRY  (0xC) u32 time, u8 prgChange (0xFF none), u8 velocity (0xFF none), u8 res[2],
 //!             u16 pattern (0xFFFF ends the track, 0xFFFE loops: the last u16 is then the entry
@@ -33,11 +32,11 @@
 //!
 //! All offsets are relative to the arrangement start.
 
-use std::collections::BTreeMap;
-
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, Result};
 
 pub const PPQ: u32 = 384;
+/// A tempo of 1 bpm.
+pub const TEMPO_UNIT: u32 = 1024;
 
 /// When a match plays each song of its file, from `MUSIC_TRACK` in the decomp.
 const MATCH_SONGS: [&str; 19] = [
@@ -125,8 +124,9 @@ pub struct Repeat {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Song {
     pub offset: usize,
+    /// The tempo it starts with, in whole beats per minute.
     pub bpm: u32,
-    /// (time, bpm)
+    /// (time, tempo in `TEMPO_UNIT`s), never empty
     pub tempo: Vec<(u32, u32)>,
     /// per track, 0xFF = none
     pub channels: Vec<u8>,
@@ -154,32 +154,18 @@ impl Song {
 
     /// Duration honouring tempo changes.
     pub fn seconds(&self) -> f64 {
-        let mut tempo = self.tempo.clone();
-        tempo.sort();
-        if tempo.is_empty() {
-            tempo = vec![(0, self.bpm)];
-        }
-        let end = self.ticks();
-        let mut total = 0.0f64;
-        let mut t: i64 = 0;
-        let first = tempo[0].1;
-        let mut bpm = if first != 0 {
-            first
-        } else if self.bpm != 0 {
-            self.bpm
-        } else {
-            120
-        };
-        let mut segments: Vec<(i64, u32)> = tempo[1..]
-            .iter()
-            .map(|&(tt, b)| (i64::from(tt), b))
-            .collect();
-        segments.push((end, bpm));
-        for (tt, b) in segments {
-            let tt = tt.min(end);
-            total += (tt - t) as f64 / f64::from(PPQ) * 60.0 / f64::from(bpm.max(1));
-            t = tt;
-            bpm = b;
+        self.seconds_at(self.ticks())
+    }
+
+    /// When a time in ticks is reached, without going back for the loop.
+    pub fn seconds_at(&self, end: i64) -> f64 {
+        let mut total = 0.0;
+        for (i, &(from, tempo)) in self.tempo.iter().enumerate() {
+            let from = if i == 0 { 0 } else { i64::from(from) };
+            let to = self.tempo.get(i + 1).map_or(end, |t| i64::from(t.0));
+            let ticks = (to.min(end) - from.min(end)).max(0) as f64;
+            let bpm = f64::from(tempo.max(1)) / f64::from(TEMPO_UNIT);
+            total += ticks / f64::from(PPQ) * 60.0 / bpm;
         }
         total
     }
@@ -270,10 +256,13 @@ pub fn song_offsets(data: &[u8]) -> Result<Vec<usize>> {
 pub fn parse_song(data: &[u8], base: usize) -> Result<Song> {
     let [t, p, tm, mt, info, back] = be_u32s::<6>(data, base)
         .ok_or_else(|| anyhow!("song header at {base:#x} runs past the data"))?;
-    let mut bpm = info & 0x0FFF_FFFF;
-    if info & 0x4000_0000 != 0 {
-        bpm >>= 10;
-    }
+    let unit = if info & 0x4000_0000 != 0 {
+        1
+    } else {
+        TEMPO_UNIT
+    };
+    let first = (info & 0x0FFF_FFFF).saturating_mul(unit);
+    let bpm = first / TEMPO_UNIT;
     let mut tempo = Vec::new();
     if mt != 0 {
         let mut pos = at(base, mt);
@@ -284,12 +273,12 @@ pub fn parse_song(data: &[u8], base: usize) -> Result<Song> {
             if tt == 0xFFFF_FFFF {
                 break;
             }
-            tempo.push((tt, b));
+            tempo.push((tt, b.saturating_mul(unit)));
             pos += 8;
         }
     }
     if tempo.is_empty() {
-        tempo.push((0, bpm));
+        tempo.push((0, first));
     }
     // a channel map shorter than 64 bytes stays short, as the slice in Python does
     let start = at(base, tm);
@@ -531,103 +520,10 @@ pub fn parse_songs(data: &[u8]) -> Result<Vec<Song>> {
         .collect()
 }
 
-// ----------------------------------------------------------------- MIDI --
-fn vlq(n: u64) -> Vec<u8> {
-    let mut out = vec![(n & 0x7F) as u8];
-    let mut n = n >> 7;
-    while n != 0 {
-        out.insert(0, 0x80 | (n & 0x7F) as u8);
-        n >>= 7;
-    }
-    out
-}
-
-/// One MIDI message: (time, order, bytes). Within one time, order 1 (note off)
-/// sorts before 2 (note on).
-type Msg = (i64, u8, Vec<u8>);
-
-/// Standard MIDI file (format 1): a tempo track plus one track per channel.
-pub fn to_midi(song: &Song, name: &str) -> Result<Vec<u8>> {
-    let mut tempo_msgs: Vec<Msg> = Vec::new();
-    for &(tt, b) in &song.tempo {
-        let usec = (60_000_000f64 / f64::from(b.max(1))) as u64;
-        if usec >= 1 << 24 {
-            bail!("tempo {b} bpm does not fit a MIDI tempo (needs 3 bytes)");
-        }
-        let mut m = vec![0xFF, 0x51, 0x03];
-        m.extend_from_slice(&(usec as u32).to_be_bytes()[1..]);
-        tempo_msgs.push((i64::from(tt), 0, m));
-    }
-    let tempo_track = track(&tempo_msgs, name)?;
-    let mut by_chan: BTreeMap<u8, Vec<Msg>> = BTreeMap::new();
-    for e in &song.events {
-        let lst = by_chan.entry(e.channel).or_default();
-        match e.kind {
-            EventKind::Note => {
-                lst.push((e.time, 2, vec![0x90 | e.channel, e.a, e.b]));
-                lst.push((
-                    e.time + i64::from(e.length.max(1)),
-                    1,
-                    vec![0x80 | e.channel, e.a, 0],
-                ));
-            }
-            EventKind::Program => lst.push((e.time, 0, vec![0xC0 | e.channel, e.a & 0x7F])),
-            EventKind::Control => {
-                lst.push((e.time, 0, vec![0xB0 | e.channel, e.a & 0x7F, e.b & 0x7F]))
-            }
-            EventKind::Bend => lst.push((e.time, 0, vec![0xE0 | e.channel, e.b, e.a])),
-            EventKind::Modulation => {
-                lst.push((e.time, 0, vec![0xB0 | e.channel, 1, e.a, 0, 33, e.b]))
-            }
-        }
-    }
-    let mut tracks = vec![tempo_track];
-    for (c, lst) in &by_chan {
-        tracks.push(track(lst, &format!("channel {}", u16::from(*c) + 1))?);
-    }
-    let mut out = b"MThd".to_vec();
-    out.extend_from_slice(&6u32.to_be_bytes());
-    out.extend_from_slice(&1u16.to_be_bytes());
-    out.extend_from_slice(&(tracks.len() as u16).to_be_bytes());
-    out.extend_from_slice(&(PPQ as u16).to_be_bytes());
-    for t in tracks {
-        out.extend(t);
-    }
-    Ok(out)
-}
-
-fn track(msgs: &[Msg], name: &str) -> Result<Vec<u8>> {
-    let mut body: Vec<u8> = Vec::new();
-    if !name.is_empty() {
-        // ASCII only: every other character is written as '?'
-        let nm: Vec<u8> = name
-            .chars()
-            .map(|c| if c.is_ascii() { c as u8 } else { b'?' })
-            .collect();
-        body.extend_from_slice(&[0x00, 0xFF, 0x03]);
-        body.extend(vlq(nm.len() as u64));
-        body.extend(nm);
-    }
-    let mut sorted: Vec<&Msg> = msgs.iter().collect();
-    sorted.sort_by_key(|m| (m.0, m.1));
-    let mut last: i64 = 0;
-    for (tt, _order, b) in sorted {
-        let delta = (*tt - last).max(0) as u64;
-        body.extend(vlq(delta));
-        body.extend_from_slice(b);
-        last = *tt;
-    }
-    body.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
-    let len = u32::try_from(body.len()).context("MIDI track is too long")?;
-    let mut out = b"MTrk".to_vec();
-    out.extend_from_slice(&len.to_be_bytes());
-    out.extend(body);
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{midi, songmake};
 
     /// One track on channel 0 with one pattern: program 5, then C4 and E4 quarter notes.
     fn arrangement(bpm: u32) -> Vec<u8> {
@@ -725,13 +621,61 @@ mod tests {
         assert_eq!(s.ticks(), 576);
         assert!((s.seconds() - 0.75).abs() < 1e-6);
 
-        let mid = to_midi(s, "test").unwrap();
+        let mid = midi::write(s, "test", |c| format!("part {c}")).unwrap();
         assert_eq!(&mid[..4], b"MThd");
         assert_eq!(&mid[8..10], &1u16.to_be_bytes());
         assert_eq!(&mid[10..12], &2u16.to_be_bytes());
         assert_eq!(&mid[12..14], &(PPQ as u16).to_be_bytes());
         assert_eq!(mid.windows(4).filter(|w| *w == b"MTrk").count(), 2);
         assert!(mid.windows(3).any(|w| w == [0xFF, 0x51, 0x03]));
+    }
+
+    #[test]
+    fn a_written_song_reads_the_same() {
+        let ev = |time, kind, track, a, b, length| Event {
+            time,
+            kind,
+            track,
+            channel: track + 3,
+            a,
+            b,
+            length,
+        };
+        let song = Song {
+            offset: 0,
+            bpm: 97,
+            tempo: vec![(0, 97 * TEMPO_UNIT + 512), (384, 120 * TEMPO_UNIT)],
+            channels: Vec::new(),
+            events: vec![
+                ev(0, EventKind::Program, 0, 5, 0, 0),
+                ev(0, EventKind::Control, 1, 7, 100, 0),
+                ev(10, EventKind::Bend, 0, 0x7F, 0x7F, 0),
+                ev(300, EventKind::Modulation, 0, 1, 2, 0),
+                ev(300, EventKind::Note, 0, 60, 127, 65535),
+                ev(500, EventKind::Bend, 0, 0, 0, 0),
+                ev(70_000, EventKind::Bend, 0, 64, 1, 0),
+                ev(200_000, EventKind::Note, 1, 0, 1, 1),
+            ],
+            track_count: 2,
+            repeat: Some(Repeat {
+                start: 384,
+                end: 210_000,
+                tracks: 3,
+            }),
+        };
+        let one = songmake::encode(&song).unwrap();
+        let mut file = 32u32.to_be_bytes().to_vec();
+        file.resize(32, 0);
+        file.extend(&one);
+        let back = parse_songs(&file).unwrap().remove(0);
+        // a long wait in a stream is written as changes of nothing
+        let mut events = back.events;
+        events.retain(|e| !matches!(e.time, 33267 | 66034));
+        assert_eq!(events, song.events);
+        assert_eq!((back.tempo, back.repeat), (song.tempo.clone(), song.repeat));
+        // replacing it with itself changes nothing but the padding
+        let again = songmake::with_song(&file, 0, &song).unwrap();
+        assert_eq!(again[..file.len()], file);
     }
 
     #[test]
@@ -768,8 +712,8 @@ mod tests {
         let mut s = parse_songs(&container(&[arrangement(120)]))
             .unwrap()
             .remove(0);
-        s.tempo = vec![(0, 3)];
-        assert!(to_midi(&s, "slow").is_err());
+        s.tempo = vec![(0, 3 * TEMPO_UNIT)];
+        assert!(midi::write(&s, "slow", |_| String::new()).is_err());
     }
 
     #[test]

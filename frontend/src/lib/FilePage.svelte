@@ -257,7 +257,7 @@
       {:else if current === 'audio'}
         <FileAudio {d} onchanged={reload} />
       {:else if current === 'songs'}
-        <FileSongs {d} />
+        <FileSongs {d} {canReplace} onchanged={reload} />
       {:else if current === 'movie'}
         <MoviePlayer entry={d.id} />
       {:else if current === 'text'}

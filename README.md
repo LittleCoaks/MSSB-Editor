@@ -1042,8 +1042,36 @@ The names come from `MUSIC_TRACK` in the decomp. `crates/mssb-core/src/song.rs` 
 layout, decodes the notes, controllers, pitch bend and loops, and writes standard
 MIDI files with the tempo track and one track per channel at 384 ticks per quarter.
 Program numbers are the group's instrument slots, so a General MIDI player
-substitutes its own sounds. Each song also downloads as MIDI or WAV; *Export
-MIDI* writes them all. The MIDI file doesn't have the loop yet.
+substitutes its own sounds. A loop is a pair of markers, `loopStart` and `loopEnd`.
+Each song also downloads as MIDI or WAV; *Export MIDI* writes them all.
+
+To change a song in a music program such as Ableton Live or FL Studio, download its
+**Kit** and bring the result back with **Import MIDI**. The kit has the MIDI file, a
+recording, a Read me, and the game's instruments twice: as a SoundFont, and as WAV
+files whose `smpl` chunk has the base note and the loop.
+
+- The import takes one MIDI file, or several with a part in each, since some programs
+  export one clip at a time. The page lists the parts, and you pick an instrument, volume,
+  pan, reverb and starting place for each. *Listen* plays the song or one part with the
+  game's instruments, before anything is saved.
+- What a file leaves out is filled in. A part whose name still says *Part 3* gets the
+  instrument and levels of part 3 of the original. Others get a suggestion from their name
+  or General MIDI number. The tempo and the loop can come from the file, from the original
+  or from you, with the loop in bars and beats.
+- A song has room for 15 parts and one drum kit. Notes or drums that an instrument
+  can't play are listed. The sustain pedal becomes longer notes. Glides between notes and
+  chorus are left out, because the game's player doesn't do them.
+- The game's own names for the instruments aren't known. The names on the page describe
+  how they sound, and are guesses.
+- The game fades a song out when the next scene starts, so a longer song is cut off there.
+  In a test, the home run song got about five seconds. The star chance cutscene is the
+  exception: no other music starts until its song has ended, so it can't have a loop.
+- All songs of a file share 128 KB, which a match had room for in a test. The original
+  file is 39 KB, and a long song takes about 100 KB for 16,000 notes.
+
+All 20 songs come back from their own MIDI files with the same notes, controllers, tempo
+and loop. Three of them were played in Dolphin after that, and the recordings are the same
+sample for sample. `songimport.rs` reads the parts and `songmake.rs` writes the game's format.
 
 The Songs tab also *plays* a song. `crates/mssb-core/src/player.rs` does what MusyX and the
 console's sound chip do, step by step from the decomp's source: the macros,
@@ -1258,7 +1286,9 @@ crates/mssb-core/src/
   sf2.rs          MusyX groups -> SoundFont 2 banks
   soundedit.rs    replacing samples in MusyX groups, and the audio memory check
   dspenc.rs       DSP-ADPCM encoder
-  song.rs         MusyX sequenced songs -> MIDI
+  song.rs         reads MusyX sequenced songs; songmake.rs writes them
+  midi.rs         writes and reads MIDI files; songimport.rs songs from MIDI
+  songkit.rs      a song packed for a music program; instruments.rs what the instruments are
   text.rs         text string tables -> strings (glyph codes and control words)
   presets.rs      the character stat table and preset line-ups
   structview.rs   stride and column guesses for undecoded files (the Data tab)

@@ -35,11 +35,12 @@
 //! Differences from the Python: where a record field would not fit its
 //! SoundFont width, the Python `struct.pack` raises. These return `Err`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{anyhow, Result};
 
-use crate::musyx::{self, bytes_at, u32_at};
+use crate::instruments::{self, Instrument};
+use crate::musyx::{self, bytes_at, u32_at, Sample};
 use crate::player;
 use crate::render::{Bank, DEFAULT_ADSR};
 
@@ -325,6 +326,59 @@ struct Preset {
     zones: Vec<Zone>,
 }
 
+/// The instruments and drum kits of a bank for songs.
+fn song_presets(bank: &Bank, index: &HashMap<u16, (i64, bool)>) -> Result<Vec<Preset>> {
+    let mut out = Vec::new();
+    for i in bank.instruments() {
+        let z = match bank.page(i.number, i.drums) {
+            Some(mid) => zones(bank, mid, index)?,
+            None => Vec::new(),
+        };
+        if !z.is_empty() {
+            out.push(Preset {
+                bank: if i.drums { 128 } else { 0 },
+                num: i.number.into(),
+                name: format!("{} {}", i.number, instruments::sound(i)),
+                zones: z,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// A sample of an instrument, for programs that can't open a SoundFont.
+pub struct Voice {
+    pub sample: Sample,
+    /// The keys that play it.
+    pub keys: (u8, u8),
+    /// It has the same pitch on each of its keys.
+    pub fixed: bool,
+    /// The key that plays the recording as it is, and how many cents higher that key sounds.
+    pub note: i64,
+    pub cents: i64,
+    /// Tenths of a dB that it is quieter by.
+    pub quieter: i64,
+}
+
+/// What an instrument of the songs plays.
+pub fn voices(bank: &Bank, i: Instrument) -> Result<Vec<Voice>> {
+    let samples = &bank.group.samples;
+    let index = samples.iter().enumerate();
+    let index = index.map(|(n, s)| (s.id, (n as i64, false))).collect();
+    let Some(mid) = bank.page(i.number, i.drums) else {
+        return Ok(Vec::new());
+    };
+    let voice = |z: Zone| Voice {
+        sample: samples[z.sample as usize].clone(),
+        keys: (z.lo as u8, z.hi as u8),
+        fixed: z.scale == 0,
+        note: if z.scale == 0 { z.lo } else { z.root } - z.coarse,
+        cents: z.fine,
+        quieter: z.atten,
+    };
+    Ok(zones(bank, mid, &index)?.into_iter().map(voice).collect())
+}
+
 fn presets(bank: &Bank, index: &HashMap<u16, (i64, bool)>) -> Result<Vec<Preset>> {
     let mut out = Vec::new();
     let songs = if bank.typ == 0 {
@@ -344,24 +398,7 @@ fn presets(bank: &Bank, index: &HashMap<u16, (i64, bool)>) -> Result<Vec<Preset>
             });
         }
     }
-    let songs = songs.as_ref().unwrap_or(bank);
-    let tables = [
-        ("Program", 0, &songs.pages),
-        ("Drum", 128, &songs.drum_pages),
-    ];
-    for (label, base, table) in tables {
-        for (&prog, &mid) in table {
-            let z = zones(songs, mid, index)?;
-            if !z.is_empty() {
-                out.push(Preset {
-                    bank: base + i64::from(prog) / 128,
-                    num: i64::from(prog) % 128,
-                    name: format!("{label} {prog}"),
-                    zones: z,
-                });
-            }
-        }
-    }
+    out.extend(song_presets(songs.as_ref().unwrap_or(bank), index)?);
     if !out.is_empty() {
         return Ok(out);
     }
@@ -412,14 +449,28 @@ fn presets(bank: &Bank, index: &HashMap<u16, (i64, bool)>) -> Result<Vec<Preset>
 /// One MusyX group file as a SoundFont 2 bank.
 pub fn build(data: &[u8], title: &str) -> Result<Vec<u8>> {
     let bank = Bank::new(data)?;
+    make(&bank, title, None)
+}
+
+/// Only the instruments that songs play with, and their samples.
+pub fn build_songs(bank: &Bank, title: &str) -> Result<Vec<u8>> {
+    let mut used = HashSet::new();
+    for i in bank.instruments() {
+        used.extend(voices(bank, i)?.iter().map(|v| v.sample.id));
+    }
+    make(bank, title, Some(&used))
+}
+
+fn make(bank: &Bank, title: &str, only: Option<&HashSet<u16>>) -> Result<Vec<u8>> {
     let g = bank.group();
+    let data = &bank.data;
 
     let mut smpl: Vec<u8> = Vec::new();
     let mut shdr: Vec<u8> = Vec::new();
     // MusyX sample id -> (shdr index, loops)
     let mut index: HashMap<u16, (i64, bool)> = HashMap::new();
     for s in &g.samples {
-        if index.contains_key(&s.id) || s.count < 2 {
+        if index.contains_key(&s.id) || s.count < 2 || only.is_some_and(|o| !o.contains(&s.id)) {
             continue;
         }
         let pcm = musyx::decode(data, g, s, None)?;
@@ -455,7 +506,11 @@ pub fn build(data: &[u8], title: &str) -> Result<Vec<u8>> {
     let mut inst: Vec<u8> = Vec::new();
     let mut ibag: Vec<u8> = Vec::new();
     let mut igen: Vec<u8> = Vec::new();
-    for p in presets(&bank, &index)? {
+    let presets = match only {
+        Some(_) => song_presets(bank, &index)?,
+        None => presets(bank, &index)?,
+    };
+    for p in presets {
         phdr.extend_from_slice(&name(&p.name));
         push_u16(&mut phdr, p.num as usize)?;
         push_u16(&mut phdr, p.bank as usize)?;
@@ -816,9 +871,9 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                (0, 0, "Program 0".to_string()),
-                (0, 5, "Program 5".to_string()),
-                (128, 3, "Drum 3".to_string()),
+                (0, 0, "0 soft lead, like a flute".to_string()),
+                (0, 5, "5 bass".to_string()),
+                (128, 3, "3 drum kit".to_string()),
             ]
         );
     }

@@ -397,6 +397,8 @@ fn every_kind_of_edit_can_be_undone() {
     assert_eq!(data(park), both);
     let (status, out) = upload(&format!("{path}/replace"), &[], "w.glb", b"glTF, or not");
     assert_eq!(status, 400, "{out}");
+    let songs = id_of("audio/sequenced_songs.dat");
+    song_from_midi(songs);
     // a park that is too large for the game's memory
     let mut large = once.clone();
     large.resize(2_600_000, 0);
@@ -526,6 +528,7 @@ fn every_kind_of_edit_can_be_undone() {
     restore(group);
     restore(menus);
     restore(stats);
+    restore(songs);
     nothing("after the undo");
     same_files(&game, &before, false, "after the undo");
 
@@ -566,4 +569,31 @@ fn every_kind_of_edit_can_be_undone() {
     assert_eq!(data(copy), changed);
     post("/api/redo", &json!({}));
     nothing("after pressing Redo to the end");
+}
+
+/// A song from its own MIDI file, with a loop.
+fn song_from_midi(songs: u64) {
+    let imported = |n: usize| {
+        let song = format!("/api/entry/{songs}/song/{n}");
+        let mid = get(&format!("{song}.mid"));
+        let plan = uploaded(&format!("{song}/plan"), &[], "a.mid", &mid);
+        assert_eq!(plan["notes"], json!([]), "{plan}");
+        let mut settings = plan["settings"].clone();
+        settings["repeat"] = json!({"at": [4, 8]});
+        let settings = settings.to_string();
+        let fields = [("settings", &*settings)];
+        upload(&format!("{song}/import"), &fields, "a.mid", &mid)
+    };
+    let (status, out) = imported(3);
+    assert_eq!(status, 200, "{out}");
+    let song = format!("/api/entry/{songs}/song/3");
+    let mid = get(&format!("{song}.mid"));
+    let plan = uploaded(&format!("{song}/plan"), &[], "a.mid", &mid);
+    assert_eq!(plan["repeat"], json!([4.0, 8.0]));
+    assert_eq!(plan["original_repeat"], Value::Null);
+    // the game would wait for this one to end
+    let (status, out) = imported(8);
+    assert_eq!(status, 400, "{out}");
+    let (status, out) = upload(&format!("{song}/plan"), &[], "a.mid", b"MThd, or not");
+    assert_eq!(status, 400, "{out}");
 }

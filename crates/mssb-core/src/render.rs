@@ -19,6 +19,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 
 use crate::dsp;
+use crate::instruments::Instrument;
 use crate::musyx::{self, bytes_at, u16_at, u32_at, Group, Sample};
 use crate::player::{self, Start};
 use crate::song::Song;
@@ -289,6 +290,17 @@ impl Bank {
             }
         }
         Ok(())
+    }
+
+    /// Every instrument and drum kit of the songs.
+    pub fn instruments(&self) -> Vec<Instrument> {
+        let all = |t: &BTreeMap<u8, u16>, drums| -> Vec<Instrument> {
+            let one = |&number| Instrument { number, drums };
+            t.keys().map(one).collect()
+        };
+        let mut out = all(&self.pages, false);
+        out.extend(all(&self.drum_pages, true));
+        out
     }
 
     /// The macro commands that a note of `program` runs. Empty when it makes no sound.
