@@ -71,6 +71,7 @@ Every command below runs as `mssbtool editor <command>`.
 - `collision`: Export what the ball and the players meet in a stadium as a glTF file (.glb).
 - `dump`: Extract the game's files from the ISO into a Dolphin-style folder (needed for
   editing).
+- `make-iso`: Write the extracted game, with your edits, as an ISO.
 
 ### Edit
 

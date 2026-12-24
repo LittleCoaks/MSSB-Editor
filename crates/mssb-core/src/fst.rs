@@ -159,6 +159,61 @@ pub fn append(entries: &mut Vec<Entry>, paths: &[String]) -> Result<Vec<(usize, 
     Ok(out)
 }
 
+/// The place of the folder `path` is in, when the disc has it.
+fn folder_of(entries: &[Entry], path: &str) -> Option<usize> {
+    let (dir, _) = path.rsplit_once('/')?;
+    let all = paths(entries).ok()?;
+    all.iter()
+        .zip(entries)
+        .position(|(p, e)| matches!(e.kind, Kind::Dir { .. }) && p == dir)
+}
+
+/// Whether the disc has the folder the file `path` goes into.
+pub fn has_folder_of(entries: &[Entry], path: &str) -> bool {
+    folder_of(entries, path).is_some()
+}
+
+/// Adds a file to a folder the disc has, after the others in it. Returns its place in
+/// `entries`: everything from there on moved up by one.
+pub fn insert(entries: &mut Vec<Entry>, path: &str) -> Result<usize> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let taken = paths(entries)?.iter().any(|p| p.eq_ignore_ascii_case(path));
+    let dir = folder_of(entries, path).filter(|_| !taken && usable_name(name));
+    let Some((dir, Kind::Dir { next: at, .. })) = dir.map(|d| (d, entries[d].kind.clone())) else {
+        bail!("{path} can't be added to the disc");
+    };
+    // the folder and the ones around it hold the new file; one that ends just before it doesn't
+    let mut around = vec![0, dir];
+    let mut up = dir;
+    while let Kind::Dir { parent, .. } = entries[up].kind {
+        if up == 0 {
+            break;
+        }
+        up = parent as usize;
+        around.push(up);
+    }
+    for (i, e) in entries.iter_mut().enumerate() {
+        if let Kind::Dir { parent, next } = &mut e.kind {
+            if *next > at || (*next == at && around.contains(&i)) {
+                *next += 1;
+            }
+            if *parent >= at {
+                *parent += 1;
+            }
+        }
+    }
+    let at = at as usize;
+    let kind = Kind::File { offset: 0, size: 0 };
+    entries.insert(
+        at,
+        Entry {
+            name: name.to_string(),
+            kind,
+        },
+    );
+    Ok(at)
+}
+
 /// Whether a name from a disc can be a file's name here and stay inside the folder.
 pub fn usable_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':'])
@@ -248,6 +303,48 @@ pub(crate) mod tests {
         assert_eq!(ends(""), dir(0, 12));
         for bad in ["sub/x", "x", "added//x", "added/../x"] {
             assert!(append(&mut sample(), &[bad.to_string()]).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_file_goes_into_a_folder_the_disc_has() {
+        let mut e = sample();
+        assert_eq!(insert(&mut e, "sub/new.bin").unwrap(), 5);
+        assert_eq!(insert(&mut e, "empty/only.bin").unwrap(), 7);
+        let e = parse(&build(&e)).unwrap();
+        let all: Vec<_> = files(&e).unwrap().into_iter().map(|(_, p)| p).collect();
+        let want = [
+            "a.dat",
+            "sub/x.bin",
+            "sub/y.bin",
+            "sub/new.bin",
+            "empty/only.bin",
+            "z.txt",
+        ];
+        assert_eq!(all, want);
+        for bad in ["sub/X.bin", "nope/x", "sub/", "sub/..", "x"] {
+            assert!(insert(&mut sample(), bad).is_err(), "{bad}");
+        }
+
+        // folders in folders: only the ones around the file grow
+        let d = |n: &str, parent, next| Entry {
+            name: n.into(),
+            kind: Kind::Dir { parent, next },
+        };
+        let deep = vec![
+            d("", 0, 5),
+            d("a", 0, 4),
+            d("b", 1, 3),
+            d("c", 1, 4),
+            d("e", 0, 5),
+        ];
+        for (path, at) in [("a/x", 4), ("a/b/x", 3), ("a/c/x", 4), ("e/x", 5)] {
+            let mut e = deep.clone();
+            assert_eq!(insert(&mut e, path).unwrap(), at);
+            let e = parse(&build(&e)).unwrap();
+            let mut all = paths(&e).unwrap();
+            assert_eq!(all.remove(at), path);
+            assert_eq!(all, paths(&deep).unwrap());
         }
     }
 

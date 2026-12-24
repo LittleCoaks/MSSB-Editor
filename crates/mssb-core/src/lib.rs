@@ -42,6 +42,7 @@ pub mod dolphin;
 pub mod dsp;
 pub mod dspenc;
 pub mod edit;
+pub mod foldiso;
 pub mod formats;
 pub mod game;
 pub mod geo;

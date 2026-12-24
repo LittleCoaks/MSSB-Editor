@@ -143,6 +143,7 @@ The disc and the archive
   aaaa.rs           aaaa.dat, which holds the code modules (RELs)
   pack.rs           writes aaaa.dat and a main.dol that points at it
   builddisc.rs      writes an ISO or an extracted folder with changed files
+  foldiso.rs        an extracted game as an ISO (Make ISO)
   lzss.rs           the game's compression, both ways
   index.rs          scans the code for descriptors, checks them, builds and loads the index
   twins.rs          works out what the files are that no record points at

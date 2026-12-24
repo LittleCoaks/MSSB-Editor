@@ -175,7 +175,8 @@ export const api = {
   extractDisc: (path: string) => j<{ job: string }>('/api/decomp/extract', { method: 'POST', body: path }),
   modTools: () => j<ModTools>('/api/mod/tools'),
   startMod: (folder: string, fork: string, disc: string) => j<{ job: string }>('/api/mod/start', send({ folder, fork, disc })),
-  play: () => j<{ pid: number; emulator: string; target: string; stale: boolean }>('/api/play', { method: 'POST' }),
+  play: (made = false) => j<{ pid: number; emulator: string; target: string; stale: boolean; without_edits: boolean }>('/api/play' + (made ? '?made=1' : ''), { method: 'POST' }),
+  makeIso: (path: string) => j<{ job: string }>('/api/iso', { method: 'POST', body: path }),
   catalog: () => j<Catalog>('/api/catalog'),
   entry: (id: number) => j<EntryDetail>('/api/entry/' + id),
   text: (id: number) => j<TextDoc>(`/api/entry/${id}/text`),
@@ -280,9 +281,9 @@ export const urls = {
 }
 
 // Native file dialogs: the desktop app answers these routes with the picked path (null when cancelled).
-type Native = { pick_iso(): Promise<string | null>; pick_folder(): Promise<string | null>; pick_audio(): Promise<string | null>; pick_emulator(): Promise<string | null> }
+type Native = { pick_iso(): Promise<string | null>; pick_folder(): Promise<string | null>; pick_audio(): Promise<string | null>; pick_emulator(): Promise<string | null>; save_iso(): Promise<string | null> }
 const pick = (what: string) => async () => (await j<{ path: string | null }>('/api/native/' + what, { method: 'POST' })).path
-const nativeApi: Native = { pick_iso: pick('pick_iso'), pick_folder: pick('pick_folder'), pick_audio: pick('pick_audio'), pick_emulator: pick('pick_emulator') }
+const nativeApi: Native = { pick_iso: pick('pick_iso'), pick_folder: pick('pick_folder'), pick_audio: pick('pick_audio'), pick_emulator: pick('pick_emulator'), save_iso: pick('save_iso') }
 export const native = (): Native | null => nativeApi
 
 // Files dropped on the window: the app sends their paths as an `mssb-drop` event

@@ -21,6 +21,7 @@ export const OPEN_GAME: Question = { title: 'Open another game?', save: 'Save an
 export const SWITCH_RELEASE: Question = { title: 'Change the release?', save: 'Save and change', other: 'Throw away', discard: true }
 export const EXTRACT: Question = { title: 'Extract the game again?', save: 'Save and extract', other: 'Extract without them', discard: false }
 export const BUILD: Question = { title: 'Build the game?', save: 'Save and build', other: 'Build without them', discard: false }
+export const MAKE_ISO: Question = { title: 'Make an ISO?', save: 'Save and continue', other: 'Continue without them', discard: false }
 export const PLAY: Question = { title: 'Play the game?', save: 'Save and play', other: 'Play without them', discard: false }
 
 const editors = new Set<Editor>()

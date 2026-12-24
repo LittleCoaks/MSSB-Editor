@@ -44,6 +44,7 @@ const ROUTES: &[(&str, &str, Handler)] = &[
     ("POST", "/api/emulator", play::post_emulator),
     ("POST", "/api/play", play::post_play),
     ("POST", "/api/build", play::post_build),
+    ("POST", "/api/iso", play::post_iso),
     ("POST", "/api/decomp/extract", play::post_extract),
     ("GET", "/api/mod/tools", newmod::get_tools),
     ("POST", "/api/mod/start", newmod::post_start),

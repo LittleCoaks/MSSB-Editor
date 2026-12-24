@@ -1,8 +1,9 @@
 <script lang="ts">
-  // Build (a decomp folder: compiles it and writes the ISO) and Play (Dolphin/Rio on the game).
-  import { api, pollJob, type Job } from './api'
+  // Build (a decomp folder: compiles it and writes the ISO), Make ISO (an extracted game) and
+  // Play (Dolphin/Rio on the game).
+  import { api, native, pollJob, type Job } from './api'
   import { app } from './state.svelte'
-  import { mayGo, BUILD, PLAY } from './unsaved.svelte'
+  import { mayGo, BUILD, MAKE_ISO, PLAY } from './unsaved.svelte'
   import MovedNotice from './MovedNotice.svelte'
   import StopJob from './StopJob.svelte'
 
@@ -30,15 +31,33 @@
     }
   }
 
-  async function play() {
-    if (!(await mayGo(PLAY))) return
+  // the ISO of an extracted game
+  let iso = $state<Job | null>(null)
+  let isoOpen = $state(false)
+  async function makeIso() {
+    if (!(await mayGo(MAKE_ISO))) return
     playMsg = ''; playBad = false
     try {
-      const r = await api.play()
+      const path = await native()?.save_iso()
+      if (!path) return
+      const { job: id } = await api.makeIso(/\.iso$/i.test(path) ? path : path + '.iso')
+      isoOpen = true
+      iso = await pollJob(id, api.job, j => (iso = j))
+    } catch (e: any) { playMsg = e.message; playBad = true }
+  }
+
+  async function play(made = false) {
+    if (!made && !(await mayGo(PLAY))) return
+    playMsg = ''; playBad = false
+    try {
+      const r = await api.play(made)
       playMsg = `Started ${r.emulator.split(/[\\/]/).pop()} on ${r.target.split(/[\\/]/).pop()}`
       if (r.stale) {
         // the ISO still starts, but without the last changes
         playMsg += '. This ISO is older than your last change. Build to include it.'
+        playBad = true
+      } else if (r.without_edits) {
+        playMsg += '. This is the original disc, without your changes: your folder has only part of the game. Make an ISO to play them.'
         playBad = true
       } else {
         setTimeout(() => { if (!playBad) playMsg = '' }, 6000)
@@ -62,7 +81,10 @@
       {building ? 'Building…' : 'Build'}
     </button>
   {/if}
-  <button onclick={play} title={app.game.project ? 'start the built ISO in Dolphin/Rio' : 'start the game in Dolphin/Rio'}>Play</button>
+  {#if app.game.writable && !app.game.project}
+    <button disabled={iso?.state === 'running'} onclick={makeIso} title="write the game with your changes to an ISO, to play it outside the editor">{iso?.state === 'running' ? 'Making ISO…' : 'Make ISO…'}</button>
+  {/if}
+  <button onclick={() => play()} title={app.game.project ? 'start the built ISO in Dolphin/Rio' : 'start the game in Dolphin/Rio'}>Play</button>
   {#if job && !open}
     <button class:warn={job.state === 'error'} onclick={() => (open = true)}>
       {job.state === 'running' ? 'build log' : job.state === 'done' ? 'built' : job.state === 'stopped' ? 'build stopped' : 'build failed'}
@@ -74,13 +96,29 @@
   {/if}
 {/if}
 
+{#if isoOpen && iso}
+  <div class="buildlog">
+    <div class="head">
+      <b>ISO</b>
+      {#if iso.state === 'running'}<span class="bar"><i style="width:{Math.round(iso.progress * 100)}%"></i></span> {Math.round(iso.progress * 100)}% <StopJob job={iso} />
+      {:else if iso.state === 'done'}<span class="ok" title={iso.result?.iso}>Saved {iso.result?.iso}</span>
+        <button class="primary" onclick={() => play(true)}>Play it</button>
+      {:else if iso.state === 'stopped'}<span class="dim">Stopped. No ISO was saved.</span>
+      {:else}<span class="warn">The ISO was not saved</span>{/if}
+      <button class="close" onclick={() => (isoOpen = false)} title={iso.state === 'running' ? 'hide (the ISO is still being written)' : 'hide'}>✕</button>
+    </div>
+    {#if iso.state === 'error'}<div class="err">{iso.error}</div>{/if}
+    {#if iso.state === 'done'}<div class="after"><MovedNotice /></div>{/if}
+  </div>
+{/if}
+
 {#if open && job}
   <div class="buildlog">
     <div class="head">
       <b>Build</b>
       {#if job.state === 'running'}<span class="dim">{job.note}</span><StopJob {job} />
       {:else if job.state === 'done'}<span class="ok">Built {job.result?.iso}</span>
-        <button class="primary" onclick={play}>Play</button>
+        <button class="primary" onclick={() => play()}>Play</button>
       {:else if job.state === 'stopped'}<span class="dim">Build stopped. The last ISO is unchanged.</span>
       {:else}<span class="warn">Build failed</span>{/if}
       <button class="close" onclick={() => (open = false)} title="hide (the build keeps running)">✕</button>
