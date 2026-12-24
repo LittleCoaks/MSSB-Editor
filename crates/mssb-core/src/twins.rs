@@ -516,6 +516,37 @@ pub fn annotate(
         }
         .to_string();
     }
+    tag_50hz(entries);
+}
+
+/// The tag of an animation file that the European release uses instead of another when it
+/// runs at 50 Hz. Its twin is that other file.
+pub const TAG_50HZ: &str = "50hz";
+
+/// Finds those files. main.dol lists them in a table of ten, and the ones they stand in for in
+/// a second table right after it, which are also in the characters' table.
+fn tag_50hz(entries: &mut [Entry]) {
+    const ROWS: u64 = 10;
+    let mut at: HashMap<u64, usize> = HashMap::new();
+    for (i, e) in entries.iter().enumerate().filter(|(_, e)| e.kind == "anim") {
+        let vas = e.refs.iter().filter_map(|r| r.strip_prefix("dol:.data:0x"));
+        let vas = vas.map(|r| r.split(' ').next().unwrap_or_default());
+        at.extend(vas.filter_map(|r| Some((u64::from_str_radix(r, 16).ok()?, i))));
+    }
+    let character = |i: usize| {
+        let c = chars::classify_entry(&entries[i].refs).ok().flatten();
+        c.is_some_and(|c| c.table == "subfiles")
+    };
+    let row = |va: u64| {
+        let (a, b) = (*at.get(&va)?, *at.get(&(va + ROWS * 16))?);
+        (!character(a) && character(b)).then_some((a, b))
+    };
+    let table = |va: u64| (0..ROWS).map(|k| row(va + k * 16)).collect();
+    let found: Option<Vec<_>> = at.keys().find_map(|&va| table(va));
+    for (a, b) in found.unwrap_or_default() {
+        entries[a].twin = entries[b].id as i64;
+        entries[a].tag = TAG_50HZ.to_string();
+    }
 }
 
 /// Names for a shipped bank's sequences, read from its source twin.
@@ -527,8 +558,17 @@ pub fn sequence_names(
     entries: &[Entry],
     e: &Entry,
 ) -> Option<Vec<String>> {
+    if e.tag == TAG_50HZ {
+        // the same animations as in the file for 60 Hz, in the same order
+        let twin = entries.iter().find(|x| x.id as i64 == e.twin)?;
+        return sequence_names(data, entries, twin).or_else(|| bank_names(data, twin));
+    }
     let id: u64 = e.tag.strip_prefix("names:")?.parse().ok()?;
     let src = entries.iter().find(|x| x.id == id)?;
+    bank_names(data, src)
+}
+
+fn bank_names(data: &dyn Fn(&Entry) -> Result<Vec<u8>>, src: &Entry) -> Option<Vec<String>> {
     let d = data(src).ok()?;
     let bank = anim::parse_bank(&d, 0)?;
     Some(bank.sequences.iter().map(|s| s.name.clone()).collect())

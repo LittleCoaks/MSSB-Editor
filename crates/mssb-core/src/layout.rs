@@ -73,6 +73,8 @@ use crate::versions::US_KEY;
 // six hand descriptors each, three file slots per stadium).
 pub const SLOTS: usize = 54;
 pub const TRACKS: usize = 19;
+/// The build that can run at 50 Hz as well, the European one.
+pub const RATE_KEY: &str = "GYQP01";
 pub const HANDS_PER_SLOT: usize = 6;
 pub const SLOTS_PER_STADIUM: usize = 3;
 /// master table: bodies, texture sets, seven sub-items per slot, a rig per slot,

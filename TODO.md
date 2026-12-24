@@ -13,8 +13,6 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
       import is written and is being tested in the game.
 - [ ] **Songs from a real music program.** The MIDI import works with test files. A song
       exported from Ableton Live still has to be tried in the game.
-- [ ] **The European version.** mssb-dtk builds it (GYQP01). Give it an index, its game
-      values, and decomp folders (`decomp::RELEASES`), as the Japanese version has.
 - [ ] **Added songs and animations.** A mod can add pictures, streamed music and sounds
       of its own ([docs/added-assets.md](docs/added-assets.md)). Songs from MIDI and
       animations from glTF are missing.
@@ -59,8 +57,6 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
       bank belongs to which object.
 - [ ] **Community names for the other versions.** `index/known_names.json` is a list of
       offsets in the American ZZZZ.dat. The same files could be matched by content.
-- [ ] **Mario Stadium's props** are only recognised on the American disc, where the decomp
-      names the `StadiumPropFiles` table. Find that table by its shape instead.
 - [ ] **Files no record points at** in a decomp folder whose disc image is a .ciso or .rvz.
 - [ ] Titles and row names for more of the game value tables
       (`crates/mssb-core/src/game_values.json`).

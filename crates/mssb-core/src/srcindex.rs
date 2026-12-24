@@ -21,7 +21,7 @@ use crate::cstruct::{Decls, FileDecls, Structs};
 use crate::{ctable, cver, values};
 
 /// The releases the editor has an index for.
-pub const VERSIONS: [&str; 2] = ["GYQE01", "GYQJ01"];
+pub const VERSIONS: [&str; 3] = ["GYQE01", "GYQJ01", "GYQP01"];
 
 /// Most uses kept per symbol. The total is still counted in `uses_total`.
 const MAX_USES: usize = 12;
@@ -73,6 +73,9 @@ pub struct Symbol {
     /// Array dimensions. Empty for a scalar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dims: Vec<usize>,
+    /// Which of the dimensions is the frame rate: 60 Hz, then 50 Hz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<usize>,
     /// The comment directly above the definition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -224,6 +227,7 @@ impl SourceIndex {
             def.record = decls.layout(&name, &files[def.file], &consts, &mut structs);
             def.unit = def.record.as_ref().map_or(0, |r| structs[r].size);
         }
+        join_rows(&mut symbols, &defs, &file_modules);
         for sym in &mut symbols {
             resolve(sym, &defs, &occs, &files, &file_modules);
         }
@@ -361,6 +365,7 @@ fn read_symbols(file: &Path, module: &str, out: &mut Vec<Symbol>) -> Result<()> 
             record: None,
             written: false,
             dims: Vec::new(),
+            rate: None,
             note: None,
             uses: Vec::new(),
             uses_total: 0,
@@ -411,6 +416,7 @@ struct Def {
     unit: u64,
     /// Dimensions as written. None where the text is not a number (a macro, or empty `[]`).
     dims: Vec<Option<usize>>,
+    rate: Option<usize>,
     note: Option<String>,
 }
 
@@ -636,13 +642,17 @@ fn header_name(code: &str) -> Option<String> {
     Some(name)
 }
 
-/// Skips `__attribute__((...))` groups in text, returning what is left.
+/// Skips `__attribute__((...))` and `ATTRIBUTE_ALIGN(...)` groups in text, returning what is left.
 fn strip_attributes(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
-    while let Some(pos) = rest.find("__attribute__") {
+    let next = |t: &str| {
+        let at = ctable::ATTRIBUTES.map(|a| t.find(a).map(|i| (i, a.len())));
+        at.into_iter().flatten().min()
+    };
+    while let Some((pos, len)) = next(rest) {
         out.push_str(&rest[..pos]);
-        let after = &rest[pos + "__attribute__".len()..];
+        let after = &rest[pos + len..];
         let mut depth = 0i32;
         let mut end = after.len();
         for (i, c) in after.char_indices() {
@@ -689,11 +699,16 @@ fn parse_definition(
     // dimensions, then attributes, then `=`
     let mut rest = &line[e..];
     let mut dims: Vec<Option<usize>> = Vec::new();
+    let mut rate = None;
     loop {
         let t = rest.trim_start();
         if let Some(inner) = t.strip_prefix('[') {
             let close = inner.find(']')?;
-            dims.push(parse_dim(&inner[..close], consts));
+            let dim = parse_dim(&inner[..close], consts);
+            if inner[..close].trim() == "VIDEO_RATES" && dim == Some(2) {
+                rate = Some(dims.len());
+            }
+            dims.push(dim);
             rest = &inner[close + 1..];
         } else {
             break;
@@ -723,6 +738,7 @@ fn parse_definition(
         record: record_type(&prefix).filter(|_| number.is_none()),
         unit: 0,
         dims,
+        rate,
         note: comment_above(raw, li),
     })
 }
@@ -892,6 +908,51 @@ fn clean_note(parts: Vec<String>) -> Option<String> {
     }
 }
 
+/// Gives a table its whole size where symbols.txt splits it. The European release's tables
+/// have a row for 50 Hz after the one for 60 Hz, and symbols.txt, which is carried over from
+/// the American release, lists that row as a symbol without a name.
+fn join_rows(
+    symbols: &mut Vec<Symbol>,
+    defs: &HashMap<String, Vec<Def>>,
+    file_modules: &[&'static str],
+) {
+    let mut part = vec![false; symbols.len()];
+    for i in 0..symbols.len() {
+        let s = &symbols[i];
+        let own = defs.get(&s.name).into_iter().flatten();
+        let own: Vec<&Def> = own.filter(|d| file_modules[d.file] == s.module).collect();
+        let [d] = own[..] else { continue };
+        let Some(whole) = written_size(d).filter(|&n| n > s.size) else {
+            continue;
+        };
+        let end = s.addr + whole;
+        let rows = symbols[i + 1..]
+            .iter()
+            .take_while(|n| n.module == s.module && n.section == s.section && n.addr < end)
+            .count();
+        let rows = i + 1..i + 1 + rows;
+        let unnamed = |n: &Symbol| {
+            n.name.starts_with("lbl_") && !defs.contains_key(&n.name) && n.addr + n.size < end + 8
+        };
+        if !rows.is_empty() && symbols[rows.clone()].iter().all(unnamed) {
+            symbols[i].size = whole;
+            part[rows].fill(true);
+        }
+    }
+    let mut part = part.into_iter();
+    symbols.retain(|_| !part.next().unwrap_or_default());
+}
+
+/// The size of a definition whose dimensions are all written.
+fn written_size(d: &Def) -> Option<u64> {
+    let unit = d.ty.map_or(d.unit, type_size);
+    let count = d
+        .dims
+        .iter()
+        .try_fold(1u64, |n, &x| n.checked_mul(x? as u64))?;
+    count.checked_mul(unit).filter(|&n| n > 0)
+}
+
 /// Settles the file, type, dims and uses of one symbol.
 fn resolve(
     sym: &mut Symbol,
@@ -945,6 +1006,7 @@ fn resolve(
         sym.record = d.record.clone().filter(|_| fits.is_some());
         let (ty, dims) = fits.unwrap_or((None, Vec::new()));
         sym.ty = ty.map(str::to_string);
+        sym.rate = d.rate.filter(|&r| r < dims.len());
         sym.dims = dims;
     }
 
@@ -1090,6 +1152,33 @@ mod tests {
 
     fn find<'a>(idx: &'a SourceIndex, name: &str) -> &'a Symbol {
         idx.symbols.iter().find(|s| s.name == name).unwrap()
+    }
+
+    #[test]
+    fn a_table_split_in_symbols_txt_is_whole() {
+        let t = Tree::new("rows");
+        t.write(
+            "src/game/a.c",
+            "#define VIDEO_RATES 2\ns16 frames[3][VIDEO_RATES] = { 0 };\ns16 near[2] = { 0 };\n\
+             s16 named = 1;\nu8 one[2] ATTRIBUTE_ALIGN(4) = { 0 };\n",
+        );
+        let ix = t.build(
+            "",
+            "frames = .data:0x00000000; // type:object size:0x6\n\
+             lbl_3_data_6 = .data:0x00000006; // type:object size:0x6\n\
+             near = .data:0x0000000C; // type:object size:0x2\n\
+             named = .data:0x0000000E; // type:object size:0x2\n\
+             one = .data:0x00000010; // type:object size:0x1\n\
+             lbl_3_data_11 = .data:0x00000011; // type:object size:0x3\n",
+        );
+        let f = find(&ix, "frames");
+        assert_eq!((f.size, &f.dims[..], f.rate), (12, &[3, 2][..], Some(1)));
+        assert!(ix.symbols.iter().all(|s| s.name != "lbl_3_data_6"));
+        // what follows isn't its other half
+        assert_eq!(find(&ix, "near").size, 2);
+        // the other half of this one has what is left before the next
+        assert_eq!((find(&ix, "one").size, find(&ix, "one").rate), (2, None));
+        assert_eq!(ix.symbols.len(), 4);
     }
 
     #[test]
@@ -1355,6 +1444,7 @@ mod tests {
                     record: None,
                     written: false,
                     dims: Vec::new(),
+                    rate: None,
                     note: None,
                     uses: Vec::new(),
                     uses_total: 0,
@@ -1373,6 +1463,7 @@ mod tests {
                     record: None,
                     written: false,
                     dims: Vec::new(),
+                    rate: None,
                     note: None,
                     uses: Vec::new(),
                     uses_total: 0,

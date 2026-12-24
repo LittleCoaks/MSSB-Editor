@@ -123,8 +123,8 @@ crates/
   mssbtool/         the command line: `mssbtool editor <cmd>` and the build tools a decomp
                     folder runs
 frontend/           the Svelte and TypeScript pages (builds into frontend/dist)
-index/              the American and Japanese indexes, asset lists and source indexes, and
-                    the names of tables, files and sounds
+index/              each release's index, asset list and source index, and the names of
+                    tables, files and sounds
 docs/               these pages
 samples/            a small mod that adds a picture
 tests/reference/    hashes that the tests compare with

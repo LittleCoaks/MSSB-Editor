@@ -37,7 +37,7 @@ pub struct Release {
 }
 
 /// The releases the editor can build, the usual one first.
-pub static RELEASES: [Release; 2] = [
+pub static RELEASES: [Release; 3] = [
     Release {
         key: "GYQE01",
         word: "American",
@@ -47,6 +47,11 @@ pub static RELEASES: [Release; 2] = [
         key: "GYQJ01",
         word: "Japanese",
         assets_sha1: "2f0b97bc298b817613c6df0f3a1727981b7c95d4",
+    },
+    Release {
+        key: "GYQP01",
+        word: "European",
+        assets_sha1: "46019226411df8ac2778072559b7c645edd4094c",
     },
 ];
 
@@ -806,8 +811,8 @@ mod tests {
             fs::create_dir_all(root.join("config").join(v)).unwrap();
             fs::write(root.join("config").join(v).join("assets.txt"), "").unwrap();
         }
-        assert_eq!(keys(&root), ["GYQE01", "GYQJ01"]);
-        assert!(release("GYQP01").is_err());
+        assert_eq!(keys(&root), ["GYQE01", "GYQJ01", "GYQP01"]);
+        assert!(release("RELSAB").is_err());
 
         let jp = release("GYQJ01").unwrap();
         let (a, b) = (Paths::new(&root, &RELEASES[0]), Paths::new(&root, jp));
@@ -823,6 +828,7 @@ mod tests {
         assert_eq!(g.release.key, "GYQJ01");
         assert_eq!(g.files_dir, Some(b.assets));
         // a release the folder doesn't have falls back to the usual one
+        fs::remove_dir_all(root.join("config/GYQP01")).unwrap();
         let g = Game::detect_as(Some(&root), None, Some("GYQP01"));
         assert_eq!(g.release.key, "GYQE01");
         // a folder with a build of its own makes the American release

@@ -45,6 +45,7 @@ use crate::edit::{
     dol_offset_in, edit_error, hex, parse_hex, put_at, read_at, unhex, write_at, Editor, Ref,
     SECTOR,
 };
+use crate::layout;
 
 /// Where the index numbers a clone's copied files from, and how many numbers each slot has.
 pub const CLONE_ID_BASE: u64 = crate::store::CLONE_ID_BASE;
@@ -291,6 +292,13 @@ impl<'a> Cloner<'a> {
         }
         if source == target {
             return edit_error("source and target are the same slot");
+        }
+        if chars::REPOINTED_BY_RATE.contains(&target) && layout::current().key == layout::RATE_KEY {
+            return edit_error(format!(
+                "{} can't play as another character in the European version: when it starts, the \
+                 game puts some of this character's own animations back, for 50 or 60 Hz",
+                chars::SLOT_NAMES[target]
+            ));
         }
         // the clone would keep records that can name a place in the longer part
         if crate::aram::journal_record(&self.ed.journal).is_some() {

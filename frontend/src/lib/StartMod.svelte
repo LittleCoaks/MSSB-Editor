@@ -58,7 +58,7 @@
     </div>
     <label for="mod-disc">Your disc image</label>
     <div class="row">
-      <input id="mod-disc" type="text" bind:value={disc} disabled={busy} placeholder="An unmodified American or Japanese copy">
+      <input id="mod-disc" type="text" bind:value={disc} disabled={busy} placeholder="An unmodified copy of any version">
       <button onclick={pickDisc} disabled={busy}>Choose disc image…</button>
     </div>
     <details class="fork">

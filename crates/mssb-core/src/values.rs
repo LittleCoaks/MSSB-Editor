@@ -443,6 +443,11 @@ impl Spec<'_> {
     /// Row and column headings.
     fn labels(&self) -> (Vec<String>, Vec<String>) {
         let n = self.count();
+        // a heading made of the numbers in each dimension says which rate it is for
+        let number = |d: usize, i: usize| match self.sym.rate {
+            Some(r) if r == d => RATES[i.min(1)].to_string(),
+            _ => i.to_string(),
+        };
         if let Some(c) = self.curated {
             let cols_n = match &c.cols {
                 Labels::List(v) => v.len(),
@@ -450,16 +455,32 @@ impl Spec<'_> {
                 _ if matches!(self.kind(0), Kind::Text(_)) => 1,
                 _ => self.dims.last().copied().unwrap_or(1),
             };
+            let mut rows = n / cols_n.max(1);
+            let rates = if self.sym.rate == Some(0) {
+                rows /= RATES.len();
+                &RATES[..]
+            } else {
+                &[]
+            };
+            let rows = headings(&c.rows, rows, &c.row_word);
+            let of = |rate: &str| {
+                let named = |r: &String| match r.as_str() {
+                    "" => rate.to_string(),
+                    r => format!("{rate}, {r}"),
+                };
+                rows.iter().map(named).collect::<Vec<_>>()
+            };
+            let both: Vec<String> = rates.iter().flat_map(|r| of(r)).collect();
             return (
-                headings(&c.rows, n / cols_n.max(1), &c.row_word),
+                if both.is_empty() { rows } else { both },
                 headings(&c.cols, cols_n, &c.col_word),
             );
         }
-        let numbers = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>();
+        let numbers = |d: usize, n: usize| (0..n).map(|i| number(d, i)).collect::<Vec<_>>();
         let row = |lead: &[usize], mut i: usize| {
             let mut parts = Vec::new();
-            for d in lead.iter().rev() {
-                parts.push((i % d).to_string());
+            for (k, d) in lead.iter().enumerate().rev() {
+                parts.push(number(k, i % d));
                 i /= d;
             }
             parts.reverse();
@@ -476,14 +497,17 @@ impl Spec<'_> {
         match (self.kind(0), self.dims.as_slice()) {
             (Kind::Text(_), lead) => ((0..n).map(|i| row(lead, i)).collect(), vec!["Text".into()]),
             (_, []) => (vec![String::new()], vec!["Value".into()]),
-            (_, [n]) => (numbers(*n), vec!["Value".into()]),
+            (_, [n]) => (numbers(0, *n), vec!["Value".into()]),
             (_, [lead @ .., last]) => (
                 (0..n / last).map(|i| row(lead, i)).collect(),
-                numbers(*last),
+                numbers(lead.len(), *last),
             ),
         }
     }
 }
+
+/// The European release runs at either rate, and has some of its numbers for both.
+const RATES: [&str; 2] = ["60 Hz", "50 Hz"];
 
 /// `n` headings from the overlay's list or named set, numbered where it runs out.
 fn headings(l: &Labels, n: usize, word: &str) -> Vec<String> {
@@ -515,8 +539,21 @@ fn spec<'a>(ix: &'a SourceIndex, sym: &'a Symbol) -> Option<Spec<'a>> {
         .iter()
         .find(|c| c.name == sym.name && c.module == sym.module);
     let ty = curated.and_then(|c| c.ty.as_deref());
-    let dims = curated.and_then(|c| c.dims.clone());
-    // the shape written by hand is the American table's; another release's can be smaller
+    let mut dims = curated.and_then(|c| c.dims.clone());
+    if let (Some(d), Some(0)) = (&mut dims, sym.rate) {
+        d.insert(0, RATES.len());
+    }
+    // each release has the rows of those before it, so the shape written by hand is the largest
+    let fewer = |mut d: Vec<usize>| {
+        while d.len() > 1 && d[0] > 1 && d.iter().product::<usize>() as u64 > sym.size {
+            d[0] -= 1;
+        }
+        d
+    };
+    let dims = match ty {
+        Some("char") => dims.map(fewer),
+        _ => dims,
+    };
     shaped(sym, curated, ty, dims)
         .or_else(|| shaped(sym, curated, None, None))
         .or_else(|| records(ix, sym, curated))
@@ -1071,8 +1108,8 @@ impl<'a> Values<'a> {
     fn check(&self) -> Result<()> {
         if !self.ok {
             return edit_error(
-                "game values can only be shown for an American or Japanese copy whose code is \
-                 the original",
+                "game values can only be shown for a retail copy of the game whose code is the \
+                 original",
             );
         }
         Ok(())
@@ -1651,19 +1688,21 @@ mod tests {
                 .join(format!("../../index/source_{key}.json"));
             let ix: SourceIndex = serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap();
             for c in CURATED.iter() {
-                let sym = ix
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == c.name && s.module == c.module)
-                    .unwrap_or_else(|| panic!("{} is not in the {key} index", c.name));
+                let mut all = ix.symbols.iter();
+                let Some(sym) = all.find(|s| s.name == c.name && s.module == c.module) else {
+                    // the European release works it out from the frame rate
+                    assert_eq!((key, &c.name[..]), ("GYQP01", "practiceModelAnimSpeed"));
+                    continue;
+                };
                 let s = spec(&ix, sym).unwrap_or_else(|| panic!("{} has no type", c.name));
                 let (rows, cols) = s.labels();
                 assert_eq!(rows.len() * cols.len(), s.count(), "{}", c.name);
                 // the headings are written for the American tables' shapes
-                for (l, n) in [(&c.rows, rows.len()), (&c.cols, cols.len())] {
+                let rates = sym.rate.map_or(1, |_| RATES.len());
+                for (l, n) in [(&c.rows, rows.len() / rates), (&c.cols, cols.len())] {
                     if let Labels::List(v) = l {
                         assert!(
-                            v.len() == n || (key != "GYQE01" && n < v.len()),
+                            v.len() == n || (n < v.len() && (key != "GYQE01" || s.ty == "char")),
                             "{}",
                             c.name
                         );

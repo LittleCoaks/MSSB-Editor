@@ -9,7 +9,7 @@ and playing it, and the files the editor keeps in the folder.
 1. Under **Game and settings**, open **Start a code mod**.
 2. Enter a new folder under **New folder**, or pick one with **Choose where…**. Enter your disc
    image under **Your disc image**, or pick it with **Choose disc image…**. The disc image has
-   to be an unmodified copy of the American or Japanese release, in any image format.
+   to be an unmodified copy of the American, European or Japanese release, in any image format.
 3. Press **Start the mod**.
 
 The copy takes about 60 MB, and about 500 MB more with the disc extracted.
@@ -52,17 +52,17 @@ A folder with a `build.py` of its own is built with that instead. `python build.
 
 ## Releases
 
-mssb-dtk builds the Japanese release (GYQJ01) from the same source. Choose it under **Release**
-in the settings, then its disc image. Or add `--version GYQJ01` to the two commands. One folder
-can hold both releases. Each has its own files:
+mssb-dtk builds the European (GYQP01) and Japanese (GYQJ01) releases from the same source.
+Choose one under **Release** in the settings, then its disc image. Or add `--version GYQP01` or
+`--version GYQJ01` to the two commands. One folder can hold all three. Each has its own files:
 
-| | American | Japanese |
+| | American | European or Japanese (`<ID>` is `GYQP01` or `GYQJ01`) |
 | --- | --- | --- |
-| assets | `assets/` | `assets_GYQJ01/` |
-| what the build reads, and the originals for *Restore* | `orig/GYQE01/` | `orig/GYQJ01/` |
-| the built ISO | `build/GYQE01/mssb.iso` | `build/GYQJ01/mssb.iso` |
+| assets | `assets/` | `assets_<ID>/` |
+| what the build reads, and the originals for *Restore* | `orig/GYQE01/` | `orig/<ID>/` |
+| the built ISO | `build/GYQE01/mssb.iso` | `build/<ID>/mssb.iso` |
 
-The C source is shared, so a change there can reach both. The rest of this page names the
+The C source is shared, so a change there can reach all of them. The rest of this page names the
 American folders.
 
 ## Adding files

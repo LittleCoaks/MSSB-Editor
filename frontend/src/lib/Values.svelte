@@ -74,7 +74,7 @@
         <p class="dim">The numbers and short texts the game uses: speeds, bounces, timing, names and more.</p>
       </div>
     </div>
-    {#if info && !info.version_ok}<p class="dim">Game values can only be shown for an American or Japanese copy whose code is the original. For a built mod, open its decomp folder.</p>{/if}
+    {#if info && !info.version_ok}<p class="dim">Game values can only be shown for a retail copy of the game whose code is the original. For a built mod, open its decomp folder.</p>{/if}
     {#if err}<p class="warn">{err}</p>{/if}
 
     {#if curatedGroups.length}
@@ -131,7 +131,7 @@
         {#if t.note && !t.curated}<p class="dim">{t.note}</p>{/if}
       </div>
     </div>
-    {#if !info.version_ok}<p class="dim">Game values can only be shown for an American or Japanese copy whose code is the original. For a built mod, open its decomp folder.</p>{/if}
+    {#if !info.version_ok}<p class="dim">Game values can only be shown for a retail copy of the game whose code is the original. For a built mod, open its decomp folder.</p>{/if}
 
     <ValueTable key_={t.key} />
 

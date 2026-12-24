@@ -78,10 +78,10 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum DecompCmd {
-    /// Put the files the build needs in orig/ and the assets in assets/ (assets_GYQJ01/ for the
-    /// Japanese release). Edited assets are kept.
+    /// Put the files the build needs in orig/ and the assets in assets/ (assets_GYQJ01/ and
+    /// assets_GYQP01/ for the other releases). Edited assets are kept.
     Extract {
-        /// The release to work on: GYQE01 (American) or GYQJ01 (Japanese)
+        /// The release to work on: GYQE01 (American), GYQJ01 (Japanese) or GYQP01 (European)
         #[arg(long, default_value = "GYQE01", value_name = "ID")]
         version: String,
         /// The decomp folder
@@ -91,7 +91,7 @@ enum DecompCmd {
     },
     /// Compile the code and write build/<ID>/mssb.iso with it and the edited assets.
     Build {
-        /// The release to work on: GYQE01 (American) or GYQJ01 (Japanese)
+        /// The release to work on: GYQE01 (American), GYQJ01 (Japanese) or GYQP01 (European)
         #[arg(long, default_value = "GYQE01", value_name = "ID")]
         version: String,
         /// The decomp folder
@@ -100,7 +100,7 @@ enum DecompCmd {
     /// Write build/<ID>/include/added_assets.h, which names the files in added/ for C code.
     /// `build` does this itself; use it to compile with ninja or for an editor's completion.
     Header {
-        /// The release to work on: GYQE01 (American) or GYQJ01 (Japanese)
+        /// The release to work on: GYQE01 (American), GYQJ01 (Japanese) or GYQP01 (European)
         #[arg(long, default_value = "GYQE01", value_name = "ID")]
         version: String,
         /// The decomp folder

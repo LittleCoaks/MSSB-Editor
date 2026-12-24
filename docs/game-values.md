@@ -52,14 +52,18 @@ A disc image is view only.
 
 ## Releases
 
-The tables are known for the American and Japanese releases, and only while the
+The tables are known for the American, European and Japanese releases, and only while the
 executables keep the original layout.
+
+The European game asks at the start whether to run at 50 or 60 Hz. Speeds and times that
+count in frames are in it twice, so those tables have rows for both, such as *60 Hz, Arm 10*
+and *50 Hz, Arm 10*. Change both to change the game for everyone.
 
 The C source is shared by every release. `#if VERSION` and macros such as
 `US_JP(a, b)` give a release its own numbers, and the editor reads and writes
 the ones of the release that is open (`crates/mssb-core/src/cver.rs`). A number
 the source writes once for several releases changes in all of them. The page
-says so above the table when the folder is open as the Japanese release, or when
+says so above the table when the folder is open as the European or Japanese release, or when
 another release has been extracted into it too.
 
 ## Refreshing the index
