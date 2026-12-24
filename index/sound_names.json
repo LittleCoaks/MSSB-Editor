@@ -1303,11 +1303,11 @@
       "probable": true
     },
     "365": {
-      "symbol": "SFX_THROW_FAST",
-      "note": "a boosted throw"
+      "symbol": "SFX_THROW_NORMAL"
     },
     "366": {
-      "symbol": "SFX_THROW_NORMAL"
+      "symbol": "SFX_THROW_FAST",
+      "note": "a boosted smash throw"
     },
     "367": {
       "symbol": "SFX_BOBBLE",
@@ -1458,8 +1458,8 @@
       "note": "the burst of a captain's star pitch or star swing"
     },
     "423": {
-      "symbol": "SFX_STAR_CHANCE_VS",
-      "note": "a star chance on the VS screen"
+      "symbol": "SFX_VS_SCREEN",
+      "note": "the VS screen splits"
     },
     "424": {
       "symbol": "SFX_FIELDING_ABILITY",
