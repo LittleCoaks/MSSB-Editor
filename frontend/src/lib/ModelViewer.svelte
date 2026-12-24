@@ -436,7 +436,7 @@
   {#if overlay && showLines && tagLegend.length}<span class="legend">{#each tagLegend as l}<span title="{l.n} triangles"><i style="background:{l.css}"></i>{tagName(l.tag)}</span>{/each}</span>{/if}
   <button onclick={reset}>Reset view</button>
   <select bind:value={fmt} title="Download format">
-    <option value="glb" title="glTF binary: the skeleton, the selected animation bank and the textures, all in one file">.glb</option>
+    <option value="glb" title="glTF binary: the skeleton, the selected animation bank and the textures, all in one file. For the animations, set Blender's scene to 30 frames a second before importing">.glb</option>
     {#if !whole}<option value="obj" title="Wavefront OBJ: geometry in the current pose only - no skeleton, no animation, no vertex colours">.obj</option>{/if}
     <option value="dae" title="COLLADA, with the skeleton and the selected animation bank; downloads as a zip, because the document names its textures as files beside it">.dae (zip)</option>
   </select>
