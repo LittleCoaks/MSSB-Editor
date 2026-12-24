@@ -212,6 +212,9 @@ export const api = {
   animation: (bank: string) => j<{ why: string | null; entry: number; copies: number[]; used: string[]; waits: string | null; characters: string[]; size: number; largest: number | null }>(`/api/entry/${bank.split(':')[0]}/animation/${bank.split(':')[1] ?? 0}`),
   replaceAnimation: (id: number, sec: number, fd: FormData) =>
     j<ReplaceResult & { animation: { entry: number; name: string; bones: number; length: number; notes: string[] } }>(`/api/entry/${id}/model/${sec}/animation`, { method: 'POST', body: fd }),
+  animationsIn: (fd: FormData) => j<{ animations: { name: string; frames: number }[] }>('/api/animations', { method: 'POST', body: fd }),
+  addAnimation: (id: number, sec: number, fd: FormData) => j<Changed>(`/api/entry/${id}/model/${sec}/animation/add`, { method: 'POST', body: fd }),
+  addSong: (id: number, n: number, fd: FormData) => j<Changed>(`/api/entry/${id}/song/${n}/add`, { method: 'POST', body: fd }),
   replaceCollision: (id: number, fd: FormData) =>
     j<ReplaceResult & { collision: { surfaces: Record<string, number>; notes: string[] } }>(`/api/entry/${id}/collision/replace`, { method: 'POST', body: fd }),
   movie: (id: number) => j<MovieInfo>(`/api/entry/${id}/movie`),

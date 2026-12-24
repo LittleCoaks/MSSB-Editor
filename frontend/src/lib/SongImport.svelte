@@ -3,6 +3,8 @@
   import { onDestroy } from 'svelte'
   import { api, songPreview, urls, type Instrument, type SongPlan, type SongSettings } from './api'
   import { app } from './state.svelte'
+  import { go } from './router.svelte'
+  import AddedDialog from './AddedDialog.svelte'
 
   let { id, n, title, copies = [], onchanged, onclose }: {
     id: number; n: number; title: string; copies?: number[]
@@ -118,6 +120,17 @@
     play(urls.instrument(id, +v.slice(1), v[0] === 'd'), `i${i}`)
   }
 
+  let adding = $state(false)
+  const ownName = $derived((files[0]?.name ?? '').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '_'))
+  async function add(name: string) {
+    const fd = form()
+    fd.append('name', name)
+    const r = await api.addSong(id, n, fd)
+    await app.edited()
+    adding = false
+    go('file', r.id!)
+  }
+
   async function save() {
     busy = true; err = ''; done = ''
     try {
@@ -186,9 +199,11 @@
     <div class="row">
       <button onclick={() => listen('all')}>{sound === 'all' ? '⏹ Stop' : '▶ Listen'}</button>
       <button class="primary" disabled={busy} onclick={save}>{busy ? 'Working…' : `Replace ${title}`}</button>
+      {#if app.canAdd}<button disabled={busy} onclick={() => (adding = true)} title="Keeps the game's own song, and puts this one beside it for your C code to play">Add as a new song…</button>{/if}
       {#if done}<span class="ok small">{done}</span>{/if}
     </div>
   {/if}
+  {#if adding}<AddedDialog title="Add the song to the game" action="Add" name={`music/${ownName}`} onsave={add} onclose={() => (adding = false)} />{/if}
   <audio bind:this={player} controls hidden={!plan} style="width:100%;margin-top:6px" onended={() => (sound = '')}></audio>
   {#if err}<p class="warn small">{err}</p>{/if}
 

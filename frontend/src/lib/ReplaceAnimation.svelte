@@ -2,6 +2,7 @@
   import { api, urls } from './api'
   import { app } from './state.svelte'
   import { to } from './router.svelte'
+  import AddedDialog from './AddedDialog.svelte'
 
   // Replaces the animation that the viewer plays with one from a glTF file.
   let { id, section, bank, clip, onchanged }: { id: number; section: number; bank: string; clip: string; onchanged: () => Promise<void> } = $props()
@@ -21,6 +22,34 @@
   })
   // what was said about one animation says nothing about the next
   $effect(() => { void [id, section, bank, clip]; note = null; more = []; otherLength = false })
+
+  // adding one as a file of its own
+  let own = $state.raw<File | null>(null)
+  let choices = $state<{ name: string; frames: number }[]>([])
+  let chosen = $state('')
+  let adding = $state(false)
+  $effect(() => { void [id, section, bank]; own = null })
+  async function open(f: File | null) {
+    if (!f) return
+    busy = true; more = []; note = { text: 'reading…', bad: false }
+    try {
+      const fd = new FormData()
+      fd.append('file', f)
+      choices = (await api.animationsIn(fd)).animations
+      // the one with a name of its own is more likely than one of the game's
+      chosen = choices[choices.length - 1].name
+      own = f; note = null
+    } catch (e: any) { note = { text: sentence(e.message), bad: true } } finally { busy = false }
+  }
+  async function add(as: string) {
+    const fd = new FormData()
+    fd.append('file', own!); fd.append('bank', bank); fd.append('animation', chosen); fd.append('name', as)
+    await api.addAnimation(id, section, fd)
+    adding = false; own = null
+    await app.edited()
+    await onchanged()
+    note = { text: `Added ${as}. It is in the list of animations above, as "added: ${as}".`, bad: false }
+  }
 
   const name = $derived(clip.split(' / ').pop() ?? clip)
   const sentence = (s: string) => s[0].toUpperCase() + s.slice(1).replace(/\.?$/, '.')
@@ -55,6 +84,18 @@
     <a class="btn" href={urls.glb(id, section, bank)}>Download the model with these animations (.glb)</a>
     {#if note}<span class="small {note.bad ? 'warn' : 'ok'}">{note.text}</span>{/if}
   </div>
+  {#if app.canAdd}
+    <div class="row">
+      {#if own}
+        <label class="small">Animation <select bind:value={chosen}>{#each choices as c}<option value={c.name}>{c.name || '(no name)'} · {Math.round(c.frames * 10) / 10} frames</option>{/each}</select></label>
+        <button disabled={busy} onclick={() => (adding = true)}>Name it and add…</button>
+        <button onclick={() => (own = null)}>Cancel</button>
+      {:else}
+        <label class="btn" class:off={busy} title="Keeps the game's own animations, and puts yours beside them for your C code to play">Add a new animation… <input type="file" accept=".glb" hidden disabled={busy} onchange={e => { const el = e.target as HTMLInputElement; open(el.files?.[0] ?? null); el.value = '' }}></label>
+      {/if}
+    </div>
+  {/if}
+  {#if adding}<AddedDialog title="Add the animation to the game" action="Add" name={`anim/${(chosen.split(' / ').pop() ?? '').replace(/[^A-Za-z0-9_-]+/g, '_')}`} onsave={add} onclose={() => (adding = false)} />{/if}
   {#if more.length}<ul class="small">{#each more as m}<li>{m}</li>{/each}</ul>{/if}
   <p class="small">
     <label><input type="checkbox" bind:checked={otherLength} disabled={busy}> Allow another length</label>

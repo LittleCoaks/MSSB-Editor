@@ -288,6 +288,33 @@ pub fn post_animation(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     Resp::json(&Value::Object(out))
 }
 
+/// The animations in a glTF file.
+pub fn post_animations_in(_ctx: &Ctx, req: &Req, _p: &Params) -> ApiResult {
+    let file = payload(&req.form()?)?;
+    let all = anim_import::animations_in(&file).map_err(|e| ApiError::bad(format!("{e:#}")))?;
+    let all = all.into_iter();
+    let shown = all.map(|(name, frames)| json!({ "name": name, "frames": frames }));
+    Resp::json(&json!({ "animations": shown.collect::<Vec<_>>() }))
+}
+
+/// Adds a glTF file's animation of the entry's model as a file of its own, for a mod's C code.
+pub fn post_add_animation(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let model = digits_param(p, "sec")?;
+    let form = req.form()?;
+    let file = payload(&form)?;
+    let text = |key: &str| form.get(key).and_then(Field::text).unwrap_or("");
+    let ask = Ask {
+        model,
+        bank: text("bank"),
+        name: text("animation"),
+        other_length: true,
+    };
+    super::added::change(ctx, None, "Add", |st| {
+        let made = anim_import::new_bank(st, st.get(p.str("id"))?, &ask, &file)?;
+        st.add_file(text("name").trim(), &made.data).map(Some)
+    })
+}
+
 /// Puts the surfaces of a glTF file in place of a stadium's collision.
 pub fn post_collision_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     let form = req.form()?;

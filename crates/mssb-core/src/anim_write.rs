@@ -138,6 +138,18 @@ impl RawBank {
         })
     }
 
+    /// A bank of the same kind with only this animation.
+    pub fn with_only(&self, name: &str, tracks: Vec<RawTrack>) -> RawBank {
+        RawBank {
+            version: self.version,
+            id: self.id,
+            sequences: vec![RawSequence {
+                name: name.as_bytes().to_vec(),
+                tracks,
+            }],
+        }
+    }
+
     pub fn write(&self) -> Result<Vec<u8>> {
         let tracks: usize = self.sequences.iter().map(|s| s.tracks.len()).sum();
         let all = self.sequences.iter().flat_map(|s| &s.tracks);

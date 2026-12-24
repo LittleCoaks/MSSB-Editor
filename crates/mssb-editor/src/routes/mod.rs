@@ -218,6 +218,13 @@ const ROUTES: &[(&str, &str, Handler)] = &[
         "/api/entry/{id}/model/{sec}/animation",
         edit::post_animation,
     ),
+    ("POST", "/api/animations", edit::post_animations_in),
+    (
+        "POST",
+        "/api/entry/{id}/model/{sec}/animation/add",
+        edit::post_add_animation,
+    ),
+    ("POST", "/api/entry/{id}/song/{n}/add", songs::post_add),
     (
         "POST",
         "/api/entry/{id}/collision/replace",

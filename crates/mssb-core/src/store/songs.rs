@@ -215,14 +215,45 @@ impl Store {
     ) -> Result<Vec<u8>> {
         let made = self.made_song(e, n, files, settings, only)?;
         // what the game would read, not what was meant to be written
-        let mut data = 32u32.to_be_bytes().to_vec();
-        data.resize(32, 0);
-        data.extend(songmake::encode(&made.song)?);
-        let song = song::parse_song(&data, 32)?;
+        let song = song::parse_song(&songmake::alone(&made.song)?, 32)?;
         let bank = self.song_bank(e)?;
         let mut bank = lock(&bank);
         let start = self.song_start(e, n, bank.setup());
         render::render(&song, &mut bank, start)
+    }
+
+    /// A file of songs with only the imported one. Song `n` of `e` gives the instruments, and
+    /// what the settings take from the original.
+    pub fn new_song(
+        &self,
+        e: &Entry,
+        n: usize,
+        files: &[File],
+        settings: &Settings,
+    ) -> Result<(Vec<u8>, Vec<String>)> {
+        let original = self.original_song(e, n)?;
+        let bank = self.song_bank(e)?;
+        let parts = songimport::parts(files);
+        let made = songimport::build(files, &parts, settings, &original, &lock(&bank), None)?;
+        let notes = |s: &Song| {
+            let all = s.events.iter().filter(|e| e.kind == song::EventKind::Note);
+            let mut all: Vec<_> = all.map(|e| (e.time, e.channel, e.a, e.length)).collect();
+            all.sort_unstable();
+            all
+        };
+        ensure!(
+            notes(&made.song) != notes(&original),
+            "these are the notes of the game's own song, which a mod shouldn't hold. C code can \
+             play that song from the game's file"
+        );
+        let data = songmake::alone(&made.song)?;
+        ensure!(
+            data.len() <= LARGEST,
+            "this song is too long: it would take {} KB, and the game has room for {} KB",
+            data.len().div_ceil(1024),
+            LARGEST / 1024
+        );
+        Ok((data, made.notes))
     }
 
     /// The entry's file with the imported song in place of song `n`.

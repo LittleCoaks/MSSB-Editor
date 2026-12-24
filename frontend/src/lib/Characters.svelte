@@ -20,7 +20,7 @@
   let bank = $state('')            // animation bank shown in the viewer
   let clip = $state('')            // and the animation
   let playedBank = $state('')
-  let animated = $state(0)         // counts the animations replaced, so that the viewer reads them again
+  let animated = $state(0)         // counts the animations and textures replaced, so that the viewer reads them again
   let pose = $state<number | undefined>(undefined)   // hand pose for an equipment model (the bat pose)
   let exportMsg = $state('')
   let exporting = $state(false)
@@ -118,6 +118,7 @@
   // after a change: the file is read again, and so is the archive list
   async function textureChanged() {
     await app.edited()
+    animated++
     if (texId !== null) texDetail = await api.entry(texId)
   }
   const hasLowDetail = $derived(!!d?.models.some(m => m.role === 'low-detail model'))

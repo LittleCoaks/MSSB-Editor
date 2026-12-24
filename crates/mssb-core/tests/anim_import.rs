@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mssb_core::anim::{is_static, parse_bank, unique_names, Bank};
 use mssb_core::anim_curve::{angle, ANGLE};
-use mssb_core::anim_import::{about, import, Ask, Imported};
+use mssb_core::anim_import::{about, animations_in, import, new_bank, Ask, Imported};
 use mssb_core::game::Game;
 use mssb_core::store::models::ModelOpts;
 use mssb_core::store::Store;
@@ -277,6 +277,55 @@ fn another_skeleton_or_name_is_refused() {
     }
     let why = put(&st, &glb.write(), SWING, false).unwrap_err();
     assert!(why.contains("bone16"), "{why}");
+}
+
+/// A mod's own animation, as a file with nothing of the game's in it.
+#[test]
+fn an_animation_can_be_a_file_of_its_own() {
+    let Some((st, mut glb, before)) = mario() else {
+        return;
+    };
+    let new = |glb: &Glb, name: &str| {
+        let ask = Ask {
+            model: 2,
+            bank: "93:0",
+            name,
+            other_length: true,
+        };
+        new_bank(&st, st.get("91").unwrap(), &ask, &glb.write()).map_err(|e| format!("{e:#}"))
+    };
+    let why = new(&glb, SWING).unwrap_err();
+    assert!(why.contains("the game's own animation"), "{why}");
+
+    glb.turn(SWING, "bone16", 0.5);
+    let all = animations_in(&glb.write()).unwrap();
+    let swing = all.iter().find(|a| a.0 == SWING).unwrap();
+    assert!((swing.1 - 60.0).abs() < 0.01);
+    let made = new(&glb, SWING).unwrap();
+    assert_eq!(
+        mssb_core::formats::identify(&made.data).unwrap().kind,
+        "anim"
+    );
+    let bank = parse_bank(&made.data, 0).unwrap();
+    assert_eq!(bank.sequences.len(), 1);
+    assert_eq!(bank.sequences[0].name, "b00_wa_000");
+    // every bone has keys, and poses it as the file does
+    let new = &bank.sequences[0].tracks;
+    for old in &before.sequences[0].tracks {
+        let t = new.iter().find(|t| t.bone == old.bone).unwrap();
+        let turned = if old.bone == 16 { 0.5 } else { 0.0 };
+        for f in 0..=60 {
+            let (a, b) = (old.at(f as f64).unwrap(), t.at(f as f64).unwrap());
+            if let (Some(a), Some(b)) = (a.quat, b.quat) {
+                let off = (angle(a, b) - turned).abs();
+                assert!(off < 3.0 * ANGLE, "bone {} frame {f}: {off}", old.bone);
+            }
+            if let (Some(a), Some(b)) = (a.trans, b.trans) {
+                let off = (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max);
+                assert!(off < 0.02, "bone {} frame {f}: {off}", old.bone);
+            }
+        }
+    }
 }
 
 #[test]
