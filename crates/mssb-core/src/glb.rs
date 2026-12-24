@@ -89,40 +89,47 @@ pub struct Shape {
     pub normals: Vec<[f32; 3]>,
 }
 
-fn matrix(columns: [[f32; 4]; 4]) -> Mat4 {
+pub(crate) fn matrix(columns: [[f32; 4]; 4]) -> Mat4 {
     [0, 1, 2, 3].map(|r| [0, 1, 2, 3].map(|c: usize| f64::from(columns[c][r])))
+}
+
+/// Opens a .glb, or says why it can't be used.
+pub(crate) fn open(file: &[u8]) -> Result<gltf::Gltf> {
+    ensure!(
+        file.starts_with(b"glTF"),
+        "this is not a binary glTF file (.glb)"
+    );
+    let whole = with_zeros(file)?;
+    let gltf = gltf::Gltf::from_slice(&whole).map_err(|e| match e {
+        gltf::Error::Validation(all) => {
+            let what = all.first().map(|(at, e)| format!("{e} at {at}"));
+            anyhow::anyhow!("the glTF file is not valid: {}", what.unwrap_or_default())
+        }
+        e => anyhow::anyhow!("the glTF file can't be read: {e}"),
+    })?;
+    if let Some(needed) = gltf.extensions_required().next() {
+        bail!("the file needs the glTF extension {needed}: export it without compression");
+    }
+    let bin = gltf.blob.as_deref().unwrap_or_default();
+    for b in gltf.buffers() {
+        ensure!(
+            matches!(b.source(), gltf::buffer::Source::Bin) && b.length() <= bin.len(),
+            "the file keeps its data in another file: export it as one .glb"
+        );
+    }
+    for v in gltf.views() {
+        ensure!(
+            v.offset() + v.length() <= bin.len(),
+            "the glTF file is cut short"
+        );
+    }
+    Ok(gltf)
 }
 
 impl Scene {
     pub fn read(file: &[u8]) -> Result<Scene> {
-        ensure!(
-            file.starts_with(b"glTF"),
-            "this is not a binary glTF file (.glb)"
-        );
-        let whole = with_zeros(file)?;
-        let gltf = gltf::Gltf::from_slice(&whole).map_err(|e| match e {
-            gltf::Error::Validation(all) => {
-                let what = all.first().map(|(at, e)| format!("{e} at {at}"));
-                anyhow::anyhow!("the glTF file is not valid: {}", what.unwrap_or_default())
-            }
-            e => anyhow::anyhow!("the glTF file can't be read: {e}"),
-        })?;
-        if let Some(needed) = gltf.extensions_required().next() {
-            bail!("the file needs the glTF extension {needed}: export it without compression");
-        }
+        let gltf = open(file)?;
         let bin = gltf.blob.as_deref().unwrap_or_default();
-        for b in gltf.buffers() {
-            ensure!(
-                matches!(b.source(), gltf::buffer::Source::Bin) && b.length() <= bin.len(),
-                "the file keeps its data in another file: export it as one .glb"
-            );
-        }
-        for v in gltf.views() {
-            ensure!(
-                v.offset() + v.length() <= bin.len(),
-                "the glTF file is cut short"
-            );
-        }
         let scene = gltf.default_scene().or_else(|| gltf.scenes().next());
         let mut out = Scene {
             materials: gltf.materials().map(|m| material(&m, bin)).collect(),

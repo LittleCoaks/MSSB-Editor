@@ -235,6 +235,10 @@ fn characters_too_large(mode: Mode, park: (&str, usize), taken: &Taken) -> Optio
             number(park.1)
         );
     }
+    if (2..TRACKS).contains(&track) {
+        out += ". An animation file gets smaller with fewer keys: move fewer bones, or let them \
+                move more evenly";
+    }
     match taken.code {
         None => {
             out += ". If this game has added code, that takes memory too and is not counted here";

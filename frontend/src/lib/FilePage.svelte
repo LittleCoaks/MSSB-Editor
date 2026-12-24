@@ -9,6 +9,7 @@
   import StatsView from './StatsView.svelte'
   import DataView from './DataView.svelte'
   import ReplaceModel from './ReplaceModel.svelte'
+  import ReplaceAnimation from './ReplaceAnimation.svelte'
   import ReplaceCollision from './ReplaceCollision.svelte'
   import FileTextures from './FileTextures.svelte'
   import FileAudio from './FileAudio.svelte'
@@ -30,6 +31,9 @@
   let commit = $state<string | null>(null)
   let tab = $state(router.tab)
   let section = $state(0)   // the model that the viewer shows
+  let bank = $state('')     // and its animations
+  let clip = $state('')
+  let playedBank = $state('')
   let loads = $state(0)     // counts the changes, so that the viewer reads the model again
   let busy = $state(false)
   let rawNote = $state<Note | null>(null)
@@ -40,7 +44,7 @@
   $effect(() => {
     const cur = id
     if (isBuilt) void app.version // a build makes it again
-    d = null; missing = false; uses = []; commit = null
+    d = null; missing = false; uses = []; commit = null; bank = clip = ''
     rawNote = null; restoreNote = null; exportNote = null
     // an id that is not a whole number (file/79/text) is no file at all
     if (!Number.isInteger(cur)) { missing = true; return }
@@ -244,10 +248,13 @@
       {/if}
       {#if current === 'model'}
         {#key `${loads} ${app.undos}`}
-          <ModelViewer entry={d.id} models={d.models} banks={d.banks} parts={d.parts} variants={d.variants} bind:section overlay={park ? urls.collision(d.id) : undefined} />
+          <ModelViewer entry={d.id} models={d.models} banks={d.banks} parts={d.parts} variants={d.variants} bind:section bind:bank bind:clip bind:playedBank overlay={park ? urls.collision(d.id) : undefined} />
         {/key}
         {#if canReplace}
           <div class="swap"><ReplaceModel id={d.id} {section} copies={d.copies ?? []} onchanged={reload} /></div>
+        {/if}
+        {#if canReplace && clip && playedBank}
+          <div class="swap"><ReplaceAnimation id={d.id} {section} bank={playedBank} {clip} onchanged={reload} /></div>
         {/if}
         {#if canReplace && park}
           <div class="swap"><ReplaceCollision id={d.id} copies={d.copies ?? []} onchanged={reload} /></div>

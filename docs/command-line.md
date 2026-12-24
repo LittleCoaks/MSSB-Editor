@@ -78,6 +78,8 @@ Every command below runs as `mssbtool editor <command>`.
   repointed).
 - `replace-texture`: Replace one texture of an entry with a PNG.
 - `replace-model`: Replace one model of an entry with a glTF file (.glb).
+- `replace-animation`: Replace one animation with that of a glTF file (.glb) made from the
+  model's export.
 - `replace-collision`: Replace what the ball and the players meet in a stadium with a
   glTF file (.glb).
 - `clone-character`: Make a slot play as another character.

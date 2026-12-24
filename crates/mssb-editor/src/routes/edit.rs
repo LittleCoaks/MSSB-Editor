@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use mssb_core::anim_import::{self, Ask};
 use mssb_core::change;
 use mssb_core::gx::to_png;
 use mssb_core::image::{read_png, resize as resize_image};
@@ -236,6 +237,53 @@ pub fn post_model_replace(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
     out.insert(
         "model".into(),
         json!({ "triangles": made.triangles, "textures": made.textures, "notes": made.notes }),
+    );
+    Resp::json(&Value::Object(out))
+}
+
+/// What an animation file is for, who moves with it, and whether it can be changed.
+pub fn get_animation(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
+    let section = digits_param(p, "sec")?;
+    let r = ctx.read();
+    let st = open(ctx, &r)?;
+    let id = id_of(st, p.str("id"))?;
+    let about = anim_import::about(st, &format!("{id}:{section}"));
+    Resp::json(&about.map_err(|e| ApiError::bad(format!("{e:#}")))?)
+}
+
+/// Puts a glTF file's animation in place of one that moves the entry's model.
+pub fn post_animation(ctx: &Ctx, req: &Req, p: &Params) -> ApiResult {
+    let model = digits_param(p, "sec")?;
+    let form = req.form()?;
+    let file = payload(&form)?;
+    let text = |name: &str| {
+        let field = form.get(name).and_then(Field::text);
+        field.ok_or_else(|| ApiError::bad(format!("{name} is missing")))
+    };
+    let mut w = ctx.write();
+    let st = w.as_mut().ok_or_else(|| no_game(ctx))?;
+    let id = id_of(st, p.str("id"))?;
+    let ask = Ask {
+        model,
+        bank: text("bank")?,
+        name: text("name")?,
+        other_length: text("other_length").is_ok_and(|v| v == "1"),
+    };
+    let made = anim_import::import(st, st.get(&id.to_string())?, &ask, &file)
+        .map_err(|e| ApiError::bad(format!("{e:#}")))?;
+    let files = [(made.id, made.data)];
+    let what = format!("Replace the animation {} in", made.name);
+    let done = replace_files(ctx, st, made.id, &files, &what)?;
+    let mut out = match serde_json::to_value(change::own_of(&done, made.id)?)? {
+        Value::Object(m) => m,
+        _ => serde_json::Map::new(),
+    };
+    out.insert(
+        "animation".into(),
+        json!({
+            "entry": made.id, "name": made.name, "bones": made.bones, "length": made.length,
+            "notes": made.notes,
+        }),
     );
     Resp::json(&Value::Object(out))
 }

@@ -187,6 +187,45 @@ Blender's way of blending rotations, would show something else by more than 0.00
 radians or units. Bone poses read from the game's memory during a play in Dolphin match
 the exported poses to single precision.
 
+## Replacing an animation
+
+Pick the animation in the 3D view, then use *Replace …* below it. It takes a glTF file
+(`.glb`), and `mssbtool editor replace-animation` does the same. *Download the model with
+these animations* gives the file to start from.
+
+1. In Blender, set the frame rate to 30 fps before you import the download.
+2. Pick the animation in the Action Editor, and change it in Pose Mode.
+3. Export everything as glTF Binary (.glb), with the animation's name kept. Or export only
+   that animation.
+
+Each import takes one animation from the file. Several animations of a file are replaced one
+after another.
+
+- **Bones.** A bone you didn't move keeps the game's own keys. For the others, the import
+  leaves out every key it can without moving the bone by more than 0.001 radians or units.
+  Bones can't be added or renamed, and moving one in Edit Mode is refused.
+- **Frame rate.** A file made at another rate is refused when its keys show it. When they
+  don't, a different length does, and the message names Blender's setting.
+- **Length.** A different length is refused unless *Allow another length* is ticked. The page
+  says what the game is known to wait for in that file.
+- **Contact and release.** The moment the bat meets the ball, or the ball leaves the hand, is
+  stored in another file and stays where it was. The grips of the hands and the faces are
+  shapes of the model, and when they switch isn't changed either.
+- **Shared files.** Some characters share an animation file, and some files are on the disc
+  twice. The page lists who else a change shows on, and copies change together.
+- **Size.** A match sets memory aside by the largest file of each kind, so a file that
+  grows past the largest costs up to nine times what it grew by. One that leaves too little is
+  refused, with the number of bytes to cut. The page says how large the file can be. Fewer
+  keys make it smaller. In a test with every
+  kind of match animation at the limit, the heaviest teams and the largest stadium, about
+  400 KB of memory was still free.
+
+Animations that hold still for their whole length aren't in the exports, so they can't be
+replaced. The same goes for nine files that the game never uses, which the editor's index cuts
+short. The page says so on those.
+
+Implementation: `crates/mssb-core/src/anim_import.rs` and `anim_write.rs`.
+
 ## What an exported model holds
 
 `crates/mssb-core/src/c3.rs` parses Nintendo CharPipeline (C3) **GeoPalette** sections

@@ -18,6 +18,8 @@ pub mod pack;
 
 pub mod anim;
 pub mod anim_curve;
+pub mod anim_import;
+pub mod anim_write;
 pub mod assetlist;
 pub mod c3;
 pub mod cancel;
