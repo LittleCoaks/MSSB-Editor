@@ -3,7 +3,7 @@
   "archive": "Super Mario Stadium - Miracle Baseball.iso",
   "archive_size": 449818624,
   "source": "iso",
-  "covered_bytes": 447563728,
+  "covered_bytes": 448416980,
   "version": "GYQJ01",
   "layout": {
    "key": "GYQJ01",
@@ -43,7 +43,7 @@
    "music_tracks": 15,
    "resolved": true
   },
-  "built": "2026-12-23 00:35:20"
+  "built": "2026-12-24 19:15:13"
  },
  "entries": [
   {
@@ -3574,7 +3574,7 @@
    "naud": 0,
    "thumb": 0,
    "twin": -1,
-   "tag": "",
+   "tag": "names:970",
    "category": "animation"
   },
   {
@@ -5979,7 +5979,7 @@
    "naud": 0,
    "thumb": 0,
    "twin": -1,
-   "tag": "",
+   "tag": "names:1051",
    "category": "animation"
   },
   {
@@ -6261,7 +6261,7 @@
    "naud": 0,
    "thumb": 0,
    "twin": -1,
-   "tag": "",
+   "tag": "names:1061",
    "category": "animation"
   },
   {
@@ -7705,7 +7705,7 @@
    "naud": 0,
    "thumb": 0,
    "twin": -1,
-   "tag": "",
+   "tag": "names:1110",
    "category": "animation"
   },
   {
@@ -8311,7 +8311,7 @@
    "naud": 0,
    "thumb": 0,
    "twin": -1,
-   "tag": "",
+   "tag": "names:1132",
    "category": "animation"
   },
   {
@@ -11625,7 +11625,7 @@
    "naud": 0,
    "thumb": 0,
    "twin": -1,
-   "tag": "",
+   "tag": "names:1239",
    "category": "animation"
   },
   {
@@ -13303,7 +13303,7 @@
    "naud": 0,
    "thumb": 0,
    "twin": -1,
-   "tag": "",
+   "tag": "names:1294",
    "category": "animation"
   },
   {
@@ -18264,7 +18264,7 @@
    "naud": 0,
    "thumb": 0,
    "twin": -1,
-   "tag": "",
+   "tag": "names:1434",
    "category": "animation"
   },
   {
@@ -19953,8 +19953,8 @@
   {
    "id": 748,
    "offset": 218159104,
-   "disc_size": 755712,
-   "size": 1129940,
+   "disc_size": 1030144,
+   "size": 1728002,
    "flags": 4,
    "lookback_bits": 11,
    "repeat_bits": 4,
@@ -19972,33 +19972,8 @@
    "naud": 0,
    "thumb": 0,
    "twin": -1,
-   "tag": "proto",
+   "tag": "proto:p",
    "category": "animation"
-  },
-  {
-   "id": 749,
-   "offset": 218914816,
-   "disc_size": 274432,
-   "size": 598055,
-   "flags": 4,
-   "lookback_bits": 11,
-   "repeat_bits": 4,
-   "name": "",
-   "refs": [
-    "scan:lzss-probe"
-   ],
-   "archive": "ZZZZ.dat",
-   "kind": "unknown",
-   "ntex": 0,
-   "nsec": 0,
-   "label": "",
-   "names": [],
-   "known": "",
-   "naud": 0,
-   "thumb": 0,
-   "twin": -1,
-   "tag": "proto",
-   "category": "data"
   },
   {
    "id": 750,
@@ -26348,8 +26323,8 @@
   {
    "id": 970,
    "offset": 260093952,
-   "disc_size": 325632,
-   "size": 474568,
+   "disc_size": 485376,
+   "size": 804556,
    "flags": 4,
    "lookback_bits": 11,
    "repeat_bits": 4,
@@ -26366,34 +26341,9 @@
    "known": "",
    "naud": 0,
    "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
+   "twin": 120,
+   "tag": "animsrc:1:b",
    "category": "animation"
-  },
-  {
-   "id": 971,
-   "offset": 260419584,
-   "disc_size": 180,
-   "size": 656,
-   "flags": 4,
-   "lookback_bits": 11,
-   "repeat_bits": 4,
-   "name": "",
-   "refs": [
-    "scan:lzss-probe"
-   ],
-   "archive": "ZZZZ.dat",
-   "kind": "unknown",
-   "ntex": 0,
-   "nsec": 0,
-   "label": "",
-   "names": [],
-   "known": "",
-   "naud": 0,
-   "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
-   "category": "data"
   },
   {
    "id": 972,
@@ -28373,8 +28323,8 @@
   {
    "id": 1051,
    "offset": 284678144,
-   "disc_size": 454656,
-   "size": 736631,
+   "disc_size": 598016,
+   "size": 1061154,
    "flags": 4,
    "lookback_bits": 11,
    "repeat_bits": 4,
@@ -28391,34 +28341,9 @@
    "known": "",
    "naud": 0,
    "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
+   "twin": 215,
+   "tag": "animsrc:6:b",
    "category": "animation"
-  },
-  {
-   "id": 1052,
-   "offset": 285132800,
-   "disc_size": 372,
-   "size": 576,
-   "flags": 4,
-   "lookback_bits": 11,
-   "repeat_bits": 4,
-   "name": "",
-   "refs": [
-    "scan:lzss-probe"
-   ],
-   "archive": "ZZZZ.dat",
-   "kind": "unknown",
-   "ntex": 0,
-   "nsec": 0,
-   "label": "",
-   "names": [],
-   "known": "",
-   "naud": 0,
-   "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
-   "category": "data"
   },
   {
    "id": 1053,
@@ -28623,8 +28548,8 @@
   {
    "id": 1061,
    "offset": 286922752,
-   "disc_size": 436224,
-   "size": 632944,
+   "disc_size": 665600,
+   "size": 1112858,
    "flags": 4,
    "lookback_bits": 11,
    "repeat_bits": 4,
@@ -28641,34 +28566,9 @@
    "known": "",
    "naud": 0,
    "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
+   "twin": 226,
+   "tag": "animsrc:7:b",
    "category": "animation"
-  },
-  {
-   "id": 1062,
-   "offset": 287358976,
-   "disc_size": 708,
-   "size": 1268,
-   "flags": 4,
-   "lookback_bits": 11,
-   "repeat_bits": 4,
-   "name": "",
-   "refs": [
-    "scan:lzss-probe"
-   ],
-   "archive": "ZZZZ.dat",
-   "kind": "unknown",
-   "ntex": 0,
-   "nsec": 0,
-   "label": "",
-   "names": [],
-   "known": "",
-   "naud": 0,
-   "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
-   "category": "data"
   },
   {
    "id": 1063,
@@ -29848,8 +29748,8 @@
   {
    "id": 1110,
    "offset": 301027328,
-   "disc_size": 501760,
-   "size": 783496,
+   "disc_size": 618496,
+   "size": 1020749,
    "flags": 4,
    "lookback_bits": 11,
    "repeat_bits": 4,
@@ -29866,34 +29766,9 @@
    "known": "",
    "naud": 0,
    "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
+   "twin": 283,
+   "tag": "animsrc:10:b",
    "category": "animation"
-  },
-  {
-   "id": 1111,
-   "offset": 301529088,
-   "disc_size": 280,
-   "size": 849,
-   "flags": 4,
-   "lookback_bits": 11,
-   "repeat_bits": 4,
-   "name": "",
-   "refs": [
-    "scan:lzss-probe"
-   ],
-   "archive": "ZZZZ.dat",
-   "kind": "unknown",
-   "ntex": 0,
-   "nsec": 0,
-   "label": "",
-   "names": [],
-   "known": "",
-   "naud": 0,
-   "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
-   "category": "data"
   },
   {
    "id": 1112,
@@ -30398,8 +30273,8 @@
   {
    "id": 1132,
    "offset": 307470336,
-   "disc_size": 405504,
-   "size": 676124,
+   "disc_size": 448512,
+   "size": 782510,
    "flags": 4,
    "lookback_bits": 11,
    "repeat_bits": 4,
@@ -30416,34 +30291,9 @@
    "known": "",
    "naud": 0,
    "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
+   "twin": 307,
+   "tag": "animsrc:11:e",
    "category": "animation"
-  },
-  {
-   "id": 1133,
-   "offset": 307875840,
-   "disc_size": 520,
-   "size": 770,
-   "flags": 4,
-   "lookback_bits": 11,
-   "repeat_bits": 4,
-   "name": "",
-   "refs": [
-    "scan:lzss-probe"
-   ],
-   "archive": "ZZZZ.dat",
-   "kind": "unknown",
-   "ntex": 0,
-   "nsec": 0,
-   "label": "",
-   "names": [],
-   "known": "",
-   "naud": 0,
-   "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
-   "category": "data"
   },
   {
    "id": 1134,
@@ -33073,8 +32923,8 @@
   {
    "id": 1239,
    "offset": 337534976,
-   "disc_size": 241664,
-   "size": 338296,
+   "disc_size": 362496,
+   "size": 568710,
    "flags": 4,
    "lookback_bits": 11,
    "repeat_bits": 4,
@@ -33091,34 +32941,9 @@
    "known": "",
    "naud": 0,
    "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
+   "twin": 432,
+   "tag": "animsrc:17:p",
    "category": "animation"
-  },
-  {
-   "id": 1240,
-   "offset": 337776640,
-   "disc_size": 264,
-   "size": 528,
-   "flags": 4,
-   "lookback_bits": 11,
-   "repeat_bits": 4,
-   "name": "",
-   "refs": [
-    "scan:lzss-probe"
-   ],
-   "archive": "ZZZZ.dat",
-   "kind": "unknown",
-   "ntex": 0,
-   "nsec": 0,
-   "label": "",
-   "names": [],
-   "known": "",
-   "naud": 0,
-   "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
-   "category": "data"
   },
   {
    "id": 1241,
@@ -34448,8 +34273,8 @@
   {
    "id": 1294,
    "offset": 352133120,
-   "disc_size": 364544,
-   "size": 672972,
+   "disc_size": 407552,
+   "size": 784109,
    "flags": 4,
    "lookback_bits": 11,
    "repeat_bits": 4,
@@ -34466,34 +34291,9 @@
    "known": "",
    "naud": 0,
    "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
+   "twin": 497,
+   "tag": "animsrc:21:e",
    "category": "animation"
-  },
-  {
-   "id": 1295,
-   "offset": 352497664,
-   "disc_size": 488,
-   "size": 769,
-   "flags": 4,
-   "lookback_bits": 11,
-   "repeat_bits": 4,
-   "name": "",
-   "refs": [
-    "scan:lzss-probe"
-   ],
-   "archive": "ZZZZ.dat",
-   "kind": "unknown",
-   "ntex": 0,
-   "nsec": 0,
-   "label": "",
-   "names": [],
-   "known": "",
-   "naud": 0,
-   "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
-   "category": "data"
   },
   {
    "id": 1296,
@@ -37948,8 +37748,8 @@
   {
    "id": 1434,
    "offset": 390141952,
-   "disc_size": 634880,
-   "size": 1134564,
+   "disc_size": 647168,
+   "size": 1168420,
    "flags": 4,
    "lookback_bits": 11,
    "repeat_bits": 4,
@@ -37966,34 +37766,9 @@
    "known": "",
    "naud": 0,
    "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
+   "twin": 685,
+   "tag": "animsrc:41:b",
    "category": "animation"
-  },
-  {
-   "id": 1435,
-   "offset": 390776832,
-   "disc_size": 12288,
-   "size": 33856,
-   "flags": 4,
-   "lookback_bits": 11,
-   "repeat_bits": 4,
-   "name": "",
-   "refs": [
-    "scan:lzss-probe"
-   ],
-   "archive": "ZZZZ.dat",
-   "kind": "unknown",
-   "ntex": 0,
-   "nsec": 0,
-   "label": "",
-   "names": [],
-   "known": "",
-   "naud": 0,
-   "thumb": 0,
-   "twin": -1,
-   "tag": "leftover",
-   "category": "data"
   },
   {
    "id": 1436,

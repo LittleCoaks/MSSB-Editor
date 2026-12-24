@@ -830,6 +830,8 @@ impl Store {
             for (i, e) in ents.iter_mut().enumerate() {
                 e.id = i as u64;
             }
+            // the numbers stay as they are: edits are kept under them
+            ents.retain(|e| e.refs != [index::FALSE_HIT]);
         }
         // the community's names are a list of offsets in the US ZZZZ.dat, so
         // they mean nothing on another build

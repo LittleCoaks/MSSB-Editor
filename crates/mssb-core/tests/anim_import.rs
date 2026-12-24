@@ -343,7 +343,8 @@ fn a_file_says_what_it_is_for() {
         most > wario.size && most < wario.size + 200_000,
         "{wario:?}"
     );
-    // one of the files that the scan cut short
+    // one that the scan once took for two files. The number of the second stays unused.
     let why = about(&st, "748:0").unwrap().why.unwrap();
-    assert!(why.contains("only part of it"), "{why}");
+    assert!(!why.contains("only part of it"), "{why}");
+    assert!(st.by_id(749).is_none() && st.by_id(750).is_some());
 }
