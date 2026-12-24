@@ -32,8 +32,8 @@ More: [Choosing the game](docs/game-files.md).
 
 ## What you can edit
 
-- **Characters:** models, colours, pictures, voices, stats and chemistry
-- **Stadiums and objects:** models, walls and ground, pictures
+- **Characters:** models, animations, colours, pictures, voices, stats and chemistry
+- **Stadiums and objects:** models, animations, walls and ground, pictures
 - **Pictures:** every texture, from a PNG of any size
 - **Music:** the streamed music from any audio file, and the short songs through MIDI
 - **Sounds and voices**

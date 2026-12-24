@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
+use mssb_core::anim_import::{self, Ask};
 use mssb_core::change;
 use mssb_core::clone::Cloner;
 use mssb_core::config;
@@ -166,6 +167,29 @@ pub fn replace_model(entry: &str, section: usize, glb: &Path) -> Result<()> {
         made.textures,
     );
     others(&store, e.id, &done);
+    for n in made.notes {
+        println!("  {n}");
+    }
+    Ok(())
+}
+
+/// Puts a glTF file's animation in place of one of the game's.
+pub fn replace_animation(entry: &str, ask: &Ask, glb: &Path) -> Result<()> {
+    let mut store = open()?;
+    let e = store.get(entry)?.clone();
+    let made = anim_import::import(&store, &e, ask, &fs::read(glb)?)?;
+    let was = store.get(&made.id.to_string())?.size;
+    println!(
+        "{} in entry {}: {} bones move in another way, {} frames, file {} -> {} bytes",
+        made.name,
+        made.id,
+        made.bones,
+        made.length,
+        commas(was),
+        commas(made.data.len() as u64),
+    );
+    let (_, done) = change::replace(&mut store, made.id, &made.data)?;
+    others(&store, made.id, &done);
     for n in made.notes {
         println!("  {n}");
     }

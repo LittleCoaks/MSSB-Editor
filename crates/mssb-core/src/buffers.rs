@@ -9,6 +9,9 @@
 //! and a hand set is a hand and its glove or poses. [`check`] holds a change to the
 //! sizes that work, and `together.rs` makes the other files larger along with it.
 //!
+//! A few animations are loaded into memory that was set aside for another kind, when that is not
+//! in use ([`LENT`]). Those have to fit the character's own file of the other kind.
+//!
 //! Practice is the exception: it loads the fielders' low-detail models into memory whose
 //! size is written in the code (`allocMatchModelMemory`).
 //!
@@ -103,6 +106,11 @@ const DISC_HANDS: usize = 6;
 /// The file of a character's 19 that is its selection-screen animation.
 const SELECT_ANIM: usize = 15;
 const SHARED_POSES: usize = 29;
+/// Files of a character's 19 that are loaded into the memory for another of them: a scene's
+/// animations into the batters' (`loadSlotAnimBank`), those after the game into the fielders' and
+/// a runner's (`loadRecordAnimBank`, `loadExtraSlotAnimBank`), and in practice the ones before a
+/// match into the batter's.
+const LENT: [(usize, usize); 4] = [(16, 2), (17, 4), (17, 3), (SELECT_ANIM, 10)];
 /// The file of a character's 19 that is its low-detail model.
 const LOD: usize = 1;
 /// The memory practice has for the pitcher's low-detail model, who can be any character,
@@ -350,6 +358,23 @@ impl<'a> Files<'a> {
                     files: disc.iter().copied().chain([a, b]).collect(),
                 };
                 out.insert((2, slot * DISC_HANDS + n), rule);
+            }
+        }
+        for slot in 0..SLOTS {
+            for (n, (file, memory)) in LENT.into_iter().enumerate() {
+                let (Some(a), Some(by)) = (self.disc(slot, file), self.disc(slot, memory)) else {
+                    continue;
+                };
+                if asked(&[a, by]) {
+                    let rule = Rule {
+                        need: self.size(a)?,
+                        room: up(self.size(by)?),
+                        by,
+                        kind: Kind::File,
+                        files: vec![a, by],
+                    };
+                    out.insert((5, slot * LENT.len() + n), rule);
+                }
             }
         }
         let copies = (0..SLOTS)

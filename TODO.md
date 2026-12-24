@@ -9,8 +9,6 @@ v1.0 is the next release. In it, the characters, stadiums, objects, pictures, mu
 sounds, text and numbers of the game can all be changed. What it leaves out is under
 [After v1.0](#after-v10).
 
-- [ ] **Animations from glTF.** Replace an animation with one changed in Blender. The
-      import is written and is being tested in the game.
 - [ ] **Songs from a real music program.** The MIDI import works with test files. A song
       exported from Ableton Live still has to be tried in the game.
 - [ ] **The European version.** mssb-dtk builds it (GYQP01). Give it an index, its game

@@ -10,6 +10,7 @@ use anyhow::Result;
 use clap::Subcommand;
 use serde_json::Value;
 
+use mssb_core::anim_import::Ask;
 use mssb_core::gltf::py_repr;
 
 mod assets;
@@ -183,6 +184,21 @@ pub enum EditorCmd {
         section: usize,
         glb: PathBuf,
     },
+    /// Replace one animation with that of a glTF file (.glb) made from the model's export.
+    ReplaceAnimation {
+        /// The file with the model whose skeleton moves
+        entry: String,
+        /// Section of that model as shown by `info`
+        section: usize,
+        /// The animation file, with a section after a colon when it is part of a file: 93 or 120:4
+        bank: String,
+        /// The animation's name in the export
+        name: String,
+        glb: PathBuf,
+        /// Allow another length. Parts of the game wait for an animation to end.
+        #[arg(long)]
+        other_length: bool,
+    },
     /// Replace what the ball and the players meet in a stadium with a glTF file (.glb), whose
     /// materials are named after the surfaces.
     ReplaceCollision { entry: String, glb: PathBuf },
@@ -316,6 +332,22 @@ pub fn run(cmd: EditorCmd) -> Result<()> {
             section,
             glb,
         } => write::replace_model(&entry, section, &glb),
+        EditorCmd::ReplaceAnimation {
+            entry,
+            section,
+            bank,
+            name,
+            glb,
+            other_length,
+        } => {
+            let ask = Ask {
+                model: section,
+                bank: &bank,
+                name: &name,
+                other_length,
+            };
+            write::replace_animation(&entry, &ask, &glb)
+        }
         EditorCmd::ReplaceCollision { entry, glb } => write::replace_collision(&entry, &glb),
         EditorCmd::Collision { entry, out } => write::collision(&entry, &out),
         EditorCmd::Characters => read::characters(),

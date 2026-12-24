@@ -5,6 +5,7 @@
   import { app } from './state.svelte'
   import { to, router } from './router.svelte'
   import ModelViewer from './ModelViewer.svelte'
+  import ReplaceAnimation from './ReplaceAnimation.svelte'
   import Thumb from './Thumb.svelte'
   import { characterShot } from './thumb3d'
   import StatsView from './StatsView.svelte'
@@ -17,6 +18,9 @@
   let loadingDetail = $state(false)
   let modelRole = $state('')       // which of the character's models is shown
   let bank = $state('')            // animation bank shown in the viewer
+  let clip = $state('')            // and the animation
+  let playedBank = $state('')
+  let animated = $state(0)         // counts the animations replaced, so that the viewer reads them again
   let pose = $state<number | undefined>(undefined)   // hand pose for an equipment model (the bat pose)
   let exportMsg = $state('')
   let exporting = $state(false)
@@ -270,12 +274,15 @@
           {/if}
         </div>
         {#if model}
-          {#key model.entry + ':' + model.section + ':' + app.undos}
-            <ModelViewer entry={model.entry} models={model.models} banks={viewerBanks} parts={viewerParts} variants={viewerVariants} ownName={d.variants[0]?.name} bind:bank bind:variant height="56vh" {pose} />
+          {#key model.entry + ':' + model.section + ':' + app.undos + ':' + animated}
+            <ModelViewer entry={model.entry} models={model.models} banks={viewerBanks} parts={viewerParts} variants={viewerVariants} ownName={d.variants[0]?.name} bind:bank bind:clip bind:playedBank bind:variant height="56vh" {pose} />
           {/key}
           <p class="dim small" style="margin:8px 0 0" title={isBody ? 'Pick an animation bank to play its animations. The colour list draws the model with a variant\'s textures. Hands, gloves and the bat attach to the wrists; the bat is built into the batting hands and pulled out by a hand pose.' : ''}>
             {model.role}: {model.meshes.join(', ')} · {model.triangles.toLocaleString()} triangles · {model.textures ? model.textures + ' textures' : 'body textures'} · {kb(model.size)}
           </p>
+          {#if app.canEdit && clip && playedBank}
+            <div style="margin-top:12px"><ReplaceAnimation id={model.entry} section={model.section} bank={playedBank} {clip} onchanged={async () => { await app.edited(); animated++ }} /></div>
+          {/if}
         {/if}
       </section>
 

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use mssb_core::anim::{is_bank, parse_bank, Key, Track};
 use mssb_core::anim_curve::{apart, Mode};
+use mssb_core::anim_write::rewritten;
 use mssb_core::game::Game;
 use mssb_core::store::Store;
 
@@ -67,4 +68,31 @@ fn baked_keys_show_what_the_game_does() {
         }
     }
     assert!(tracks > 10_000 && more > 1000, "{tracks} {more}");
+}
+
+/// Every animation file can be taken apart and put together again, and gets no larger.
+#[test]
+fn a_bank_is_written_as_it_was_read() {
+    let Ok(game) = std::env::var("MSSB_GAME") else {
+        return;
+    };
+    let game = Game::detect(Some(Path::new(&game)), None);
+    let st = Store::open(None, None, Some(game)).unwrap();
+    let mut cut = Vec::new();
+    for e in st.entries.iter().filter(|e| e.kind == "anim") {
+        let data = st.data(e).unwrap();
+        let Ok(new) = rewritten(&data) else {
+            cut.push(e.id);
+            continue;
+        };
+        // the last name's end is not in the original
+        assert!(
+            new.len() <= data.len() + 1,
+            "file {}: {} bytes",
+            e.id,
+            new.len()
+        );
+        assert_eq!(parse_bank(&new, 0), parse_bank(&data, 0), "file {}", e.id);
+    }
+    assert_eq!(cut, [748, 970, 1051, 1061, 1110, 1132, 1239, 1294, 1434]);
 }

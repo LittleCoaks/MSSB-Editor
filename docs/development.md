@@ -176,6 +176,7 @@ Models and animations
   handpose.rs       the poses of a hand, with and without the bat
   anim.rs           animation banks and skin files
   anim_curve.rs     what the game shows between an animation's keys
+  anim_write.rs     writes animation banks; anim_import.rs an animation from a glTF file
   gltf.rs, dae.rs   glTF, OBJ and COLLADA exports
   glb.rs            reads glTF files
   geo.rs, surface.rs  write the game's models

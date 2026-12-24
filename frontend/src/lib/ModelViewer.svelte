@@ -11,7 +11,7 @@
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { urls, type BankInfo, type ModelInfo } from './api'
 
-  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable(), section = $bindable(models[0]?.section ?? 0) }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number; section?: number } = $props()
+  let { entry, models, banks = [], parts = [], variants = [], ownName = 'own colours', bank = $bindable(''), height = '65vh', pose = undefined, whole = false, overlay = undefined, props = [], animateProps = true, variant = $bindable(), section = $bindable(models[0]?.section ?? 0), clip = $bindable(''), playedBank = $bindable('') }: { entry: number; models: (Pick<ModelInfo, 'section' | 'meshes' | 'triangles'> & { title?: string })[]; banks?: BankInfo[]; parts?: string[]; variants?: { slot: number; name: string; entry?: number; model?: number }[]; ownName?: string; bank?: string; height?: string; pose?: number; whole?: boolean; overlay?: string; props?: SceneProp[]; animateProps?: boolean; variant?: number; section?: number; clip?: string; playedBank?: string } = $props()
   // banks that animate the shown model: a prop pack's banks each belong to one of its models
   const shownBanks = $derived(banks.filter(b => b.model === undefined || b.model === null || b.model === section))
   let showLines = $state(false)   // the collision overlay hides the stadium; ask for it
@@ -33,7 +33,6 @@
   let fmt = $state<'glb' | 'obj' | 'dae'>('glb')   // download format; glb is the only one that carries the rig and the textures together
   // `bank`: animation bank key, '' = static export (bindable so a page can drive it)
   let clips = $state<THREE.AnimationClip[]>([])
-  let clip = $state('')
   let playing = $state(true)
   const FPS = 30                    // the banks' key times are frames, stepped at 30 a second (anim.FRAME_RATE)
   let speed = $state(1)
@@ -51,6 +50,9 @@
   const seqClips = $derived(seq.map(x => clips.find(c => c.name === x.name)).filter((c): c is THREE.AnimationClip => !!c))
   const seqFrames = $derived(seqClips.map(c => Math.round(c.duration * FPS)))
   const seqTotal = $derived(seqFrames.reduce((a, b) => a + b, 0))
+  // a page that changes the clip has to know its bank, which a sequence can take from another
+  // while a changed file loads, the clip is still the one before
+  $effect(() => { if (!clip) playedBank = ''; else if (clipBank.has(clip)) playedBank = clipBank.get(clip)! })
   // the loaded clips grouped by bank, the picked bank first
   const clipGroups = $derived.by(() => {
     const out = new Map<string, THREE.AnimationClip[]>()

@@ -27,6 +27,7 @@ Some kinds of file have their own import. It takes a standard file and converts 
 | What | How to replace it | Details |
 | --- | --- | --- |
 | Models | glTF (`.glb`): **Replace this model…**, or `replace-model` | [models.md](models.md) |
+| Animations | glTF (`.glb`): **Replace …** below the 3D view, or `replace-animation` | [models.md](models.md#replacing-an-animation) |
 | Textures and pictures | PNG: **Replace with PNG…**, or `replace-texture` | [models.md](models.md#replacing-a-texture) |
 | Collision (a stadium's walls and ground) | glTF (`.glb`): **Replace walls and ground…**, or `replace-collision` | [models.md](models.md#replacing-walls-and-ground) |
 | Sounds and voices | WAV, MP3, FLAC and others: **Replace…** on the Sounds page | [audio.md](audio.md#replacing-sounds-and-voices) |
