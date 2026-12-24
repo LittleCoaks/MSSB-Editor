@@ -56,7 +56,7 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
       PNG, glTF and WAV that the build converts.
 - [ ] Code signing and notarisation. It needs an Apple developer account and a Windows
       certificate.
-- [ ] Bundle ffmpeg, so that *Download MP4* gives H.264 for everyone.
+- [ ] Bundle ffmpeg, so that *Export MP4* gives H.264 for everyone.
 
 ## Data not understood yet
 

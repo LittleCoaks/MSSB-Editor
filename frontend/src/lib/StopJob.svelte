@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Stops a running job: an extraction, an index or a build.
+  // Stops a running job, such as an extraction, a build or a movie export.
   import { api, type Job } from './api'
   let { job }: { job: Job } = $props()
   let asked = $state('')   // the job that was asked to stop

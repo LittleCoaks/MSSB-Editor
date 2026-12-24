@@ -105,6 +105,18 @@ fn every_movie_can_be_saved_as_an_mp4() {
             eprintln!("skipped: ffmpeg is beside the app");
             return;
         }
+        // a stopped one leaves nothing, and the next one works
+        let id = ok("POST", &format!("{at}/mp4"))["job"].clone();
+        let id = id.as_str().unwrap();
+        ok("POST", &format!("/api/job/{id}/cancel"));
+        let state = loop {
+            let j = ok("GET", &format!("/api/job/{id}"));
+            match j["state"].as_str().unwrap() {
+                "running" => std::thread::sleep(Duration::from_millis(20)),
+                _ => break j["state"].clone(),
+            }
+        };
+        assert_eq!(state, "stopped");
         let first = job(&format!("{at}/mp4"));
         let path = Path::new(first["path"].as_str().unwrap());
         let size = fs::metadata(path).unwrap().len();
