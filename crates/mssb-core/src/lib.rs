@@ -17,6 +17,7 @@ pub mod newmod;
 pub mod pack;
 
 pub mod anim;
+pub mod anim_curve;
 pub mod assetlist;
 pub mod c3;
 pub mod cancel;
