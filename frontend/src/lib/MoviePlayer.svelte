@@ -21,8 +21,7 @@
   async function load() {
     try { info = await api.movie(entry) } catch (e: any) { msg = e.message }
     if (info?.job) watch(info.job)
-    else if (info?.mp4_job) { encoding = true; pollJob(info.mp4_job, api.job, j => (progress = j.progress))
-      .then(async () => { info = await api.movie(entry) }).catch((e: any) => { msg = e.message }).finally(() => (encoding = false)) }
+    else if (info?.mp4_job) await watchMp4(info.mp4_job)
   }
   async function prepare() {
     busy = true; msg = 'decoding…'
@@ -44,20 +43,18 @@
     msg = 'exporting…'
     try { const r = await api.exportMovie(entry); msg = `saved ${r.written.length} files to ${r.dest}` } catch (e: any) { msg = e.message }
   }
-  // the MP4 is built once into the cache, like the decode is, then downloaded:
-  // encoding the 5,600-frame intro is not something to hold a click open for
-  async function downloadMp4() {
-    if (info?.mp4) { location.href = urls.movieMp4(entry); return }
-    encoding = true; msg = ''
+  // The app saves the file itself. It can be over 1 GB, too much for a download through the page.
+  async function saveMp4() {
+    encoding = true; progress = 0; msg = ''
+    try { await watchMp4((await api.saveMovieMp4(entry)).job) } catch (e: any) { msg = e.message; encoding = false }
+  }
+  async function watchMp4(id: string) {
+    const of = entry
+    encoding = true
     try {
-      const r = await api.makeMovieMp4(entry)
-      if (r.job) {
-        const jb = await pollJob(r.job, api.job, j => (progress = j.progress))
-        if (jb.state === 'error') { msg = jb.error ?? 'failed'; return }
-      }
-      info = await api.movie(entry)
-      if (info?.mp4) location.href = urls.movieMp4(entry)
-    } catch (e: any) { msg = e.message } finally { encoding = false }
+      const jb = await pollJob(id, api.job, j => { if (of === entry) progress = j.progress })
+      if (of === entry) msg = jb.state === 'error' ? jb.error ?? 'failed' : `saved ${jb.result.path}`
+    } catch (e: any) { if (of === entry) msg = e.message } finally { if (of === entry) encoding = false }
   }
   const mb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`
   function ensure(n: number) {
@@ -81,7 +78,7 @@
     }
   }
   onMount(() => { tick(); return () => { alive = false; for (const b of cache.values()) b.close() } })
-  $effect(() => { entry; cache.clear(); frame = -1; info = null; msg = ''; load() })
+  $effect(() => { entry; for (const b of cache.values()) b.close(); cache.clear(); encoding = false; frame = -1; info = null; msg = ''; load() })
 </script>
 
 {#if !info}
@@ -94,17 +91,13 @@
 {:else}
   <div class="row" style="margin-bottom:8px">
     <span class="dim">{info.width}×{info.height} · {info.frames} frames · {info.fps?.toFixed(2)} fps · {info.sample_rate} Hz · frame {frame + 1}</span>
-    <button onclick={downloadMp4} disabled={encoding}
-            title={info.ffmpeg
-              ? 'H.264 and AAC through ffmpeg; built once, then cached'
-              : 'ffmpeg is not on PATH, so the frames are muxed as Motion JPEG: lossless and quick, but the file is as big as the frames and only a player like VLC will open it. Put ffmpeg on PATH for a small H.264 file.'}>
-      {encoding ? `${info.ffmpeg ? 'encoding' : 'muxing'}… ${Math.round(progress * 100)}%`
-                : info.mp4 ? `Download MP4${info.mp4_size ? ` (${mb(info.mp4_size)})` : ''}` : 'Download MP4'}
+    <button onclick={saveMp4} disabled={encoding} title="Saves the movie to your Downloads folder">
+      {encoding ? `${info.ffmpeg ? 'encoding' : 'writing'}… ${Math.round(progress * 100)}%` : 'Export MP4'}
     </button>
     <button onclick={exportFrames}>Export frames + WAV</button>
-    {#if !info.ffmpeg}<span class="dim" title="Motion JPEG, since ffmpeg was not found">MJPEG</span>{/if}
     {#if msg}<span class="dim">{msg}</span>{/if}
   </div>
+  {#if !info.ffmpeg}<p class="dim small" style="margin:0 0 8px">ffmpeg was not found, so the MP4 is {info.frames_size ? `about ${mb(info.frames_size)}` : 'large'} of Motion JPEG. VLC opens it, but most other players don't. With ffmpeg installed it is a small H.264 file.</p>{/if}
   <canvas bind:this={canvas} style="width:100%;max-width:{info.width}px;display:block;background:#000;border-radius:6px"></canvas>
   <audio bind:this={audio} controls src={urls.movieAudio(entry) + '?v=' + app.version} style="width:100%;max-width:{info.width}px;margin-top:6px"></audio>
 {/if}

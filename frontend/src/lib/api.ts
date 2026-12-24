@@ -56,7 +56,7 @@ export interface ReplaceResult { path?: string; offset: number; disc_size: numbe
 export interface ReplacedTexture { n: number; width: number; height: number; fmt: string; levels: number; source_width: number; source_height: number; resized: boolean; palette: number; truncated: number }
 export interface SlotInfo { slot: number; name: string; clone_of: number | null; clone_of_name: string | null; copy: boolean | null; inplace: number }
 export interface CloneResult { source: number; target: number; copy: boolean; copied: number; inplace: string[]; shared: number; appended_bytes: number; source_name: string; target_name: string }
-export interface MovieInfo { ready: boolean; helper: boolean; job: string | null; ffmpeg: boolean; mp4: boolean; mp4_job: string | null; mp4_size?: number; width?: number; height?: number; frames?: number; fps?: number; sample_rate?: number }
+export interface MovieInfo { ready: boolean; helper: boolean; job: string | null; ffmpeg: boolean; mp4_job: string | null; frames_size?: number; width?: number; height?: number; frames?: number; fps?: number; sample_rate?: number }
 export interface FsListing { path: string; parent: string | null; dirs: string[]; files: { name: string; size: number }[]; layout: string }
 export interface RosterSlot { slot: number; name: string }
 export interface RosterEntry { id: number; name: string; slot: number; slots: RosterSlot[]; thumb: number | null; model_entry: number | null; sound_entry: number | null; variants: number }
@@ -214,7 +214,7 @@ export const api = {
   movie: (id: number) => j<MovieInfo>(`/api/entry/${id}/movie`),
   prepareMovie: (id: number) => j<{ ready?: boolean; job?: string }>(`/api/entry/${id}/movie/prepare`, { method: 'POST' }),
   exportMovie: (id: number) => j<{ written: string[]; dest: string }>(`/api/entry/${id}/movie/export`),
-  makeMovieMp4: (id: number) => j<{ ready?: boolean; job?: string }>(`/api/entry/${id}/movie/mp4`, { method: 'POST' }),
+  saveMovieMp4: (id: number) => j<{ job: string }>(`/api/entry/${id}/movie/mp4`, { method: 'POST' }),
   characters: () => j<{ slots: SlotInfo[]; editable: boolean }>('/api/characters'),
   cloneCharacter: (source: number, target: number, copy: boolean) => j<CloneResult>(`/api/characters/clone?source=${source}&target=${target}&copy=${copy ? 1 : 0}`, { method: 'POST' }),
   restoreCharacter: (target: number) => j<{ ok: boolean }>(`/api/characters/restore?target=${target}`, { method: 'POST' }),
@@ -256,7 +256,6 @@ export const urls = {
   songMix: (id: number, ns: number[], loops = 1) => `/api/entry/${id}/song/mix.wav?songs=${ns.join(',')}&loops=${loops}`,
   movieFrame: (id: number, n: number) => `/api/entry/${id}/movie/frame/${n}.jpg`,
   movieAudio: (id: number) => `/api/entry/${id}/movie/audio.wav`,
-  movieMp4: (id: number) => `/api/entry/${id}/movie.mp4`,
   glb: (id: number, sec: number, anim?: string, parts?: string, variant?: number, pose?: number) => `/api/entry/${id}/model/${sec}.glb?anim=${encodeURIComponent(anim ?? '')}&parts=${parts ?? ''}${variant !== undefined ? '&variant=' + variant : ''}${pose !== undefined ? '&pose=' + pose : ''}`,
   scene: (id: number) => `/api/entry/${id}/model/all.glb`,
   sceneDae: (id: number) => `/api/entry/${id}/model/all.dae`,

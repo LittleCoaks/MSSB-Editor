@@ -8,11 +8,9 @@
 //! `mssb-drop` window event carrying their paths.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
-
 use mssb_editor::{app_ctx, http, routes, set_app_handle};
 use tauri::http::{Request, Response};
-use tauri::{AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, DragDropEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 /// The page's address: Windows and Android serve custom schemes as http://<scheme>.localhost.
 fn start_url() -> WebviewUrl {
@@ -70,24 +68,6 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     }
 }
 
-/// Where a download from the page is saved: the user's Downloads folder,
-/// without overwriting a file already there.
-fn download_path(app: &AppHandle, suggested: &std::path::Path) -> Option<PathBuf> {
-    let dir = app.path().download_dir().ok()?;
-    let name = suggested.file_name()?.to_string_lossy().into_owned();
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) => (s.to_string(), format!(".{e}")),
-        None => (name.clone(), String::new()),
-    };
-    let mut p = dir.join(&name);
-    let mut n = 1;
-    while p.exists() {
-        p = dir.join(format!("{stem} ({n}){ext}"));
-        n += 1;
-    }
-    Some(p)
-}
-
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -101,14 +81,14 @@ fn main() {
             std::thread::spawn(|| {
                 app_ctx();
             });
-            let handle = app.handle().clone();
             let win = WebviewWindowBuilder::new(app, "main", start_url())
                 .title("MSSB Editor")
                 .inner_size(1400.0, 900.0)
                 .min_inner_size(900.0, 600.0)
                 .on_download(move |_webview, event| {
                     if let tauri::webview::DownloadEvent::Requested { destination, .. } = event {
-                        if let Some(p) = download_path(&handle, destination) {
+                        let name = destination.file_name().map(|n| n.to_string_lossy());
+                        if let Some(Ok(p)) = name.map(|n| routes::native::save_path(&n)) {
                             *destination = p;
                         }
                     }

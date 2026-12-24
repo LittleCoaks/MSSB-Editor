@@ -1,5 +1,5 @@
 //! HVQM4 movies: decode (as a job), then serve frames by number and the audio
-//! track; export frames + WAV, or the whole movie as one MP4 (also a job).
+//! track; export frames + WAV, or save the whole movie as one MP4 (also a job).
 //! Python routes/movies.py.
 
 use mssb_core::config::extract_dir;
@@ -9,6 +9,7 @@ use mssb_core::store::Store;
 use mssb_core::thumbs::game_key;
 use serde_json::{json, Map, Value};
 
+use super::native::save_path;
 use super::{digits_param, entry, open, stem};
 use crate::ctx::Ctx;
 use crate::http::{ApiError, ApiResult, Params, Req, Resp};
@@ -51,8 +52,6 @@ pub fn get_movie(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
         json!(running(ctx, &format!("movie:{}", e.id))),
     );
     out.insert("ffmpeg".into(), json!(movie::ffmpeg_path().is_some()));
-    let has_mp4 = m.as_ref().is_some_and(|m| m.has_mp4());
-    out.insert("mp4".into(), json!(has_mp4));
     out.insert(
         "mp4_job".into(),
         json!(running(ctx, &format!("movie-mp4:{}", e.id))),
@@ -63,11 +62,7 @@ pub fn get_movie(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
                 out.insert(k.clone(), v.clone());
             }
         }
-        // Python reads "mp4" after the info merge, so the info can change it
-        if out.get("mp4").and_then(Value::as_bool) == Some(true) {
-            let size = std::fs::metadata(m.mp4_path()).map(|md| md.len())?;
-            out.insert("mp4_size".into(), json!(size));
-        }
+        out.insert("frames_size".into(), json!(m.frames_size()));
     }
     Resp::json(&Value::Object(out))
 }
@@ -116,41 +111,23 @@ pub fn get_movie_audio(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     Ok(Resp::bytes(wav, "audio/wav", None, false).cache(CACHE_HOUR))
 }
 
+/// Makes the MP4 and saves it to the Downloads folder. The job's result has the `path`.
 pub fn post_mp4(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
     let r = ctx.read();
     let st = open(ctx, &r)?;
     let (e, m) = movie_of(st, p.str("id"))?;
     let m = m.ok_or_else(|| ApiError::not_found("movie not decoded yet"))?;
-    if m.has_mp4() {
-        return Resp::json(&json!({ "ready": true }));
-    }
     let kind = format!("movie-mp4:{}", e.id);
     if let Some(job) = running(ctx, &kind) {
         return Resp::json(&json!({ "job": job }));
     }
+    let name = format!("{}.mp4", stem(&st.file_name(e, None)));
     let job = ctx.jobs.start(&kind, Map::new(), move |job| {
         let mut progress = |done: usize, total: usize| job.set_progress(done as u64, total as u64);
-        m.make_mp4(Some(&mut progress))?;
-        Ok(json!({ "ready": true }))
+        let path = m.save_mp4(|| save_path(&name), Some(&mut progress))?;
+        Ok(json!({ "path": path.display().to_string() }))
     });
     Resp::json(&json!({ "job": job.id }))
-}
-
-pub fn get_mp4(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
-    let r = ctx.read();
-    let st = open(ctx, &r)?;
-    let (e, m) = movie_of(st, p.str("id"))?;
-    let m = match m {
-        Some(m) if m.has_mp4() => m,
-        _ => {
-            return Err(ApiError::not_found(
-                "no MP4 for this movie yet; POST movie/mp4 first",
-            ))
-        }
-    };
-    let body = std::fs::read(m.mp4_path()).map_err(anyhow::Error::from)?;
-    let name = format!("{}.mp4", stem(&st.file_name(e, None)));
-    Ok(Resp::stream(body, "video/mp4", Some(&name), false))
 }
 
 pub fn get_export(ctx: &Ctx, _req: &Req, p: &Params) -> ApiResult {
