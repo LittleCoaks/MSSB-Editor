@@ -11,19 +11,6 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
 
 - [ ] **Songs from a real music program.** The MIDI import works with test files. A song
       exported from Ableton Live still has to be tried in the game.
-- [ ] **Added songs and animations.** A mod can add pictures, streamed music and sounds
-      of its own ([docs/added-assets.md](docs/added-assets.md)). Songs from MIDI and
-      animations from glTF are missing.
-- [ ] **Nine animation files cut short by the scan** (748, 970, 1051, 1061, 1110, 1132,
-      1239, 1294, 1434). The game never refers to them. `scan_unreferenced` takes a place
-      inside the compressed file for the start of another, which is listed as the unknown
-      file after it. Joining them changes the index, so it needs its own PR.
-- [ ] Small things:
-  - [ ] The 3D view on a character's page keeps the old picture after a texture is
-        replaced, until the page is opened again.
-  - [ ] Undoing a cloned character leaves its copied files, about 3 MB, at the end of
-        `ZZZZ.dat`. The game doesn't use them.
-  - [ ] Movie exports have no Stop button.
 - [ ] **A walk through the packaged app** as a new user, with a fresh settings folder:
       every page, import, undo, restore, build and play.
 - [ ] **A test checklist** for people, with what couldn't be tested by script: the file
@@ -70,9 +57,6 @@ sounds, text and numbers of the game can all be changed. What it leaves out is u
       `index/symbol_names.json` ("pending"), such as the three 54-entry menus.rel
       character tables (`clone.rs` knows they are per-slot captain-select packs), the
       five unplaced `MenuCommonTexFiles` copies, and `lbl_1_data_FB98`, a data pool base.
-      Eight unreferenced animation banks, each followed by a small data file (entries
-      970/971, 1051/1052...), sit inside characters' animation-source blocks and match
-      nothing; they stay `unidentified/`.
 - [ ] Bank 13's sixteen sequences have no names in the game data. Name them by hand from
       what they look like.
 - [ ] Stadium files: label the third Bowser Castle file (a daylight practice field) and

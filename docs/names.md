@@ -13,7 +13,7 @@ C3 model format.
 
 ## What is indexed
 
-`index/GYQE01.json`, the American disc's index, holds 2556 entries covering 447.8 MB of
+`index/GYQE01.json`, the American disc's index, holds 2547 entries covering 448.6 MB of
 the 450 MB archive (the rest is mostly the padding after each file). Other builds are indexed the same way, on
 the machine that has them; the Japanese kiosk demo, for instance, comes out at 1854
 entries covering 156.3 of its 157.5 MB. Where they come from:
@@ -22,7 +22,7 @@ entries covering 156.3 of its 157.5 MB. Where they come from:
 | --- | --- | --- |
 | `dol`, `menus`, `game`, `debug` | 1570 | 16-byte descriptors in the executables, each test-decoded |
 | `scan:AdGCForm` | 345 | files tagged with an `AdGCForm` fingerprint: one 5 MB stored DSP-ADPCM bank at 0x8F2E800, plus 344 compressed files packed back to back at 0x19C86800-0x1A15E800 (163 section containers, 21 texture tables, 32 animation banks, 128 unknown) |
-| `scan:lzss-probe` | 641 | every 0x800 boundary in the remaining gaps that decodes as LZSS; a stream is assumed to run to the next hit. Their decompressed sizes are approximate (a little trailing junk decoded from padding is possible). |
+| `scan:lzss-probe` | 632 | every 0x800 boundary in the remaining gaps that decodes as LZSS; a stream is assumed to run to the next hit. Nine more hits were places inside an animation file, so their numbers aren't used. Their decompressed sizes are approximate (a little trailing junk decoded from padding is possible). |
 
 ## Names: tables and paths
 

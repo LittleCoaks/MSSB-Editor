@@ -43,6 +43,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::anim;
+use crate::anim_write::RawBank;
 use crate::config::{data_dir, index_dir};
 use crate::game::{Archive, Game, ImageReader, ARCHIVE_NAME, GAME_ID};
 use crate::layout::Layout;
@@ -925,6 +927,11 @@ pub fn scan_adgc(archive: &Archive, log: &mut dyn FnMut(&str)) -> Result<Vec<Ent
 /// assumed to run to the next hit or the next known entry. Its decompressed size
 /// is whatever the stream yields before the input ends, so sizes here are
 /// approximate and may include some trailing junk decoded from padding.
+///
+/// A place inside a stream can pass for the start of another. That shows in animation files,
+/// which say how far they reach: one that is cut short, and whole together with the hit after
+/// it, gets the bytes of both. The false hit is still returned, marked with [`FALSE_HIT`],
+/// so that the files after it can keep the numbers they had when it was listed.
 pub fn scan_unreferenced(
     archive: &Archive,
     known: &[Entry],
@@ -970,26 +977,46 @@ pub fn scan_unreferenced(
         hits.len(),
         gaps.len()
     ));
-    let mut out = Vec::new();
-    for i in 0..hits.len() {
-        let (off, lb, rb, g1) = hits[i];
-        let end = if i + 1 < hits.len() && hits[i + 1].0 < g1 {
-            hits[i + 1].0
-        } else {
-            g1
-        };
+    let end_of = |i: usize| match hits.get(i + 1) {
+        Some(next) if next.0 < hits[i].3 => next.0,
+        _ => hits[i].3,
+    };
+    let decode = |off: u64, lb: u32, rb: u32, end: u64| {
         let raw = archive.read(off, end.saturating_sub(off))?;
-        let Some((o, used)) = try_decode(&raw, lb, rb, None, true) else {
-            bail!("tolerant decode failed at {off:#x}");
-        };
+        try_decode(&raw, lb, rb, None, true)
+            .with_context(|| format!("tolerant decode failed at {off:#x}"))
+    };
+    let mut out = Vec::new();
+    let mut is_false = false;
+    for (i, &(off, lb, rb, g1)) in hits.iter().enumerate() {
+        let (mut o, mut used) = decode(off, lb, rb, end_of(i))?;
+        let mark = if is_false { FALSE_HIT } else { SCANNED };
+        is_false = false;
+        if mark == SCANNED && end_of(i) < g1 && cut_short(&o) {
+            let whole = decode(off, lb, rb, end_of(i + 1))?;
+            if !cut_short(&whole.0) {
+                (o, used) = whole;
+                is_false = true;
+            }
+        }
         if (o.len() as u64) < probe {
             continue;
         }
         let mut e = Entry::new(0, off, used as u64, o.len() as u64, FLAG_COMPRESSED, lb, rb);
-        e.refs = vec!["scan:lzss-probe".to_string()];
+        e.refs = vec![mark.to_string()];
         out.push(e);
     }
     Ok(out)
+}
+
+/// Where the entries that [`scan_unreferenced`] found come from.
+const SCANNED: &str = "scan:lzss-probe";
+/// The mark of a place that isn't a file of its own.
+pub const FALSE_HIT: &str = "scan:false-hit";
+
+/// Whether this is an animation file that ends before its last track does.
+fn cut_short(data: &[u8]) -> bool {
+    anim::is_bank(data, 0) && RawBank::read(data).is_err()
 }
 
 /// Parses a hex key from the names file (Python's `int(k, 16)`).

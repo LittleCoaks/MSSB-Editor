@@ -2436,7 +2436,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/baby_mario/animsrc_batting",
+"path":"unreferenced/char/baby_mario/animsrc_batting_2",
 "size":682954
 },
 "1069":{
@@ -2451,7 +2451,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/baby_mario/animsrc_batting_2",
+"path":"unreferenced/char/baby_mario/animsrc_batting_3",
 "size":881364
 },
 "107":{
@@ -3999,7 +3999,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/wario/animsrc_batting",
+"path":"unreferenced/char/wario/animsrc_batting_2",
 "size":602860
 },
 "1118":{
@@ -4014,7 +4014,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/wario/animsrc_batting_2",
+"path":"unreferenced/char/wario/animsrc_batting_3",
 "size":783437
 },
 "1119":{
@@ -4386,7 +4386,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/waluigi/animsrc_reaction",
+"path":"unreferenced/char/waluigi/animsrc_reaction_2",
 "size":219796
 },
 "1141":{
@@ -4401,7 +4401,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/waluigi/animsrc_reaction_2",
+"path":"unreferenced/char/waluigi/animsrc_reaction_3",
 "size":609202
 },
 "1142":{
@@ -4416,7 +4416,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/waluigi/animsrc_reaction_3",
+"path":"unreferenced/char/waluigi/animsrc_reaction_4",
 "size":155011
 },
 "1143":{
@@ -8770,7 +8770,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/pianta_blue/animsrc_reaction",
+"path":"unreferenced/char/pianta_blue/animsrc_reaction_2",
 "size":191215
 },
 "1303":{
@@ -8785,7 +8785,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/pianta_blue/animsrc_reaction_2",
+"path":"unreferenced/char/pianta_blue/animsrc_reaction_3",
 "size":606389
 },
 "1304":{
@@ -8800,7 +8800,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/pianta_blue/animsrc_reaction_3",
+"path":"unreferenced/char/pianta_blue/animsrc_reaction_4",
 "size":166281
 },
 "1305":{
@@ -11589,7 +11589,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/paragoomba/animsrc_batting",
+"path":"unreferenced/char/paragoomba/animsrc_batting_2",
 "size":726414
 },
 "1442":{
@@ -11604,7 +11604,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/char/paragoomba/animsrc_batting_2",
+"path":"unreferenced/char/paragoomba/animsrc_batting_3",
 "size":941652
 },
 "1443":{
@@ -12272,7 +12272,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_9",
+"path":"unreferenced/proto/anim_pitching_10",
 "size":1226601
 },
 "1473":{
@@ -12302,7 +12302,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_2",
+"path":"unreferenced/proto/anim",
 "size":208897
 },
 "1475":{
@@ -12481,7 +12481,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_3",
+"path":"unreferenced/proto/anim_2",
 "size":21331
 },
 "148":{
@@ -12707,7 +12707,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_10",
+"path":"unreferenced/proto/anim_pitching_11",
 "size":84296
 },
 "1481":{
@@ -13289,7 +13289,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_4",
+"path":"unreferenced/proto/anim_3",
 "size":13163
 },
 "1487":{
@@ -13304,7 +13304,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_11",
+"path":"unreferenced/proto/anim_pitching_12",
 "size":84096
 },
 "1488":{
@@ -13858,7 +13858,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_12",
+"path":"unreferenced/proto/anim_pitching_13",
 "size":1226639
 },
 "1495":{
@@ -13888,7 +13888,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_5",
+"path":"unreferenced/proto/anim_4",
 "size":208872
 },
 "1497":{
@@ -14953,7 +14953,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_13",
+"path":"unreferenced/proto/anim_pitching_14",
 "size":1226584
 },
 "1503":{
@@ -14983,7 +14983,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_6",
+"path":"unreferenced/proto/anim_5",
 "size":208934
 },
 "1505":{
@@ -124566,7 +124566,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching",
+"path":"unreferenced/proto/anim_pitching_2",
 "size":993380
 },
 "757":{
@@ -124824,7 +124824,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_2",
+"path":"unreferenced/proto/anim_pitching_3",
 "size":993392
 },
 "764":{
@@ -125029,7 +125029,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_3",
+"path":"unreferenced/proto/anim_pitching_4",
 "size":993416
 },
 "771":{
@@ -125214,7 +125214,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_4",
+"path":"unreferenced/proto/anim_pitching_5",
 "size":993379
 },
 "778":{
@@ -125463,7 +125463,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_5",
+"path":"unreferenced/proto/anim_pitching_6",
 "size":993343
 },
 "785":{
@@ -125661,7 +125661,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_6",
+"path":"unreferenced/proto/anim_pitching_7",
 "size":993401
 },
 "792":{
@@ -125844,7 +125844,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_7",
+"path":"unreferenced/proto/anim_pitching_8",
 "size":993378
 },
 "799":{
@@ -127151,7 +127151,7 @@
 "naud":0,
 "nsec":0,
 "ntex":0,
-"path":"unreferenced/proto/anim_pitching_8",
+"path":"unreferenced/proto/anim_pitching_9",
 "size":993367
 },
 "806":{
