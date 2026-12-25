@@ -94,7 +94,7 @@
     <span class="grow"></span>
     <a class="game" href={to('settings')} class:on={section === 'settings'} title={app.game?.setting ?? ''}>
       <span>Game and settings</span>
-      <span class="dim small">{#if app.loading}Opening…{:else if ok}{source}{app.game?.version ? ' · ' + app.game.version : ''}{app.canEdit ? '' : ' · view only'}{:else}No game open{/if}</span>
+      <span class="dim small">{#if app.loading}Opening…{:else if ok}{source}{app.game?.version ? ' · ' + app.game.version : ''}{app.canEdit ? '' : app.game?.writable ? ' · music only' : ' · view only'}{:else}No game open{/if}</span>
     </a>
   </nav>
   <main>

@@ -127,5 +127,41 @@ fn every_step_goes_back_and_forward() {
     assert_eq!(state()["undo"]["what"], "Two");
     post("/api/undo", &json!({}));
     same(0, "undo of both to");
+
+    // some animations are loaded into the memory for the batting ones, so when those are longer
+    // the others can be too
+    let get = |path: &str| send("GET", path, "", Vec::new());
+    let mario = get("/api/roster/0");
+    let bank = |track: u64| {
+        let banks = mario["banks"].as_array().unwrap();
+        let b = banks.iter().find(|b| b["track"] == track - 1);
+        b.expect("a bank")["entry"].as_u64().unwrap()
+    };
+    let (batting, scene) = (bank(2), bank(16));
+    let room = || get(&format!("/api/entry/{scene}/animation/0"))["largest"].as_u64();
+    let entry = || get(&format!("/api/entry/{batting}"));
+    let (was, before) = (room().unwrap(), entry());
+    let file = root.join("assets").join(before["path"].as_str().unwrap());
+    let mut data = fs::read(file).unwrap();
+    data.resize(data.len() + 0x4000, 0);
+    let mut form =
+        b"--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"m.dat\"\r\n\r\n"
+            .to_vec();
+    form.extend(&data);
+    form.extend(b"\r\n--XX--\r\n");
+    let path = format!("/api/entry/{batting}/replace");
+    send("POST", &path, "multipart/form-data; boundary=XX", form);
+    let in_use = (room(), entry());
+    let (more, longer) = (room().unwrap(), entry()["size"].clone());
+    post("/api/undo", &json!({}));
+    assert_eq!(longer, data.len());
+    // opening the folder again has to find the same sizes
+    post("/api/redo", &json!({}));
+    app_ctx().load_store();
+    let again = (room(), entry());
+    post(&format!("/api/entry/{batting}/restore"), &json!({}));
+    assert_eq!(again, in_use);
+    assert!(more > was, "{more} {was}");
+    assert_eq!((room().unwrap(), entry()), (was, before));
     let _ = fs::remove_dir_all(home);
 }

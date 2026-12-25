@@ -419,6 +419,11 @@ fn every_kind_of_edit_can_be_undone() {
 
     // a sound effect and a music track
     let group = 30;
+    // the list of changes calls sounds and music what their pages call them
+    let names = get_json("/api/catalog")["names"].clone();
+    let named = |w: &str| names.as_object().unwrap().values().any(|n| n == w);
+    assert!(named("Common sounds") && named("Mario Stadium - sounds"));
+    assert!(named("Mario Stadium - music"));
     let was = get(&format!("/api/entry/{group}/audio/0.wav"));
     let wav = sound(16000, 0.1);
     uploaded(

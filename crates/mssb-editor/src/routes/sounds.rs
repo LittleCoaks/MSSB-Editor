@@ -5,12 +5,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use mssb_core::added::SoundEdit;
+use mssb_core::index::Entry;
 use mssb_core::soundedit::{self, RawSample};
 use mssb_core::soundgroup::{self, channel, scaled, Sound};
 use mssb_core::store::sounds::FileChange;
 use mssb_core::store::Store;
 use mssb_core::together::Change;
-use mssb_core::{anim, chars, roster, soundnames, stadiums};
+use mssb_core::{anim, catalog, chars, music, roster, soundnames, stadiums};
 use serde_json::{json, Value};
 
 use super::edit::{change_all, no_game};
@@ -39,6 +40,38 @@ fn round1(x: f64) -> f64 {
 /// Whether the open game is a kiosk demo, which numbers its sounds differently.
 pub fn is_demo(st: &Store) -> bool {
     st.version.as_ref().is_some_and(|v| v.demo)
+}
+
+/// What a file of sound effects holds, in the words of the Sounds page.
+fn file_name(id: u16, practice: bool, demo: bool) -> Option<String> {
+    let park = STADIUM_GROUPS.iter().position(|&g| g == id);
+    if let Some(name) = park.and_then(|i| stadiums::NAMES.get(i)) {
+        return Some(format!("{name} - sounds"));
+    }
+    soundnames::group(id, practice).filter(|_| !demo)
+}
+
+/// The catalog's names for the files that only the Sounds and Music pages have words for.
+pub fn page_names(st: &Store) -> Vec<(u64, String)> {
+    let demo = is_demo(st);
+    let name = |e: &Entry| {
+        if e.archive == "disc" {
+            let file = e.name.rsplit('/').next().unwrap_or(&e.name);
+            let known = music::tracks::STOCK_TRACKS.iter().find(|t| t.0 == file);
+            return known.map(|t| format!("{} - music", t.1));
+        }
+        if e.kind != "musyx" {
+            return None;
+        }
+        let id = u16::try_from(catalog::musyx_group_id(e)?).ok()?;
+        if chars::VOICE_SLOTS.contains_key(&(id as u8)) {
+            return None; // named after the character
+        }
+        let practice = st.paths.get(&e.id).is_some_and(|p| p.contains("practice"));
+        file_name(id, practice, demo)
+    };
+    let named = st.entries.iter().filter(|e| e.archive != "aaaa.dat");
+    named.filter_map(|e| Some((e.id, name(e)?))).collect()
 }
 
 /// Adds what the decomp calls each sound effect of a list.

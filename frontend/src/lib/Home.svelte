@@ -30,7 +30,7 @@
     <p class="line"><a href={to('changes')}>{app.changes} {app.changes === 1 ? 'change' : 'changes'} to review</a></p>
   {/if}
   {#if !app.canEdit}
-    <p class="line dim small">This game is view only. <a href={to('settings')}>Prepare it for editing</a></p>
+    <p class="line dim small">{app.game?.writable ? 'Only music can be changed so far.' : 'This game is view only.'} <a href={to('settings')}>Prepare it for editing</a></p>
   {/if}
 
   <div class="tiles">

@@ -117,7 +117,7 @@
       <div class="pagehead">
         <div>
           <h1>{d.name}</h1>
-          <div class="dim small">stadium {d.id + 1} of 7 · {d.files.length} file{d.files.length === 1 ? '' : 's'}{#if d.props.length} · {d.props.length} props{/if}</div>
+          <div class="dim small">stadium {d.id + 1} of 7 · {d.files.length} file{d.files.length === 1 ? '' : 's'}{d.props.length ? ` · ${d.props.length} prop${d.props.length === 1 ? '' : 's'}` : ''}</div>
         </div>
         <div class="row">
           <button onclick={exportAll} disabled={!entry} title="Writes the shown file's models (glTF and OBJ) and its textures as PNG into the extracted folder">Export this file</button>

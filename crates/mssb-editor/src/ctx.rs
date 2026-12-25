@@ -107,9 +107,10 @@ impl Ctx {
         if let Some(v) = c.as_ref() {
             return v.clone();
         }
+        let mut made = catalog::build_catalog(&st.entries);
+        made.names.extend(crate::routes::sounds::page_names(st));
         let v = Arc::new(
-            serde_json::to_value(catalog::build_catalog(&st.entries))
-                .unwrap_or_else(|_| json!({"categories": [], "names": {}})),
+            serde_json::to_value(made).unwrap_or_else(|_| json!({"categories": [], "names": {}})),
         );
         *c = Some(v.clone());
         v

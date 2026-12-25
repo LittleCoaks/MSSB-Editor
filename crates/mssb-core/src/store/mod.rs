@@ -722,6 +722,17 @@ impl Store {
 
     // -------------------------------------------------------------- bytes --
 
+    /// How many bytes a file unpacks to as it is now. In a decomp folder the entry has the
+    /// size on the disc, and a changed file under assets/ can have another.
+    pub fn size_now(&self, e: &Entry) -> Result<usize> {
+        match &self.project {
+            Some(p) if p.path_of(e).is_some() => {
+                Ok(std::fs::metadata(p.file_of(e)?)?.len() as usize)
+            }
+            _ => Ok(e.size as usize),
+        }
+    }
+
     /// An entry's bytes as stored (compressed when the entry is).
     pub fn raw(&self, e: &Entry) -> Result<Vec<u8>> {
         if e.archive == "disc" {

@@ -30,7 +30,8 @@ pub fn entry_summary(e: &Entry, st: Option<&Store>) -> Map<String, Value> {
     m.insert("id".into(), json!(e.id));
     m.insert("offset".into(), json!(e.offset));
     m.insert("disc_size".into(), json!(e.disc_size));
-    m.insert("size".into(), json!(e.size));
+    let size = st.and_then(|s| s.size_now(e).ok());
+    m.insert("size".into(), json!(size.unwrap_or(e.size as usize)));
     m.insert("compressed".into(), json!(e.compressed()));
     m.insert("lookback_bits".into(), json!(e.lookback_bits));
     m.insert("repeat_bits".into(), json!(e.repeat_bits));
